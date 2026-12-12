@@ -38,10 +38,12 @@ Turn on comparison mode (对比模式). Select `gpt-4o` in both columns, choose 
 
 Click View usage (查看用量). Use the request ID under each response to find its row, then open Details (详情). Both calls used **7 input tokens and 20 output tokens** with no cache charges. Prices are per million tokens.
 
-| Seller | Input | Output | Total |
-| --- | ---: | ---: | ---: |
-| Yunfan | 7 × ¥10 / 1M | 20 × ¥40 / 1M | **¥0.000870** |
-| Yuanshan | 7 × ¥12 / 1M | 20 × ¥38 / 1M | **¥0.000844** |
+| Seller | In / out | Total |
+| --- | ---: | ---: |
+| Yunfan | ¥10 / ¥40 | **¥0.000870** |
+| Yuanshan | ¥12 / ¥38 | **¥0.000844** |
+
+For Yunfan, the calculation is `(7 × 10 + 20 × 40) ÷ 1,000,000 = 0.000870` yuan.
 
 Yuanshan charged ¥0.000014 more for input and ¥0.000040 less for output, saving **¥0.000026** overall. At these rates, Yunfan would cost less if the input token count exceeded the output count.
 

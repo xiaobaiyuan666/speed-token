@@ -20,13 +20,13 @@ SpeedToken 还在**试验阶段**。<br>
 
 ## 界面预览
 
-| [买家 · 比较报价](docs/github/tour.md#选择模型) | [开发者 · 测试调用](docs/github/tour.md#测试调用) |
+| [模型比价](docs/github/tour.md#选择模型) | [测试调用](docs/github/tour.md#测试调用) |
 | :---: | :---: |
 | ![模型市场的单价、供应数量和质量指标](docs/github/market.jpg) | ![快速开始中的测试结果、费用和接入示例](docs/github/first-call.jpg) |
-| **[卖家 · 核对收入](docs/github/tour.md#卖家中心)** | **[运营 · 检查差异](docs/github/tour.md#管理端)** |
+| **[卖家收入](docs/github/tour.md#卖家中心)** | **[运营对账](docs/github/tour.md#管理端)** |
 | ![卖出明细中的成交额、服务费和应结金额](docs/github/sales.jpg) | ![运行监控中的对账状态和差异记录](docs/github/reconciliation.jpg) |
 
-[浏览完整流程](docs/github/tour.md) · [手机界面](docs/github/tour.md#手机端) · [官网](https://speedtoken.cn/) · [在线文档](https://speedtoken.cn/docs/) · [API 示例](#第一次调用)
+[完整导览](docs/github/tour.md) · [手机端](docs/github/tour.md#手机端) · [官网](https://speedtoken.cn/) · [文档](https://speedtoken.cn/docs/) · [API 示例](#第一次调用)
 
 截图来自独立的本地演示环境。账号、报价、支付和上游响应均为模拟数据，延迟与成功率仅供演示。
 

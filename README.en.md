@@ -20,10 +20,10 @@ We sent the same prompt to two mock providers. Both calls used the same number o
 
 ## Product tour
 
-| [Buyer · Compare quotes](docs/github/tour.en.md#choose-a-model) | [Developer · Test a call](docs/github/tour.en.md#test-a-call) |
+| [Quotes](docs/github/tour.en.md#choose-a-model) | [Test call](docs/github/tour.en.md#test-a-call) |
 | :---: | :---: |
 | ![Model prices, offers and quality indicators](docs/github/market.jpg) | ![Test result, charge and client example](docs/github/first-call.jpg) |
-| **[Seller · Check earnings](docs/github/tour.en.md#seller-workspace)** | **[Operator · Review discrepancies](docs/github/tour.en.md#admin-console)** |
+| **[Earnings](docs/github/tour.en.md#seller-workspace)** | **[Reconciliation](docs/github/tour.en.md#admin-console)** |
 | ![Sales, fees and net earnings](docs/github/sales.jpg) | ![Reconciliation status and discrepancies](docs/github/reconciliation.jpg) |
 
 [Full walkthrough](docs/github/tour.en.md) · [Mobile](docs/github/tour.en.md#mobile) · [Website](https://speedtoken.cn/) · [API docs](https://speedtoken.cn/docs/) · [First request](#first-request)
