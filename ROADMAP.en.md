@@ -63,4 +63,4 @@ These ideas have no schedule yet. We’d like to hear how you would use them.
 
 Try reproducing a charge from the tour, adding a compatibility example for one provider or improving a setup instruction. If you’d like to maintain a module over time, tell us which part interests you.
 
-[Existing issues](https://github.com/xiaobaiyuan666/speedtoken-oss/issues) · [Report a problem or suggest an idea](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) · [Security](SECURITY.md#security)
+[Existing issues](https://github.com/xiaobaiyuan666/speed-token/issues) · [Report a problem or suggest an idea](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose) · [Security](SECURITY.md#security)

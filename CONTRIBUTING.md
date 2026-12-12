@@ -2,7 +2,7 @@
 
 SpeedToken 还在试验阶段。第一次试用时遇到的问题，往往最值得写下来。欢迎用中文或英文参与。
 
-[路线图](ROADMAP.md) · [反馈与建议](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) · [English](#contributing)
+[路线图](ROADMAP.md) · [反馈与建议](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose) · [English](#contributing)
 
 - **试用反馈**　写下使用的版本、操作步骤、预期和实际结果。示例请用虚构数据，安全问题按[安全说明](SECURITY.md)私下报告。
 - **第一次提交**　可以从[图文导览](docs/github/tour.md)挑一步复现，修订说明，或为某个计费场景加一条测试。
@@ -23,7 +23,7 @@ SpeedToken 还在试验阶段。第一次试用时遇到的问题，往往最值
 
 SpeedToken is experimental. Contributions in English or Chinese are welcome.
 
-1. Pick a step in the [tour](docs/github/tour.en.md) or a task on the [roadmap](ROADMAP.en.md). For a larger change or ongoing maintenance, [open an issue](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) with your use case and proposed scope. [Report security issues privately](SECURITY.md#security).
+1. Pick a step in the [tour](docs/github/tour.en.md) or a task on the [roadmap](ROADMAP.en.md). For a larger change or ongoing maintenance, [open an issue](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose) with your use case and proposed scope. [Report security issues privately](SECURITY.md#security).
 2. Keep changes focused and preserve API and migration compatibility. Run `make -C server tsgen` after changing response types. Include failure and duplicate-request tests for billing, permission and retry changes.
 3. Check links and examples for documentation changes. For code, run `make test` (includes `make check`) and `make build` in an isolated environment. Some tests skip when PostgreSQL or Redis is unavailable. State what you ran, what you skipped and why. Include desktop and mobile screenshots with fictional data for UI changes.
 4. Keep secrets, private paths and customer data out of patches and attachments. Confirm you can contribute under [AGPL-3.0-only](LICENSE) and record the source, version and license of new third-party materials in the [notices](THIRD_PARTY_NOTICES.md).

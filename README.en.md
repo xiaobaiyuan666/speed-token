@@ -38,9 +38,9 @@ Our next priorities are a reproducible two-provider demo, complete procurement a
 
 ## Contribute
 
-[Report a problem or suggest an idea](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) in English or Chinese. A small example of a billing discrepancy or a correction to the setup guide is a useful first contribution.
+[Report a problem or suggest an idea](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose) in English or Chinese. A small example of a billing discrepancy or a correction to the setup guide is a useful first contribution.
 
-If you’d like to maintain a module, check the [existing issues](https://github.com/xiaobaiyuan666/speedtoken-oss/issues). Read the [contribution guide](CONTRIBUTING.md#contributing) before submitting changes and [report security issues privately](SECURITY.md#security).
+If you’d like to maintain a module, check the [existing issues](https://github.com/xiaobaiyuan666/speed-token/issues). Read the [contribution guide](CONTRIBUTING.md#contributing) before submitting changes and [report security issues privately](SECURITY.md#security).
 
 ## Features
 
@@ -65,8 +65,8 @@ Install Go 1.27, Node.js 24, pnpm 9.15.9, Python 3.10+, Make, Git, curl, the Pos
 ### 1. Start the local services
 
 ```sh
-git clone https://github.com/xiaobaiyuan666/speedtoken-oss.git
-cd speedtoken-oss
+git clone https://github.com/xiaobaiyuan666/speed-token.git
+cd speed-token
 make setup
 make up
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps

@@ -59,4 +59,4 @@ SpeedToken 还在试验阶段。我们想先让第一次安装的人也能跑通
 
 第一次参与，可以按导览复现一次计费，给一个上游补充兼容性样例，或改进一处安装说明。想长期维护某个模块，也欢迎介绍你熟悉的方向。
 
-[查看已有讨论](https://github.com/xiaobaiyuan666/speedtoken-oss/issues) · [反馈问题或建议](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) · [安全报告](SECURITY.md)
+[查看已有讨论](https://github.com/xiaobaiyuan666/speed-token/issues) · [反馈问题或建议](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose) · [安全报告](SECURITY.md)

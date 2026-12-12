@@ -4,8 +4,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        这是公开页面。请使用虚构数据，移除密钥、账号、交易记录和原始日志。安全问题请[私下报告](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new)。
-        This form is public. Use fictional data. Omit secrets, account details, real transactions and raw logs. [Report security issues privately](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new).
+        这是公开页面。请使用虚构数据，移除密钥、账号、交易记录和原始日志。安全问题请[私下报告](https://github.com/xiaobaiyuan666/speed-token/security/advisories/new)。
+        This form is public. Use fictional data. Omit secrets, account details, real transactions and raw logs. [Report security issues privately](https://github.com/xiaobaiyuan666/speed-token/security/advisories/new).
   - type: input
     id: environment
     attributes:

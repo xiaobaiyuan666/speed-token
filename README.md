@@ -38,9 +38,9 @@ SpeedToken 还在**试验阶段**。<br>
 
 ## 参与共建
 
-欢迎用中文或英文[反馈问题、提出建议](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose)。一段能复现计费差异的示例，或是对安装说明的一处修正，都很有帮助。
+欢迎用中文或英文[反馈问题、提出建议](https://github.com/xiaobaiyuan666/speed-token/issues/new/choose)。一段能复现计费差异的示例，或是对安装说明的一处修正，都很有帮助。
 
-想长期维护某个模块，可以先在[已有讨论](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)中看看大家的进展。提交改动前请阅读[贡献指南](CONTRIBUTING.md)，安全问题请[私下报告](SECURITY.md)。
+想长期维护某个模块，可以先在[已有讨论](https://github.com/xiaobaiyuan666/speed-token/issues)中看看大家的进展。提交改动前请阅读[贡献指南](CONTRIBUTING.md)，安全问题请[私下报告](SECURITY.md)。
 
 ## 核心能力
 
@@ -65,8 +65,8 @@ Go 服务负责账号、市场、网关、计量和账务。LiteLLM 处理上游
 ### 1. 启动本地依赖
 
 ```sh
-git clone https://github.com/xiaobaiyuan666/speedtoken-oss.git
-cd speedtoken-oss
+git clone https://github.com/xiaobaiyuan666/speed-token.git
+cd speed-token
 make setup
 make up
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps

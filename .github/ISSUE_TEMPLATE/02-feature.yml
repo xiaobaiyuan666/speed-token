@@ -4,8 +4,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        欢迎用中文或英文参与。请使用虚构示例，安全问题请[私下报告](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new)。
-        English and Chinese are welcome. Use fictional examples. [Report security issues privately](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new).
+        欢迎用中文或英文参与。请使用虚构示例，安全问题请[私下报告](https://github.com/xiaobaiyuan666/speed-token/security/advisories/new)。
+        English and Chinese are welcome. Use fictional examples. [Report security issues privately](https://github.com/xiaobaiyuan666/speed-token/security/advisories/new).
   - type: textarea
     id: scenario
     attributes:
