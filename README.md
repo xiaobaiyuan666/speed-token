@@ -1,44 +1,40 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" width="78" height="78" alt="SpeedToken">
+<img src="web/public/favicon.svg" width="64" height="64" alt="SpeedToken">
 
-# SpeedToken · 极速词元
+# SpeedToken
 
-**自托管的模型 API 市场与网关**
+**极速词元 · 自托管的模型 API 市场与网关**<br>
+调用前比较各家报价，调用后逐笔对账。
 
-用一个 API Key 选择模型和供应商，按请求核对用量、费用与卖家收入。
+SpeedToken 还在**试验阶段**。<br>
+期待和你一起建设、长期维护这个项目。
 
-[![AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-315AF3)](LICENSE)
-[![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C)](server/go.mod)
-[![Vue 3](https://img.shields.io/badge/Vue-3-26865C)](web/package.json)
-[![LiteLLM](https://img.shields.io/badge/LiteLLM-1.108.5-52525B)](deploy/docker-compose.yml)
-
-简体中文 · [English](README.en.md)
-
-[官网](https://speedtoken.cn/) · [在线文档](https://speedtoken.cn/docs/) · [快速开始](#快速开始) · [API 示例](#第一次调用) · [反馈问题](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)
+[图文导览](docs/github/tour.md) · [快速开始](#快速开始) · [参与共建](#参与共建) · [English](README.en.md)
 
 </div>
 
-同一个模型有多家供应商，价格低的线路能否稳定响应？这笔调用走了哪条线路，为什么扣了这笔钱？
+![在线体验中，同一个问题分别发给两家供应商，逐栏显示回复、首字延迟、用量和费用](docs/github/compare.jpg)
 
-SpeedToken 把报价、质量检测和调用账单放在一起。买家可以根据价格、成功率和首字延迟选线路，也可以让网关自动选择。卖家接入自己有权提供的模型服务，设置价格并查看结算明细。运营方可以在同一套系统里管理自营采购和第三方供给。
+上图把同一个问题发给两家模拟供应商。两边的用量相同，右侧的输入单价更高，但输出更便宜，整笔少付了 **¥0.000026**。[并排查看两张账单 →](docs/github/tour.md#逐笔对账)
 
-![模型市场，展示在售模型、输入与输出单价、供应数量和质量指标](docs/github/market.jpg)
+## 界面预览
 
-<details>
-<summary>查看卖家上架和登录页面</summary>
+| [买家 · 比较报价](docs/github/tour.md#选择模型) | [开发者 · 测试调用](docs/github/tour.md#测试调用) |
+| :---: | :---: |
+| ![模型市场的单价、供应数量和质量指标](docs/github/market.jpg) | ![快速开始中的测试结果、费用和接入示例](docs/github/first-call.jpg) |
+| **[卖家 · 核对收入](docs/github/tour.md#卖家中心)** | **[运营 · 检查差异](docs/github/tour.md#管理端)** |
+| ![卖出明细中的成交额、服务费和应结金额](docs/github/sales.jpg) | ![运行监控中的对账状态和差异记录](docs/github/reconciliation.jpg) |
 
-**卖家中心** · 可接入单个接口，也可按上游平台的分组导入。
+[浏览完整流程](docs/github/tour.md) · [手机界面](docs/github/tour.md#手机端) · [官网](https://speedtoken.cn/) · [在线文档](https://speedtoken.cn/docs/) · [API 示例](#第一次调用)
 
-![卖家中心的两种上架方式](docs/github/listings.jpg)
+截图来自独立的本地演示环境。账号、报价、支付和上游响应均为模拟数据，延迟与成功率仅供演示。
 
-**用户登录** · 支持账号密码和短信验证码登录。
+## 参与共建
 
-![SpeedToken 登录页](docs/github/sign-in.jpg)
+如果你愿意试用，欢迎[开一个 Issue](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)，告诉我们你在接什么模型、在哪一步遇到了困难。能复现问题的几行示例，或是对安装说明的一处修正，都很有帮助。
 
-</details>
-
-截图中的账号、报价与指标仅用于演示。新安装的实例需要自行添加供应。
+我们希望和大家一起验证上游兼容性、补充计费测试、完善多人采购审批页面。如果你愿意长期维护某个模块，也可以先在 Issue 里介绍你的想法。提交改动前请阅读[贡献指南](CONTRIBUTING.md)，安全问题请[私下报告](SECURITY.md)。
 
 ## 核心能力
 
@@ -56,7 +52,7 @@ Go 服务负责账号、市场、网关、计量和账务。LiteLLM 处理上游
 ## 快速开始
 
 > [!IMPORTANT]
-> 当前为**源码预览版**。请在独立的本地环境中使用全新空库。此版本的迁移校验值经过重新生成，不能直接连接已有站点的数据库或备份。开发环境使用模拟上游、支付与实名服务，请勿暴露到公网。
+> 本预览版仅供本地试用。请使用**全新的独立空库**。此版本的迁移校验值经过重新生成，不能直接连接已有站点的数据库或备份。开发环境使用模拟上游、支付与实名服务，请勿暴露到公网。
 
 准备 Go 1.27、Node.js 24、pnpm 9.15.9、Python 3.10+、Make、Git、curl、PostgreSQL 客户端 `psql` 和带 Compose v2 的 Docker。容器需要通过 `host.docker.internal:18080` 访问宿主机 API。
 
@@ -142,7 +138,7 @@ curl -fsS "$BASE_URL/chat/completions" \
 - 部分多人采购审批操作目前只有管理 API，后台页面尚未覆盖完整流程。真实付款需要财务处理。
 - 本仓库提供本地开发环境。正式部署前请另行准备运营信息、协议、密钥、真实服务商和生产配置，参阅[安全说明](SECURITY.md)。
 
-## 开发与贡献
+## 本地开发
 
 | 命令 | 用途 |
 | --- | --- |

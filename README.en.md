@@ -1,40 +1,40 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" width="78" height="78" alt="SpeedToken">
+<img src="web/public/favicon.svg" width="64" height="64" alt="SpeedToken">
 
 # SpeedToken
 
-**A self-hosted marketplace and gateway for model APIs**
+**A self-hosted marketplace and gateway for model APIs**<br>
+Compare providers before a call. Check the bill after it.
 
-Compare providers, call models with one API key, and trace each request from token usage to seller earnings.
+SpeedToken is **experimental**.<br>
+We invite you to help build and maintain it.
 
-[![AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-315AF3)](LICENSE)
-[![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C)](server/go.mod)
-[![Vue 3](https://img.shields.io/badge/Vue-3-26865C)](web/package.json)
-[![LiteLLM](https://img.shields.io/badge/LiteLLM-1.108.5-52525B)](deploy/docker-compose.yml)
-
-[简体中文](README.md) · English
-
-[Website](https://speedtoken.cn/) · [API docs](https://speedtoken.cn/docs/) · [Quick start](#quick-start) · [First request](#first-request) · [Issues](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)
+[Tour](docs/github/tour.en.md) · [Quick start](#quick-start) · [Contribute](#contribute) · [简体中文](README.md)
 
 </div>
 
-When several providers offer the same model, which one should handle your next request? SpeedToken shows their prices, success rates and time to first token. Buyers can choose a provider or set routing preferences. Sellers list endpoints they are authorized to offer, set prices and reconcile earnings. Operators can manage their own supply and third-party listings side by side.
+![Playground sends one prompt to two providers and shows responses, latency, tokens and charges side by side](docs/github/compare.jpg)
 
-![Compare models, token prices and availability in the marketplace](docs/github/market.jpg)
+We sent the same prompt to two mock providers. Both calls used the same number of tokens. The provider on the right charged more for input, yet its lower output rate saved **¥0.000026** overall. [Compare the itemized bills →](docs/github/tour.en.md#check-the-bills)
 
-<details>
-<summary>Seller workspace and sign-in</summary>
+## Product tour
 
-Add a single endpoint or import groups from an upstream platform.
+| [Buyer · Compare quotes](docs/github/tour.en.md#choose-a-model) | [Developer · Test a call](docs/github/tour.en.md#test-a-call) |
+| :---: | :---: |
+| ![Model prices, offers and quality indicators](docs/github/market.jpg) | ![Test result, charge and client example](docs/github/first-call.jpg) |
+| **[Seller · Check earnings](docs/github/tour.en.md#seller-workspace)** | **[Operator · Review discrepancies](docs/github/tour.en.md#admin-console)** |
+| ![Sales, fees and net earnings](docs/github/sales.jpg) | ![Reconciliation status and discrepancies](docs/github/reconciliation.jpg) |
 
-![Listing options in the seller workspace](docs/github/listings.jpg)
+[Full walkthrough](docs/github/tour.en.md) · [Mobile](docs/github/tour.en.md#mobile) · [Website](https://speedtoken.cn/) · [API docs](https://speedtoken.cn/docs/) · [First request](#first-request)
 
-![SpeedToken sign-in page](docs/github/sign-in.jpg)
+The screenshots show a local demo with fictional accounts and prices, simulated payments and mock upstreams. Timing and success rates are illustrative.
 
-</details>
+## Contribute
 
-Screenshots show example accounts, prices and metrics. A new installation starts without live listings.
+If you try SpeedToken, [open an issue](https://github.com/xiaobaiyuan666/speedtoken-oss/issues) and tell us which model you used and where you got stuck. A small reproducible example or a correction to the setup guide is a useful first contribution.
+
+We especially welcome upstream compatibility checks, billing tests and work on the multi-user procurement approval screens. Interested in maintaining a module over time? Start an issue with your ideas. Read the [contribution guide](CONTRIBUTING.md) before submitting changes and [report security issues privately](SECURITY.md).
 
 ## Features
 
@@ -52,7 +52,7 @@ Go services handle accounts, listings, routing, metering and accounting. LiteLLM
 ## Quick start
 
 > [!IMPORTANT]
-> This source preview requires **a fresh, isolated database**. Migration checksums have been regenerated. Do not connect an existing site database or restore one of its backups. Keep development services off the public internet.
+> This experimental preview is for local testing with **a fresh, isolated database**. Migration checksums have been regenerated. Do not connect an existing site database or restore one of its backups. Keep development services off the public internet.
 
 Install Go 1.27, Node.js 24, pnpm 9.15.9, Python 3.10+, Make, Git, curl, the PostgreSQL client (`psql`) and Docker with Compose v2. Containers must be able to reach the host API at `host.docker.internal:18080`.
 
