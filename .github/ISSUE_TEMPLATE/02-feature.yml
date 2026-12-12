@@ -1,0 +1,27 @@
+name: 功能建议与共建 / Feature or contribution
+description: 提出使用场景，或参与维护某个模块 / Suggest a use case or help maintain a module
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎用中文或英文参与。请使用虚构示例，安全问题请[私下报告](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new)。
+        English and Chinese are welcome. Use fictional examples. [Report security issues privately](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new).
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景 / Use case
+      description: 谁在做什么？目前哪一步最费力？ / Who is trying to do what? Which step is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期效果 / Desired outcome
+      description: 举一个可以验收的例子。 / Give one example that would show the change works.
+    validations:
+      required: true
+  - type: input
+    id: contribution
+    attributes:
+      label: 参与方式（可选） / How you can help (optional)
+      description: 可关联路线图条目，也欢迎认领测试、文档或长期维护。 / Mention a roadmap item, tests, docs or a module you would like to maintain.

@@ -1,0 +1,28 @@
+name: 问题反馈 / Bug report
+description: 安装、模型调用、计费或界面问题 / Setup, model calls, billing or UI
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是公开页面。请使用虚构数据，移除密钥、账号、交易记录和原始日志。安全问题请[私下报告](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new)。
+        This form is public. Use fictional data. Omit secrets, account details, real transactions and raw logs. [Report security issues privately](https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: 版本与环境 / Version and environment
+      description: 提交短哈希、操作系统、启动方式 / Short commit hash, OS and startup method
+      placeholder: e.g. macOS, Docker Compose, local demo
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现 / Steps to reproduce
+      description: 从哪个页面或接口开始？如涉及模型，注明协议和是否流式。 / Which page or endpoint? For a model call, include protocol and streaming mode.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果 / Expected and actual results
+      description: 计费差异请用虚构单价和用量举例。 / For billing discrepancies, use sample prices and token counts.
+    validations:
+      required: true

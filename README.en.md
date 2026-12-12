@@ -10,7 +10,7 @@ Compare providers before a call. Check the bill after it.
 SpeedToken is **experimental**.<br>
 We invite you to help build and maintain it.
 
-[Tour](docs/github/tour.en.md) · [Quick start](#quick-start) · [Contribute](#contribute) · [简体中文](README.md)
+[Tour](docs/github/tour.en.md) · [Setup](#quick-start) · [Roadmap](ROADMAP.en.md) · [Join in](#contribute) · [简体中文](README.md)
 
 </div>
 
@@ -30,11 +30,17 @@ We sent the same prompt to two mock providers. Both calls used the same number o
 
 The screenshots show a local demo with fictional accounts and prices, simulated payments and mock upstreams. Timing and success rates are illustrative.
 
+## Roadmap
+
+Our next priorities are a reproducible two-provider demo, complete procurement approvals in the admin console and a clear record of how each payout account was verified.
+
+[See the roadmap, acceptance criteria and open questions →](ROADMAP.en.md)
+
 ## Contribute
 
-If you try SpeedToken, [open an issue](https://github.com/xiaobaiyuan666/speedtoken-oss/issues) and tell us which model you used and where you got stuck. A small reproducible example or a correction to the setup guide is a useful first contribution.
+[Report a problem or suggest an idea](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose) in English or Chinese. A small example of a billing discrepancy or a correction to the setup guide is a useful first contribution.
 
-We especially welcome upstream compatibility checks, billing tests and work on the multi-user procurement approval screens. Interested in maintaining a module over time? Start an issue with your ideas. Read the [contribution guide](CONTRIBUTING.md) before submitting changes and [report security issues privately](SECURITY.md).
+If you’d like to maintain a module, check the [existing issues](https://github.com/xiaobaiyuan666/speedtoken-oss/issues). Read the [contribution guide](CONTRIBUTING.md#contributing) before submitting changes and [report security issues privately](SECURITY.md#security).
 
 ## Features
 
@@ -64,10 +70,10 @@ cd speedtoken-oss
 make setup
 make up
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps
-curl -fsS http://127.0.0.1:14000/health/liveliness
+curl -fsS --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:14000/health/liveliness
 ```
 
-Run `make setup` once to generate `server/.env` and `deploy/.env`. Wait for both PostgreSQL containers and the LiteLLM health check to succeed.
+Run `make setup` once to generate `server/.env` and `deploy/.env`. Wait for both PostgreSQL containers to be healthy and for the last command to succeed. See the [FAQ](#faq) if startup stalls.
 
 ### 2. Simulate a transaction
 
@@ -97,7 +103,7 @@ To stop the demo, stop the frontend and run `python3 verify/e2e.py down` followe
 <details>
 <summary>Manual development without simulated transactions</summary>
 
-After step 1, run `make -C server migrate seed`. The seed creates a model catalog without active listings. Run each command in a separate terminal, then start the web app as in step 3.
+After step 1, run `make -C server migrate seed`. The seed creates a model catalog without active listings. First set a dedicated, budget-limited `ST_VERIFY_INTERNAL_KEY` in `server/.env`. Without it the probe can start but cannot verify listings through the engine. See the [backend guide](server/README.md). Run each command in a separate terminal, then start the web app as in step 3.
 
 ```sh
 make -C server run-api
@@ -105,7 +111,44 @@ make -C server run-worker
 make -C server run-probe
 ```
 
-Sign in to the [admin console](http://127.0.0.1:15173/admin/login) as `admin` using `ST_SEED_ADMIN_PASSWORD` from `server/.env`. Follow the prompts to pair an authenticator. Configure a dedicated `ST_VERIFY_INTERNAL_KEY` for the probe. See the [backend guide](server/README.md) and check [API health](http://127.0.0.1:18080/healthz).
+Sign in to the [admin console](http://127.0.0.1:15173/admin/login) as `admin` using `ST_SEED_ADMIN_PASSWORD` from `server/.env`. Follow the prompts to pair an authenticator. Check [API health](http://127.0.0.1:18080/healthz).
+
+</details>
+
+## FAQ
+
+<details>
+<summary>What if the engine health check keeps failing?</summary>
+
+Check the container status and recent engine startup messages from the repository root.
+
+```sh
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps -a
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs --tail 50 litellm
+```
+
+Confirm that both databases are healthy and that Docker can mount `deploy/litellm/config.yaml` as a file. Once the API starts, check that containers can reach `host.docker.internal:18080`. Keep logs local and share only redacted error messages.
+
+</details>
+
+<details>
+<summary>Why are there no listings, or only one offer per model?</summary>
+
+Manual seeding creates a catalog only. For active listings, follow step 2 on a fresh demo instance. Run A through D together and check that all four pass. The default demo has one seller. Compare `gpt-4o` and `gpt-4.1` in Playground. The [tour](docs/github/tour.en.md#compare-two-providers) uses an additional seller.
+
+</details>
+
+<details>
+<summary>Why can’t I call my own listing with my buyer key?</summary>
+
+The gateway excludes listings sold by the calling account. Use another test account to make the call. Check the buyer’s bill by request ID, then sign in as the seller to check their earnings.
+
+</details>
+
+<details>
+<summary>Do I run make setup again after a restart?</summary>
+
+Keep both generated files together. `make setup` stops if either already exists. Run `make up` with the original configuration, wait for the dependencies and restart the processes you used previously. Keep existing site volumes and backups away from the demo.
 
 </details>
 
@@ -136,7 +179,7 @@ See [OpenAPI 3.1](web/public/openapi.json) for fields and authentication. Suppor
 
 - General identity checks, bank account verification and automated invoice validation still require production adapters. An account name match does not confirm bank ownership.
 - Some multi-user procurement approvals currently require the admin API. Finance staff handle real payouts.
-- The included environment is for local development. Configure your own operator details, agreements, credentials, providers and infrastructure before deployment. Read [SECURITY.md](SECURITY.md).
+- The included environment is for local development. Configure your own operator details, agreements, credentials, providers and infrastructure before deployment. Read [SECURITY.md](SECURITY.md#security).
 
 ## Development
 
@@ -147,7 +190,7 @@ See [OpenAPI 3.1](web/public/openapi.json) for fields and authentication. Suppor
 | `make -C server test-integration` | Test LiteLLM with mock upstreams. Set the environment file as described in the [backend guide](server/README.md). |
 | `make build` | Build the API binary and web app |
 
-[Frontend](web/README.md) · [Backend](server/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Frontend](web/README.md) · [Backend](server/README.md) · [Contributing](CONTRIBUTING.md#contributing) · [Security](SECURITY.md#security)
 
 ## License
 

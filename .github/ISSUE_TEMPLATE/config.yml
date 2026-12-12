@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 私密安全报告 / Private security report
+    url: https://github.com/xiaobaiyuan666/speedtoken-oss/security/advisories/new
+    about: 涉及安全风险请走私密渠道 / Disclose security concerns privately.

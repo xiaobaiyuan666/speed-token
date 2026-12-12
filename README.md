@@ -10,7 +10,7 @@
 SpeedToken 还在**试验阶段**。<br>
 期待和你一起建设、长期维护这个项目。
 
-[图文导览](docs/github/tour.md) · [快速开始](#快速开始) · [参与共建](#参与共建) · [English](README.en.md)
+[导览](docs/github/tour.md) · [快速开始](#快速开始) · [路线图](ROADMAP.md) · [共建](#参与共建) · [English](README.en.md)
 
 </div>
 
@@ -30,11 +30,17 @@ SpeedToken 还在**试验阶段**。<br>
 
 截图来自独立的本地演示环境。账号、报价、支付和上游响应均为模拟数据，延迟与成功率仅供演示。
 
+## 路线图
+
+接下来，我们想让新用户在本地复现双供应商比价，补齐多人采购审批页面，并在收款账户上显示核验依据。
+
+[查看路线图、验收条件和待讨论的方向 →](ROADMAP.md)
+
 ## 参与共建
 
-如果你愿意试用，欢迎[开一个 Issue](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)，告诉我们你在接什么模型、在哪一步遇到了困难。能复现问题的几行示例，或是对安装说明的一处修正，都很有帮助。
+欢迎用中文或英文[反馈问题、提出建议](https://github.com/xiaobaiyuan666/speedtoken-oss/issues/new/choose)。一段能复现计费差异的示例，或是对安装说明的一处修正，都很有帮助。
 
-我们希望和大家一起验证上游兼容性、补充计费测试、完善多人采购审批页面。如果你愿意长期维护某个模块，也可以先在 Issue 里介绍你的想法。提交改动前请阅读[贡献指南](CONTRIBUTING.md)，安全问题请[私下报告](SECURITY.md)。
+想长期维护某个模块，可以先在[已有讨论](https://github.com/xiaobaiyuan666/speedtoken-oss/issues)中看看大家的进展。提交改动前请阅读[贡献指南](CONTRIBUTING.md)，安全问题请[私下报告](SECURITY.md)。
 
 ## 核心能力
 
@@ -64,10 +70,10 @@ cd speedtoken-oss
 make setup
 make up
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps
-curl -fsS http://127.0.0.1:14000/health/liveliness
+curl -fsS --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:14000/health/liveliness
 ```
 
-`make setup` 只在首次运行时需要，会生成配对的 `server/.env` 和 `deploy/.env`。等两个 PostgreSQL 服务健康、LiteLLM 健康检查成功后再继续。首次拉取镜像可能需要几分钟。
+`make setup` 只在首次运行时需要，会生成配对的 `server/.env` 和 `deploy/.env`。首次拉取镜像可能需要几分钟。等两个 PostgreSQL 服务健康、最后一条命令返回成功后再继续。遇到问题先看[常见问题](#常见问题)。
 
 ### 2. 跑通一笔模拟交易
 
@@ -97,7 +103,7 @@ pnpm dev
 <details>
 <summary>手动开发模式 · 不创建模拟交易</summary>
 
-在独立环境完成第 1 步后执行 `make -C server migrate seed`。开发样例只有模型目录，没有在售挂牌。分别在三个终端运行以下命令，再按第 3 步启动前端。
+在独立环境完成第 1 步后执行 `make -C server migrate seed`。开发样例只有模型目录，没有在售挂牌。先在 `server/.env` 配置专用、限额的 `ST_VERIFY_INTERNAL_KEY`，否则探测进程虽然能启动，却无法通过引擎验真。详见[服务端说明](server/README.md)。分别在三个终端运行以下命令，再按第 3 步启动前端。
 
 ```sh
 make -C server run-api
@@ -105,7 +111,44 @@ make -C server run-worker
 make -C server run-probe
 ```
 
-[管理端](http://127.0.0.1:15173/admin/login)账号为 `admin`，初始密码来自 `server/.env` 的 `ST_SEED_ADMIN_PASSWORD`。首次登录按提示绑定验证器。探测进程需要单独配置 `ST_VERIFY_INTERNAL_KEY`，详见[服务端说明](server/README.md)。可通过 [API 健康检查](http://127.0.0.1:18080/healthz)确认启动状态。
+[管理端](http://127.0.0.1:15173/admin/login)账号为 `admin`，初始密码来自 `server/.env` 的 `ST_SEED_ADMIN_PASSWORD`。首次登录按提示绑定验证器。可通过 [API 健康检查](http://127.0.0.1:18080/healthz)确认启动状态。
+
+</details>
+
+## 常见问题
+
+<details>
+<summary>第一次启动时，健康检查一直失败怎么办？</summary>
+
+在项目根目录运行以下命令，分别查看容器状态和引擎最近的启动记录。
+
+```sh
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps -a
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs --tail 50 litellm
+```
+
+确认两个数据库都健康，`deploy/litellm/config.yaml` 能作为文件挂载。API 启动后，再检查容器能否访问宿主机的 `host.docker.internal:18080`。日志仅在本机查看，反馈时请摘录脱敏后的错误信息。
+
+</details>
+
+<details>
+<summary>为什么市场里没有模型，或者同一模型只有一家报价？</summary>
+
+手动执行 `seed` 只建目录。要体验在售模型，请在全新的演示环境按第 2 步一次运行 A 到 D，确认四项都通过。默认只有一家卖家，可在「在线体验」里对比 `gpt-4o` 和 `gpt-4.1`。[导览](docs/github/tour.md#对比两条线路)另外准备了第二家卖家。
+
+</details>
+
+<details>
+<summary>为什么不能用自己的买家密钥测试自己上架的模型？</summary>
+
+网关会排除当前账号出售的挂牌。请用另一个测试账号下单。按请求 ID 查买家账单，再到提供该挂牌的卖家账号查看卖出明细。
+
+</details>
+
+<details>
+<summary>重新启动要再执行 make setup 吗？</summary>
+
+首次生成的两份配置需要配套使用。`make setup` 会保留已有文件并停止。正常重启请沿用原配置执行 `make up`，依赖就绪后再启动之前使用的进程。不要把现有站点的数据卷或备份接入演示环境。
 
 </details>
 
