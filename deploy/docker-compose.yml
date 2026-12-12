@@ -1,0 +1,159 @@
+# SpeedToken 本地开发环境。
+# 端口只绑定 127.0.0.1，避开本机已占用的 3000/3306/5432/5000/7000。
+# 生产环境中 LiteLLM 不对外暴露端口，只在内网被业务层访问；这里映射到本机仅用于开发测试。
+name: speedtoken
+
+services:
+  biz-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: speedtoken
+      POSTGRES_USER: speedtoken
+      POSTGRES_PASSWORD: ${BIZ_DB_PASSWORD}
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: [biz-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U speedtoken"]
+      interval: 3s
+      retries: 20
+
+  litellm-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD}
+    ports: ["127.0.0.1:15433:5432"]
+    volumes: [litellm-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:16379:6379"]
+
+  litellm:
+    # 锁定 1.108.5 LTS，按镜像摘要固定，防止标签被替换。
+    image: ghcr.io/berriai/litellm-database:v1.108.5@sha256:5e5f6cddbbf15e44538081caec703dc56501c91ad2f574cb1ad4fc68714bcce7
+    # 开发环境：启动前把开发 CA 追加到 certifi 根证书，合成 /tmp/st-dev-ca-bundle.pem，并用 SSL_CERT_FILE 指给 LiteLLM
+    # （LiteLLM 只读这一个 CA 文件，所以必须是「公共根证书 + 开发 CA」的合集，真实上游照样能校验）。这样不配代理的资产
+    # 直连假上游的 TLS 监听 https://mockupstream:9443 也能通过证书校验（e2e 第 h 步「在售资产去掉代理」走通成功分支）。
+    # 原入口 docker/prod_entrypoint.sh 照常执行；只在开发 compose 里这样做，生产不挂开发 CA。
+    entrypoint:
+      - sh
+      - -c
+      - 'cat "$$(python3 -c "import certifi; print(certifi.where())")" /devcerts/ca.pem > /tmp/st-dev-ca-bundle.pem && exec docker/prod_entrypoint.sh "$$@"'
+      - st-dev-entrypoint
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      STORE_MODEL_IN_DB: "True"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      ST_GATEWAY_SECRET: ${ST_GATEWAY_SECRET}
+      # 不向 LiteLLM 官方发送遥测
+      LITELLM_TELEMETRY: "False"
+      DISABLE_ADMIN_UI: "True"
+      # 卖家中转站多数只支持 chat/completions；让 /v1/messages 落到 OpenAI 兼容挂牌时走 chat/completions 而不是 /v1/responses
+      LITELLM_USE_CHAT_COMPLETIONS_URL_FOR_ANTHROPIC_MESSAGES: "True"
+      # 上游出站代理：访问卖家上游一律经 egress，每一跳（含上游 3xx 跳转）都重新校验。
+      # 开发环境另设 HTTP_PROXY：假上游 mockupstream:9100 是明文 http，egress 只对开发白名单主机放行明文，其余明文一律拒绝
+      # （生产不设 HTTP_PROXY，明文请求无路可走）。NO_PROXY 只留引擎自己的库、缓存和宿主机上的用量回调。
+      HTTPS_PROXY: http://egress:4750
+      HTTP_PROXY: http://egress:4750
+      # egress：配了卖家出站代理的资产，api_base 是 http://egress:4751/x/…（反代模式），必须直连、不能再走 HTTP_PROXY
+      NO_PROXY: litellm-db,redis,host.docker.internal,localhost,127.0.0.1,egress
+      # 启动时不去 GitHub 拉模型价格表（价格只写 litellm_params；经代理也会被拒）
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      # 开发：信任开发 CA（见上面的 entrypoint）；生产不设
+      SSL_CERT_FILE: /tmp/st-dev-ca-bundle.pem
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+      - devcerts:/devcerts:ro
+    ports: ["127.0.0.1:14000:4000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      litellm-db: { condition: service_healthy }
+      redis: { condition: service_started }
+      egress: { condition: service_started }
+      devcerts: { condition: service_completed_successfully }
+
+  # 上游出站代理：业务层镜像的 egress 子命令。名单从宿主机上的 api 拉
+  # （GET /internal/egress/allowlist），拒绝记录写业务库 egress_denied_logs。宿主机上的 probe 经 127.0.0.1:14750 用它
+  # （server/.env 的 ST_EGRESS_UPSTREAM_PROXY）。改了 server 代码后：docker compose ... up -d --build egress
+  # 反代模式（卖家出站代理）：:4751（发布 127.0.0.1:14751 给宿主机上的 probe / worker），路由表从 api 的
+  # GET /internal/egress/routes 拉；封装私钥 ST_EGRESS_SEAL_KEYS 在 deploy/.env（speedtoken sealbox-keygen 生成）。
+  egress:
+    build:
+      context: ../server
+      dockerfile: ../deploy/server.Dockerfile
+    image: speedtoken-server:dev
+    command: ["egress"]
+    environment:
+      ST_ENV: dev
+      ST_LOG_LEVEL: info
+      ST_DB_URL: postgres://speedtoken:${BIZ_DB_PASSWORD}@biz-db:5432/speedtoken?sslmode=disable
+      ST_EGRESS_LISTEN: 0.0.0.0:4750
+      ST_EGRESS_ALLOWLIST_URL: http://host.docker.internal:18080/internal/egress/allowlist
+      ST_EGRESS_PUBLIC_IPS: ${ST_EGRESS_PUBLIC_IPS:-}
+      # 开发白名单：假上游（明文 http，容器网络里是私网地址），只在 ST_ENV != prod 时生效。
+      # 9443 是假上游的 TLS 监听，只在反代模式放宽端口（流量照样经卖家代理）
+      ST_DEV_UPSTREAM_HOSTS: mockupstream:9100,mockupstream:9443
+      # 本机代理工具把公网域名解析成 198.18.0.0/15 的 fake-IP；只在开发环境生效
+      ST_DEV_ALLOW_FAKE_IP: "1"
+      ST_EGRESS_REVERSE_LISTEN: 0.0.0.0:4751
+      ST_EGRESS_ROUTES_URL: http://host.docker.internal:18080/internal/egress/routes
+      ST_EGRESS_SEAL_KEYS: ${ST_EGRESS_SEAL_KEYS:-}
+      # 开发假代理（单标签名、容器私网地址）：只放宽代理地址检查，非生产生效
+      ST_DEV_PROXY_HOSTS: devproxy
+      # 开发 CA（devcerts 生成）：信任假上游 TLS 监听与 https 假代理的证书；非生产生效，没有跳过校验的开关
+      ST_DEV_UPSTREAM_CA: /devcerts/ca.pem
+      ST_DEV_PROXY_CA: /devcerts/ca.pem
+    volumes:
+      - devcerts:/devcerts:ro
+    ports: ["127.0.0.1:14750:4750", "127.0.0.1:14751:4751"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      biz-db: { condition: service_healthy }
+      devcerts: { condition: service_completed_successfully }
+
+  # 开发证书（一次性）：开发 CA 与 mockupstream、devproxy 的服务端证书，写进 devcerts 卷；已存在且未过期时不重写
+  devcerts:
+    build: ../tools/devproxy
+    command: ["gencerts", "/certs"]
+    volumes:
+      - devcerts:/certs
+
+  # 开发假「卖家出站代理」（tools/devproxy）：http :3128、https :3129、socks5 :1080，账号 dev / devpass（测试值）；
+  # GET 127.0.0.1:13130/_log 看每次 CONNECT 的目标（e2e 断言流量确实经过代理）
+  devproxy:
+    build: ../tools/devproxy
+    image: speedtoken-devproxy:dev
+    command: ["-cert", "/certs/devproxy.pem", "-key", "/certs/devproxy-key.pem"]
+    environment:
+      DEVPROXY_USER: dev
+      DEVPROXY_PASS: devpass
+    volumes:
+      - devcerts:/certs:ro
+    ports: ["127.0.0.1:13128:3128", "127.0.0.1:13129:3129", "127.0.0.1:11080:1080", "127.0.0.1:13130:3130"]
+    depends_on:
+      devcerts: { condition: service_completed_successfully }
+
+  # 假上游：明文 :9100；TLS :9443（证书由 devcerts 签发，给 egress 反代模式）
+  mockupstream:
+    build: ../tools/mockupstream
+    command: ["-tls-addr", ":9443", "-tls-cert", "/certs/mockupstream.pem", "-tls-key", "/certs/mockupstream-key.pem"]
+    volumes:
+      - devcerts:/certs:ro
+    ports: ["127.0.0.1:19100:9100", "127.0.0.1:19443:9443"]
+    depends_on:
+      devcerts: { condition: service_completed_successfully }
+
+volumes:
+  biz-db:
+  litellm-db:
+  devcerts:

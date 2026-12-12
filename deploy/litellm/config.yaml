@@ -1,0 +1,43 @@
+# LiteLLM Proxy 配置（引擎层）。模型部署全部由 SpeedToken 业务层通过管理接口写入数据库，
+# 这里不写任何 model_list。
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  store_model_in_db: true
+  # 管理界面不对外，生产环境整个引擎只在内网
+  disable_admin_ui: true
+
+litellm_settings:
+  # 不向 LiteLLM 官方发送遥测
+  telemetry: false
+  drop_params: true
+  # 超预算时返回 429 还是 422 由引擎决定，业务层网关会先拦截
+  callbacks: ["st_usage"]
+  cache: false
+  # 买家请求体里的 no-log 不生效（网关已删该键，这里双重兜底，保证用量回调不被跳过）
+  global_disable_no_log_param: true
+
+callback_settings:
+  # 用量准实时推送到业务层。会丢数据，业务层另有 SpendLogs 对账兜底。
+  st_usage:
+    callback_type: generic_api
+    endpoint: http://host.docker.internal:18080/internal/litellm/usage
+    headers:
+      X-ST-Callback-Secret: os.environ/ST_GATEWAY_SECRET
+    log_format: json_array
+    max_retries: 3
+    retry_delay: 1.0
+    timeout: 10
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  allowed_fails: 3
+  # 超时、上游鉴权失败一次就冷却该 deployment（30 秒；LiteLLM 按「失败次数 > 允许次数」冷却，所以填 0），组内重试不再选中同一个坏挂牌。
+  # 其余错误仍按 allowed_fails（3 次）冷却。
+  allowed_fails_policy:
+    TimeoutErrorAllowedFails: 0
+    AuthenticationErrorAllowedFails: 0
+  cooldown_time: 30
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT

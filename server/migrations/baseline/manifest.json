@@ -1,0 +1,593 @@
+{
+  "note": "迁移基线清单：baseline.sql 等价于在全新的库上依次执行 archive/ 下列出的全部版本。由 server/scripts/gen-baseline.sh 生成，不要手改。",
+  "postgres": "16.15",
+  "generated_from": "2026-11-27T04:47:21.677389Z",
+  "generated_to": "2026-11-27T04:47:35.099451Z",
+  "baseline_sha256": "8c8b9f3e907a30ea97516fa30f45f4bf99f538782426ef465d826d34c4ee1c0d",
+  "covers": [
+    {
+      "version": "0001_init",
+      "checksum": "34c392ee71b7acdeff1279af3d26314c0d133b5483270b052c6033fc9d5f09e0"
+    },
+    {
+      "version": "0002_defaults",
+      "checksum": "cb894f74e7af31ae2b40cebced3c5aed72375bdac1656a858b232bc8542daa35"
+    },
+    {
+      "version": "20261111140000_platform_gateway_metering",
+      "checksum": "570d07f8505086c416230ba4fd93fb45af680e93b798db86cf636a90d1b458c8"
+    },
+    {
+      "version": "20261112000001_platform_engine_user_keys",
+      "checksum": "2b8eb1fa61cda16fadfec1b7d86e7a69b3ed14f28c3c65b5a1dc34635fbabb78"
+    },
+    {
+      "version": "20261112000300_listing_lifecycle",
+      "checksum": "16348e4e4da1fc90a6f8befd7f174548fe1ffd30596bb7843ecbd7edb1d73770"
+    },
+    {
+      "version": "20261112000601_verification_runtime",
+      "checksum": "83ec291542e95d55595a68b1b25e9da4a71db6cd72764fe9c86c2195177c954e"
+    },
+    {
+      "version": "20261112030001_catalog_endpoint_review",
+      "checksum": "ff9afffdcbe7b6f95f1e35766410428930396598e89f888738733a9e53d3a4da"
+    },
+    {
+      "version": "20261112030002_market_stats",
+      "checksum": "6339cd78e6c77921f050cfea345675ebdbb90499721c5ab56f74d8cc6749bb51"
+    },
+    {
+      "version": "20261112030003_report_rollups",
+      "checksum": "05e818b48cb86f797aeef08f47f144dba5edeeea2369152b627350c9f68283f7"
+    },
+    {
+      "version": "20261112050001_account_profile",
+      "checksum": "dce9dbe3f0c42f27e895d365b424303b82d925475fd0ece303376d4bb1de3b29"
+    },
+    {
+      "version": "20261112050002_kyc_review",
+      "checksum": "d29b0bdd9fd51756aa3154cc1fb8b9dd4efec1d23d7621606625c8dbe30eb3dd"
+    },
+    {
+      "version": "20261112050003_notify_messages",
+      "checksum": "5b9a44f9dd052657c7e1d498575b7de90df03739396738938e85a1d165d722ef"
+    },
+    {
+      "version": "20261112050004_file_meta",
+      "checksum": "216e6db19fa1794cd07024fa685fca095aa9d1baa1fb2b19d2159b80a11a1bb7"
+    },
+    {
+      "version": "20261112090001_gateway_request_meters_attribution",
+      "checksum": "210ac446c022f95d7774a450744d1ab0602b457721e820eebebc39dd5189df5f"
+    },
+    {
+      "version": "20261112090002_apikey_remark_disclosure_acks",
+      "checksum": "684f1c2cedcb0073395469524f1352116728ca5846fd60b0dd70420e5e5bef1d"
+    },
+    {
+      "version": "20261112103001_wallet_outflow_and_transfers",
+      "checksum": "09abd08c963df829d09a628bf171cb6cd2cf217e52cc7cc4231dd84ae6c4c5cd"
+    },
+    {
+      "version": "20261112103002_payment_order_refund_fields",
+      "checksum": "1b0b5fd7e6e5eb00624ac4f2747a45e27b7d9bf2d4ad613827d0655a9e320d22"
+    },
+    {
+      "version": "20261112103003_billing_pending_and_diffs",
+      "checksum": "3346950872d68088c5ba095d40dd9922b7464814719c0eee86802627b7eb3e56"
+    },
+    {
+      "version": "20261112200001_admin_staff_settings",
+      "checksum": "c0514a64cebf0536288b953dc1e76afa41769206e7dc878fa46e18c6c8824b62"
+    },
+    {
+      "version": "20261112200002_admin_gateway_rate_settings",
+      "checksum": "62c0f3b6739fe8b665325e360707a459b9d2f1daec8d1115ac7c35ad3873d2fa"
+    },
+    {
+      "version": "20261112300001_settle_ledger_and_reviews",
+      "checksum": "0bc20cc62a89bf4cda0728d4c2ef1a096554dcaf01ae42a4b7cca68cd64595a3"
+    },
+    {
+      "version": "20261112300101_settlement_overdraft_index",
+      "checksum": "0d1b52d7bbb5ea7becdf71d455f9482d4477e81f096fb4dc5b9fb0a5293fb134"
+    },
+    {
+      "version": "20261112400001_asset_quality_pause_settings",
+      "checksum": "928fa4b89cd2513604add3c86c35b1a6b1653e1336e06a809f0499892e5b1048"
+    },
+    {
+      "version": "20261112400002_billing_reconcile_listing_gaps",
+      "checksum": "9c9065d6f9d239303aa6ea64cc31712a6f8c0a790c6a1f86cc6c48f8ae2b4d73"
+    },
+    {
+      "version": "20261112500001_payment_refunded_le_paid",
+      "checksum": "73e1702210a8ab6decf69ba6c4fa1b4a35a5f057aeef7677225b72068bf5a5f9"
+    },
+    {
+      "version": "20261112600001_payment_offline_payee",
+      "checksum": "40cec1a228f5c5f85995bc4ac71865b92799ff31efdb865df99d8347d4531fe3"
+    },
+    {
+      "version": "20261112900001_platform_partitions_backfill",
+      "checksum": "6c61dd02b58a0855a8991f9c43d44b6726ababe102101a85f6101ac775869f15"
+    },
+    {
+      "version": "20261112960001_settlement_platform_invoice_info",
+      "checksum": "57410a96ae7d78a1ae3a54824921d5c2eb9b388edca8ff43f1faa8cca36519cf"
+    },
+    {
+      "version": "20261112980001_dispute_buyer_supplements",
+      "checksum": "faf0eb1d6861505e0b144ff769e785bd2604d0905a888f6d9ca3f289965bc9d9"
+    },
+    {
+      "version": "20261112980002_settlement_attachments",
+      "checksum": "667b9296eece78b93f03478597b581e59bd3b98f75a8017d7750cbd7431ee034"
+    },
+    {
+      "version": "20261112980003_payment_voucher_keys",
+      "checksum": "099b9102afdc1d49519e1e1ffa5dbfa313ed3579f53299323061e1a8eb48bd04"
+    },
+    {
+      "version": "20261112980004_wallet_adjustment_vouchers",
+      "checksum": "e642088478bfaf32df47f89e7baa276f604fc28d8b748e0131166b2fc213f9e6"
+    },
+    {
+      "version": "20261112990001_request_meters_billed_at",
+      "checksum": "6ab478eb8e0e0288dd0f42f57f5e1e94fbedf65d3dc0779d83d308a27138ba9f"
+    },
+    {
+      "version": "20261112991001_asset_listing_overhead",
+      "checksum": "38c252d4b24144e58e8c0de0759b47afb84e88e8ae44f75b76d43b6da3276ad0"
+    },
+    {
+      "version": "20261112991002_billing_meter_overhead",
+      "checksum": "cb1262149ebe5a5b123af733a85f37cb825d0c6d30bd4d64cf416e2d1c4354be"
+    },
+    {
+      "version": "20261112991003_gateway_routing_allow_overhead",
+      "checksum": "309bc4f41cbb949ed008336f0ac65cc7174b289fadbd5a650eb0556ebd478a86"
+    },
+    {
+      "version": "20261112991004_platform_overhead_settings",
+      "checksum": "7824d276091b071b25a16d01bdc0760ae0aee6850ba7aa849bdbba83fc0ff09f"
+    },
+    {
+      "version": "20261112991005_verification_report_overhead",
+      "checksum": "bdd02160a259c4c49dcc4670f7e5e618fd5d4f28742a5c36516b370fe0fa08a2"
+    },
+    {
+      "version": "20261112991006_usage_upstream_cache",
+      "checksum": "2a125673f142e418e01baee78dfcb46c9a528a46bb952986e2cb6604596bd192"
+    },
+    {
+      "version": "20261112992001_asset_proxy",
+      "checksum": "e4c8241f37a6fe1c5cf88ad254004bfca99aac1615f218a7a55aa9dfca454319"
+    },
+    {
+      "version": "20261112992002_egress_route_rev",
+      "checksum": "893fb6c17b477218b83dc1621fdf331447aacbe0d9ed982b1cb0708e0a137d66"
+    },
+    {
+      "version": "20261112993001_verification_overhead_distribution",
+      "checksum": "27b17b6e034d5d4192516af51afece66a2e3e6cdbc836b5d56835808ba96458f"
+    },
+    {
+      "version": "20261112994001_meter_coef_fit",
+      "checksum": "9881406f19a6ba47cc8440bcd0df384c54c331a88720a49af3bc7ff8397b1930"
+    },
+    {
+      "version": "20261113995001_group_failure_attribution",
+      "checksum": "1a3671a38daa05ce9ba0acc04f897e0e99abec4cd8068a3896512783cd3f0459"
+    },
+    {
+      "version": "20261113996001_overhead_review_fixes",
+      "checksum": "6b3268051d692745cf28266d0f155cccd2999c7ea82c0f41d5daf6665eb3d41d"
+    },
+    {
+      "version": "20261113997001_meter_out_reasoning",
+      "checksum": "d25d1760cb5f9692c20582aceb174e2d9cccf24fdb4f84eea15779677dc5085b"
+    },
+    {
+      "version": "20261113998001_init_imports",
+      "checksum": "6f571bf549203420c295bc194d270d0066553ea28dd4b63558af626908c9db47"
+    },
+    {
+      "version": "20261114000001_procurement_purchase_orders",
+      "checksum": "39032f70743389912282b46dc28cd4ea6df18c0ab9b7face7abcccae146dffd6"
+    },
+    {
+      "version": "20261114000002_procurement_review_fixes",
+      "checksum": "8d245f708b8fd4b75550057d0a919639ba0eb636cc89079271b00a4f918ed0e6"
+    },
+    {
+      "version": "20261114100001_market_first_batch",
+      "checksum": "ff432755df59cb17dac86c2c4fb2ef3b9199b9fc2cffac9b17a90b5423b80353"
+    },
+    {
+      "version": "20261114200001_market_trust_grades",
+      "checksum": "501ed208d4e8b7b4c24a91a5151c58b33525836c51af67a36c06c2e5603a337e"
+    },
+    {
+      "version": "20261114200002_apikey_routes_security",
+      "checksum": "4e5c74364ddf2d3ac4d5eeaa2310dc41c65e1b5503d651fd7454bc0a8ed3e4c6"
+    },
+    {
+      "version": "20261114200003_trust_review_fixes",
+      "checksum": "a2808e83b45f6019a1c8296d30205f3d119f300b997228996dd922ae32b85555"
+    },
+    {
+      "version": "20261114300001_procurement_step2",
+      "checksum": "a4a6549cfb6f7a21d029feb96d307f6d3ba157c243e0f2c8889512e3e2bbf059"
+    },
+    {
+      "version": "20261114300002_procurement_step2_fixes",
+      "checksum": "1f3f6a5ddef355137986d74656f79e84b17517e07b649d257c4b94a35e3696d3"
+    },
+    {
+      "version": "20261114400001_procurement_tail_final_statement",
+      "checksum": "eac379c8fcdf32c1a6124380c5473597f6e33e676c282887004c9dc8b054797b"
+    },
+    {
+      "version": "20261115000001_procurement_stmt_negative_recovery",
+      "checksum": "7ffa9d77d24a2d61cabef29d11ae05c7ba7df88f1cc839526ee82b985927b683"
+    },
+    {
+      "version": "20261115100001_trust_appeal_review_grade_override",
+      "checksum": "85196155ebef5210c0cf4e46ffebe7c3c2d122a726051a0874c207354ae2038d"
+    },
+    {
+      "version": "20261115200001_account_groups",
+      "checksum": "b186d5cf012239e18270792ec5415f9b07711b86ab975d2924e050c62fabbf8d"
+    },
+    {
+      "version": "20261115200002_account_suspects_expired",
+      "checksum": "a1e655131f7deff70438bb1bcfd6560ce557bac3a7a4a1dd90011d7eee246031"
+    },
+    {
+      "version": "20261115300001_supplier_onboarding",
+      "checksum": "be2ff0ad9c3e27ca00f77a7ebb0308f99585ac6865f9f6ee398ed3e697c0b4db"
+    },
+    {
+      "version": "20261115400001_procurement_overdue_recovery",
+      "checksum": "e81dc01c745bbbfc5bf0a96833caca17426cff5bc0495cf333ef278e244cd3f3"
+    },
+    {
+      "version": "20261115500001_accounting_invoice_check",
+      "checksum": "5b580044ef7f10d08dc6bcdc0a25fa7efe24467f7c76cd1701c57bc4bb417903"
+    },
+    {
+      "version": "20261115500002_invoice_check_unchecked",
+      "checksum": "13ae1ea981e75675e34b0ef36b9f14dd392970a98363556f22bd980a0700413b"
+    },
+    {
+      "version": "20261116000001_automation_base",
+      "checksum": "2cc66330e74f301e468884d2db48686f173a20ecb006cd8b3a7d214459119542"
+    },
+    {
+      "version": "20261116100001_automation_finance",
+      "checksum": "8aa93f865c16026cbfc2c45570ec8b16d2bef8072fe8f04bc781fdc083393ea0"
+    },
+    {
+      "version": "20261116200001_seller_reminders",
+      "checksum": "246d1bc4396fac0e2bb71e734af86f28e35487d3bb67ef12904ebe1c5e5618f3"
+    },
+    {
+      "version": "20261116300001_buyer_small_items",
+      "checksum": "1299a2c646fa86f5f6de6926970b1b4acaa0a64ce825ed5c9b4753c36abea7be"
+    },
+    {
+      "version": "20261116300002_dispute_seller_replied_at",
+      "checksum": "00432f06a80537c0a9d2e12635bf4144145381bf5c6b809c2f32a9e2427b0429"
+    },
+    {
+      "version": "20261117000001_staff_notifications",
+      "checksum": "807a1dee12d943d8697dbb3afd3906dc55bba2adcb71dc4ad75e51a12cc07fdf"
+    },
+    {
+      "version": "20261117100001_listing_dispute_auto",
+      "checksum": "8f86291203a592d816718d49102405c069c7f7e707c403e0c7fdab05016352b6"
+    },
+    {
+      "version": "20261117100002_dispute_item_reversed_income",
+      "checksum": "d95db378ed5e86519ae2b6aab8f346468054e13dbcb8a52d0b5b5e8b3024f91f"
+    },
+    {
+      "version": "20261117200001_refund_settle_auto",
+      "checksum": "28208190672b475830445f09f332a7ae69d6441de87bec2fe26b35f854e7354d"
+    },
+    {
+      "version": "20261117200002_after_lock_rotate",
+      "checksum": "d050d41fd8cf9ae91bcd5645932f6890abfe858f6e1b9246f66403da92c97dc0"
+    },
+    {
+      "version": "20261117300001_proc_recon_automation",
+      "checksum": "fef4ee8731164dadfb3e45e6ba367c3851e15878babcda12bf827bce28f43d16"
+    },
+    {
+      "version": "20261117300002_proc_recon_review_fixes",
+      "checksum": "d8bb1d3bb1d9b3c83f03ef9a23db85d478c69d0010a9eb746f50033c18c0167c"
+    },
+    {
+      "version": "20261117400001_gateway_rejections",
+      "checksum": "1bded4d965376a870bece91cd0f328a0519d0ec667d30dfb97b9fd991aecb69f"
+    },
+    {
+      "version": "20261118000001_finance_batch3",
+      "checksum": "02061d14d25b2d47059c27e670207adca037901407627655b36b9ebe2ef1d8dd"
+    },
+    {
+      "version": "20261118000002_finance_batch3_review_fixes",
+      "checksum": "234a4abe3aeba053d79e6f9cc8cda7e05af9f1e30887a01f92be1e43ee1621e8"
+    },
+    {
+      "version": "20261118100001_kyc_billing",
+      "checksum": "2c515c136286f1e33175c494def46396c2f67b2d48cf3af4646eb766bea3dc4a"
+    },
+    {
+      "version": "20261118100002_kyc_billing_review_fixes",
+      "checksum": "7f53a7560f6b23e666ab89a7545f081b418d4bce4165cb0ad6580e346b4dd260"
+    },
+    {
+      "version": "20261118200001_seller_b3",
+      "checksum": "53c31cc2e911ea4629c0249c27f043dc512f1da299839fdf1d3a6021285361f5"
+    },
+    {
+      "version": "20261118300001_refund_all_keep_keys",
+      "checksum": "4648b4b3aa8a14a243d4ac7f17e115d191ee93e9fc8bb173ded2981a3efefbbf"
+    },
+    {
+      "version": "20261118300002_refund_disputed_at_settle",
+      "checksum": "d87e0e287e371b270256a703a415b6307208bb6e698ec666e7b7106350577588"
+    },
+    {
+      "version": "20261118400001_admin_efficiency",
+      "checksum": "3f3572ea8d8a3efeae9b1ed24734e9e1dec4acebbc4f846c02cffe101a185643"
+    },
+    {
+      "version": "20261119000001_boss_switch_decisions",
+      "checksum": "a3f0c3c2a78b9fec786be06ec6dd195b502181c128b773da30eb07be06d3e5f9"
+    },
+    {
+      "version": "20261119100001_trial_credit",
+      "checksum": "0d0c806b7981176cea051dba2df59b98a223b8db69b42e5d211716ce56d3eef2"
+    },
+    {
+      "version": "20261119200001_seller_cases",
+      "checksum": "eb552f5ed6a1b119f36894a994886c1e3446369c01a88415f293a442a3e9559b"
+    },
+    {
+      "version": "20261120000401_asset_probe_purpose",
+      "checksum": "8576fd4ab31038d0fe29eebab4b079718333a8004df57b499fd467c23d66dba8"
+    },
+    {
+      "version": "20261120000501_dispute_events",
+      "checksum": "2369ec0e0b5d8d4a4943e8e1659fdbce0aac1fe768163721fe07bfa8e76afb5a"
+    },
+    {
+      "version": "20261120000701_recharge_handoff_refund_detail",
+      "checksum": "ed6d9fc9ff84903005a8ebf901883cdcf2606eb1fd50ff423e619e958fe8c908"
+    },
+    {
+      "version": "20261120000801_meter_cmp_tokens",
+      "checksum": "1fe712a427795a34116d001908c131c8e156929570259835a9b2c9a4e5094f51"
+    },
+    {
+      "version": "20261121000101_model_kind",
+      "checksum": "941e827064ae4b2808e08f1627b4f1d076b66c3e86e64e2bf8ebd2c99cea15ab"
+    },
+    {
+      "version": "20261121000201_responses_native",
+      "checksum": "5723f44116f9d67c69fb5b7c9d1bb566a169dfcf833d4422a0c62317b28d65db"
+    },
+    {
+      "version": "20261121000301_usage_buyer_tags",
+      "checksum": "69c509ed7dd14dc6796fe9a4e6bfa1add3ec15d550bf2150e62faf9fbf9f60a5"
+    },
+    {
+      "version": "20261121000401_audit_hash_chain",
+      "checksum": "761e9cd1a8272519e7deb7034dec03a912510eac6b7762ca35b5bbca16077db7"
+    },
+    {
+      "version": "20261121000501_status_incidents",
+      "checksum": "c624cdb124d40c760f3f05800a630e56324d5d1921cd99fc5514393b222eef15"
+    },
+    {
+      "version": "20261121000502_market_price_daily",
+      "checksum": "7d192292415fae1bce5bfa815fa1c6e3593d114ebd02cb7e0abc523534a4a4e4"
+    },
+    {
+      "version": "20261121000503_user_watchlists",
+      "checksum": "a538529b286542aa7cf8bdda8caa7ed44fc1136d841c6cadc911bd9a4c5a008d"
+    },
+    {
+      "version": "20261121000601_price_notice_email",
+      "checksum": "eaf76f1a8050145bfa2b6465034aaeac1baec429b893181ef941955b418ee316"
+    },
+    {
+      "version": "20261121000701_promos",
+      "checksum": "873c5156c90538cd6906a04a319952d835564b2feff8fee615d09a7f4009b8e7"
+    },
+    {
+      "version": "20261122000001_listing_caps",
+      "checksum": "9d396766e1eeab121760c5eed49bf3f6c112110acddfff7427290fabf6a99ee2"
+    },
+    {
+      "version": "20261122000002_listing_route_daily",
+      "checksum": "5bb8b7fa99b771a73d75841bbb4275d112741aa4450d278995d8fcd2ba0583f0"
+    },
+    {
+      "version": "20261122000101_route_prefs",
+      "checksum": "36c21a2a9ac62cf854cb3e3c14a4a7cc73709083601fb7daaacc45b94a292791"
+    },
+    {
+      "version": "20261122000201_listing_caps_declared",
+      "checksum": "117edddf1b5b6b925149036333f63e4313351eaa2a4f69c1921a7e894cad9b67"
+    },
+    {
+      "version": "20261122000301_playground",
+      "checksum": "8026cac15dc0085241d0b487ed3bed772a1494323ae162ba00ac3512083d5c97"
+    },
+    {
+      "version": "20261122000501_income_auto_transfer",
+      "checksum": "8c9ba8231fd56d76e7281f081d03989ffd32a93dbf78ec19fa4355e1e0ab7069"
+    },
+    {
+      "version": "20261123000201_key_budgets",
+      "checksum": "f1f546f1cb4b38c190685b97593d3d87a6eef4d81d59518bc2df82fdf8160f65"
+    },
+    {
+      "version": "20261123000202_buyer_webhooks",
+      "checksum": "b1dd3a775ed81033cbfd1f460e4601c77be68d70ad8322e1877dfa75c2862447"
+    },
+    {
+      "version": "20261124000101_projects",
+      "checksum": "20a05e399db94d6a70d40dc8addec2621b594219b88be972eb4846846715b86f"
+    },
+    {
+      "version": "20261124000102_project_billed_seq",
+      "checksum": "e7d7c7e838957829ec73e6964c51a458d375690971486b5600bdeb00b71f9462"
+    },
+    {
+      "version": "20261124000301_auto_transfer_default_on",
+      "checksum": "2c30dea36c24d574e992806e7b89ee16c33c5cdbe594c3f6e23b185f538bcfbc"
+    },
+    {
+      "version": "20261125000101_admin_staff_credential_issue",
+      "checksum": "1f62953323ebdb345f737aea5ed45b4a05f606379e90a89c0f349f6d3b52f49d"
+    },
+    {
+      "version": "20261125000201_st_drop_partition",
+      "checksum": "a62f8de251db421c9b50edc9532c5bb970fb5bdaf756497c21efb83a7ea15834"
+    },
+    {
+      "version": "20261126000101_legal_d71",
+      "checksum": "473e79169717686f35d33ff9c8252c2f0aa9631f7f8ec16f388674a6d2fa7426"
+    },
+    {
+      "version": "20261126000102_agreement_render_params",
+      "checksum": "9b877f95c1cb24f4408dfbd8fe20bd201b672d5420cde5db4fcc1c3a60eb45f4"
+    },
+    {
+      "version": "20261126000103_agreement_version_render_params",
+      "checksum": "603cbaaefef7a07eb87df36749a0afffa44808c7ed12cd6337630d0e2e4fcd40"
+    },
+    {
+      "version": "20261127000101_report_usage_ref_cost",
+      "checksum": "1aac99b722b9b693ef32be26e6226130d8b288e431ca0a8de14a338027dfba42"
+    },
+    {
+      "version": "20261128000101_content_safety",
+      "checksum": "c46f9b75e8abb3d3c75f9b28825ac26fb69cceded2b2c3721a9445d3f7d72243"
+    },
+    {
+      "version": "20261128000401_content_safety_privacy_clause",
+      "checksum": "fc23d868641bed10eddcbfcf4abd52769464574af692eaedd618c1ffa346b66e"
+    },
+    {
+      "version": "20261128000501_api_key_platform_lock",
+      "checksum": "3c3de63341b4e5c21d33451ea020f43134696477c579f08ed235dd27d97ffb95"
+    },
+    {
+      "version": "20261128000601_agreement_clauses_final",
+      "checksum": "dc412cf0396bf355a9f7a04c413cc6ccc1f91a508e79d1615234f6f4451118fc"
+    },
+    {
+      "version": "20261129000101_single_admin",
+      "checksum": "28a17255be1796af177533c03306ebcdcb66ecfcf42dbd17058d3239002d2f88"
+    },
+    {
+      "version": "20261129000201_admin_channels",
+      "checksum": "634b49ab4b64b8f1fc6053326ce892cdf3fb2f3a4daf979ce41f3901b0092544"
+    },
+    {
+      "version": "20261129000301_formal_copy",
+      "checksum": "1a18bd880c4ce35c9376a26ffd8e1d4232664176e56290dc1b2c45e2f594f9fb"
+    },
+    {
+      "version": "20261129000401_admin_modules",
+      "checksum": "7c2bb24fdbee9ec7496a7110fa0e6b0fbe04ee4c523df99663bca511a2bae3a0"
+    },
+    {
+      "version": "20261130000101_formal_data",
+      "checksum": "fa7f3a6d6b5e8b2771f795ebb35a2689ae0b18649f63d6fb070865d4d8bc625c"
+    },
+    {
+      "version": "20261130000301_market_price_hourly",
+      "checksum": "6e4e1094f26b573a7bc344a7ffd91a63c70c66a5b273671db97f9e36b5f7ad79"
+    },
+    {
+      "version": "20261201000101_upstream_platforms",
+      "checksum": "1d52262f955533aa3b7e60dcf50909ea13d1ba423794e9eb32888a4382690852"
+    },
+    {
+      "version": "20261201000201_asset_import_model_map",
+      "checksum": "e118a53febcf07b602929a999aa771860575cd8ecfd0f1ada7a1b5163c20c658"
+    },
+    {
+      "version": "20261201000301_cloud_credentials",
+      "checksum": "b8a7aa192f5c4b08bcd7fff411dacf237b1a609a101aa7c01b0f88748ad9d101"
+    },
+    {
+      "version": "20261201000401_managed_accounts",
+      "checksum": "ac3ef660ff990ae94cf85e7b18195b6f48e8b7db4de2e9d53dce90bcb1f54704"
+    },
+    {
+      "version": "20261201000501_asset_cost_markup",
+      "checksum": "d62c06da9d8f7dc5640ffe5156c43bd09165448c83d69d8641eea4fea97d9587"
+    },
+    {
+      "version": "20261202000101_automation_builtin",
+      "checksum": "98c47fe5c8f9676973e5dd2983ebe405072905b5c9e3439ef64613432e9abcd1"
+    },
+    {
+      "version": "20261202000201_listing_builtin",
+      "checksum": "4dc38c323cfd311a0bf67767b0eaff223d4e20c7010e2c6e27abc359b04dd988"
+    },
+    {
+      "version": "20261202000301_identity_builtin",
+      "checksum": "f01b812ccc6b31f98042617b74e19eee5fbf9e9c1e6fe55e22a60471cfcb07b6"
+    },
+    {
+      "version": "20261202000401_buyer_money_builtin",
+      "checksum": "56e01cdb743b17ff2e5c7471632b0f9e93e87de096ece7c7c33a60810382098e"
+    },
+    {
+      "version": "20261202000501_settlement_failed_retry",
+      "checksum": "3eb826b19eb711129ae113a8c41d1c6f1f96e9834dfe30fdd06adc83ebd3d991"
+    },
+    {
+      "version": "20261202000601_procurement_builtin",
+      "checksum": "e425f15d61032aa5792b424c42e6129cade9534d09f5511b02c9dca792f9a478"
+    },
+    {
+      "version": "20261202000701_risk_builtin",
+      "checksum": "a3c692813baa09506b28c59a9b7b02dee47dcb024730ea09d3c0c5c1c2b5699c"
+    },
+    {
+      "version": "20261202009301_procurement_invoice_remind",
+      "checksum": "2c7c2c3adeebd0c19f10ff49a1e7eceb4d34c85f0adfee9f6b5a9b036e2d65dc"
+    },
+    {
+      "version": "20261202009901_settings_cleanup",
+      "checksum": "31d0f658de04c8439ed578cbada401d67be643ba52cfcfbf9ebd9582c4c2ded2"
+    },
+    {
+      "version": "20261203100101_report_staff_notice_ops_alert",
+      "checksum": "c4abe5a94e55b3f1331d28460ca52383f4e99af1e0ed48480ff0129d2896fd75"
+    },
+    {
+      "version": "20261204100101_ux2_supply_staff_notice_upstream",
+      "checksum": "c74e3b5fba037c46887ed6f68cb6dbeffc3481b41291e922862ead4a66afba4c"
+    },
+    {
+      "version": "20261204100201_ux2_buyer_ref_note",
+      "checksum": "1ff23b4111fa8a0409376ca3ef70bc87375e94fb9f697998462ca2dfd986e3cc"
+    },
+    {
+      "version": "20261204100301_ux2_cleanup_invoice_notice",
+      "checksum": "abd0386c251cabd8fca2c34be627948742cac99bbc72f0dc79f1a577ae9d7bb2"
+    }
+  ]
+}

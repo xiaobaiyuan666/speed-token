@@ -1,0 +1,113 @@
+/* 手机断点与 composables/viewport.ts 保持同步。表格由 table-cards.ts 补齐列名，可用 st-m-scroll 保留横向滚动。 */
+@media (max-width: 767px) {
+  /* 卡片、标题 */
+  .st-card { padding: 14px 12px; }
+  .st-stat-card { padding: 14px 12px; height: auto; min-height: 88px; }
+  .st-page-title { font-size: 18px; line-height: 26px; }
+  .st-m-cols-1 { grid-template-columns: minmax(0, 1fr) !important; gap: 12px !important; }
+  .st-m-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+  .st-m-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 8px !important; }
+  .st-m-stack { flex-direction: column !important; align-items: stretch !important; }
+  .st-m-stack > * { width: auto !important; max-width: 100%; flex: 0 0 auto !important; }
+
+  /* 弹窗：宽度不超出屏幕、上下留边，内容过长时弹窗内部滚动 */
+  .arco-modal { max-width: calc(100vw - 24px); box-sizing: border-box; }
+  .arco-modal-wrapper.arco-modal-wrapper-align-center .arco-modal,
+  .arco-modal-wrapper .arco-modal { top: 0; margin: 12px auto; }
+  .arco-modal-body { padding: 16px 14px; max-height: calc(100vh - 150px); overflow-y: auto; }
+  .arco-modal-header { padding: 0 14px; }
+  .arco-modal-footer { padding: 12px 14px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .arco-modal-footer > .arco-btn { margin-left: 0 !important; }
+  .arco-modal-simple { padding: 20px 16px; }
+
+  /* 抽屉：左右抽屉最宽占满屏 */
+  .arco-drawer { max-width: 100vw; }
+  .arco-drawer-body { padding: 12px; }
+  .arco-drawer-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .arco-drawer-footer > .arco-btn { margin-left: 0 !important; }
+
+  /* 下拉、气泡、选择器弹层不超出屏幕 */
+  .arco-dropdown, .arco-popover-popup-content, .arco-select-dropdown, .arco-tooltip-content { max-width: calc(100vw - 24px); box-sizing: border-box; }
+  .arco-trigger-popup { max-width: calc(100vw - 16px); }
+  /* 日期区间选择器：两个月份上下排 */
+  .arco-picker-range-container .arco-picker-range-panel-wrapper,
+  .arco-picker-range-wrapper { flex-direction: column; }
+  .arco-picker-container .arco-picker-shortcuts { display: none; }
+
+  /* 表单：标签放在输入框上面（横排标签在 351px 宽里会把输入框挤得很窄） */
+  .arco-form-layout-horizontal > .arco-form-item.arco-row { flex-direction: column; align-items: stretch; }
+  .arco-form-layout-horizontal > .arco-form-item > .arco-form-item-label-col,
+  .arco-form-layout-horizontal > .arco-form-item > .arco-form-item-wrapper-col { flex: 0 0 auto; width: 100%; max-width: 100%; }
+  .arco-form-layout-horizontal > .arco-form-item > .arco-form-item-label-col { justify-content: flex-start; padding-right: 0; margin-bottom: 4px; line-height: 22px; }
+  .arco-form-layout-horizontal > .arco-form-item > .arco-form-item-label-col > .arco-form-item-label { white-space: normal; text-align: left; }
+  .arco-form-layout-inline { flex-direction: column; align-items: stretch; }
+  .arco-form-layout-inline > .arco-form-item { margin-right: 0; }
+
+  /* 表格：保留列宽，整块左右滑动 */
+  .arco-table .arco-table-container,
+  .arco-table .arco-table-content-scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .arco-table .arco-table-element { min-width: 560px; }
+  .arco-table-size-small .arco-table-element, .arco-table-size-mini .arco-table-element { min-width: 480px; }
+  .arco-table .arco-table-th, .arco-table .arco-table-td { word-break: break-all; }
+  .arco-table-pagination { justify-content: center; }
+  .arco-pagination { flex-wrap: wrap; row-gap: 8px; justify-content: center; }
+  .arco-pagination-jumper, .arco-pagination-options { display: none; }
+
+  /* 描述列表：一行一项（标签 | 内容） */
+  .arco-descriptions-layout-horizontal .arco-descriptions-table,
+  .arco-descriptions-layout-horizontal .arco-descriptions-table > tbody { display: block; width: 100%; }
+  .arco-descriptions-layout-horizontal .arco-descriptions-row { display: grid; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); }
+  .arco-descriptions-layout-horizontal .arco-descriptions-item-label,
+  .arco-descriptions-layout-horizontal .arco-descriptions-item-value { display: block; word-break: break-all; }
+  /* 页面里给标签列写了固定宽度（如 label-style width 150px）时，手机上改按内容宽，避免值被挤成一两字一行 */
+  .arco-descriptions-layout-horizontal .arco-descriptions-item-label { width: auto !important; max-width: 40vw; }
+  .arco-descriptions-layout-inline-horizontal .arco-descriptions-table,
+  .arco-descriptions-layout-inline-horizontal .arco-descriptions-table > tbody,
+  .arco-descriptions-layout-inline-horizontal .arco-descriptions-row,
+  .arco-descriptions-layout-inline-horizontal .arco-descriptions-item { display: block; width: 100%; }
+
+  /* 页签：标签可横滑，内容区不额外缩进 */
+  .arco-tabs-nav-tab { overflow-x: auto; }
+  .arco-tabs-content { padding-top: 12px; }
+
+  /* 点按区域：小号 / 迷你按钮至少 32px 高，表格里的文字按钮左右留出手指位置 */
+  .arco-btn-size-mini, .arco-btn-size-small { height: 32px; min-width: 32px; }
+  .arco-table .arco-btn-text, .arco-table .arco-link { padding-left: 6px; padding-right: 6px; min-height: 32px; }
+  .arco-switch { min-width: 40px; }
+
+  /* 提示条：操作按钮放到下一行，不挤正文 */
+  .arco-alert { flex-wrap: wrap; align-items: flex-start; }
+  .arco-alert-action { margin-left: 0; margin-top: 8px; flex-basis: 100%; }
+
+  /* 输入框写死宽度的（筛选栏常见）不超出屏幕 */
+  .st-content .arco-input-wrapper, .st-content .arco-select-view, .st-content .arco-picker, .st-content .arco-input-number { max-width: 100%; }
+  .st-content .arco-space-wrap { max-width: 100%; }
+
+  /* 表格改卡片（.st-m-cards 是手机宽度下内容区 main 上的类；列标题由 composables/table-cards.ts 贴在 td 的 data-label 上） */
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-container, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-content-scroll-x { overflow: visible; border: 0; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-element { min-width: 0 !important; width: 100% !important; table-layout: auto; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-element, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-element > tbody { display: block; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-element > colgroup, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-element > thead, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-header { display: none; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-tr { display: block; margin-bottom: 10px; padding: 6px 0; border: 1px solid var(--st-table-line); border-radius: 8px; background: var(--st-bg-card); }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-tr:hover > .arco-table-td { background: transparent; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    position: static !important; width: auto !important; border: 0 !important; background: transparent !important;
+  }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td::before { content: attr(data-label); flex: none; max-width: 40%; padding: 4px 0 4px 12px; font-size: 12px; line-height: 22px; color: var(--st-text-3); }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td:not([data-label])::before, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td[data-label=""]::before { display: none; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td > .arco-table-cell { flex: 1; min-width: 0; padding: 4px 12px; text-align: right; justify-content: flex-end; display: flex; flex-wrap: wrap; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td[data-label=""] > .arco-table-cell { justify-content: flex-start; text-align: left; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-td .arco-table-td-content, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-cell-wrap-value { text-align: right; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-col-fixed-left-last::after, .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-col-fixed-right-first::after { display: none; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-empty-row { border: 0; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-empty-row > .arco-table-td { justify-content: center; }
+  .st-m-cards .arco-table:not(.st-m-scroll) .arco-table-empty-row > .arco-table-td > .arco-table-cell { justify-content: center; text-align: center; }
+
+  /* 横排步骤条（上架资产等）：标题字号缩小、可以折行，不再被截掉一半 */
+  .arco-steps-label-horizontal .arco-steps-item-node { margin-right: 6px; }
+  .arco-steps-label-horizontal .arco-steps-item-content { max-width: calc(100% - 34px); }
+  .arco-steps-label-horizontal .arco-steps-item-title { font-size: 13px; line-height: 18px; padding-top: 5px; padding-right: 6px; white-space: normal; word-break: break-all; }
+  .arco-steps-label-horizontal .arco-steps-item:not(:last-child) { margin-right: 6px; }
+  .arco-steps-label-horizontal .arco-steps-item:not(:last-child) .arco-steps-item-title::after { display: none; }
+}

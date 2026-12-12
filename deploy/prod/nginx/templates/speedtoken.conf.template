@@ -1,0 +1,275 @@
+# SpeedToken 站点（envsubst 渲染：只替换 ST_DOMAIN_WEB / ST_DOMAIN_API / ST_DOMAIN_ADMIN）。
+#
+#   ${ST_DOMAIN_WEB}    主站：前端静态文件 + /api/*（不含 /api/admin/*）+ 支付与实名回调
+#   ${ST_DOMAIN_API}    推理接口：/v1/*（= 业务层 ST_PUBLIC_API_BASE），流式关缓冲、长超时、按 IP 与按 Key 限速
+#   ${ST_DOMAIN_ADMIN}  管理端：前端静态文件（/admin/*）+ /api/admin/*，整站 IP 白名单
+#
+# 三个域名都不反代 /internal/*（业务层把它单独监听在 engine 网段，边界层本来也连不到，这里再挡一层）。
+
+# ------------------------------------------------------------ 容器内健康检查（只听回环）
+server {
+    listen 127.0.0.1:8088;
+    access_log off;
+    location = /nginx-health { default_type text/plain; return 200 "ok\n"; }
+    location / { return 404; }
+}
+
+# ------------------------------------------------------------ HTTP：只放 ACME 校验，其余跳 HTTPS
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log off;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/acme; default_type text/plain; }
+    location / { return 444; }
+}
+
+server {
+    listen 80;
+    server_name ${ST_DOMAIN_WEB} ${ST_DOMAIN_API} ${ST_DOMAIN_ADMIN};
+    location ^~ /.well-known/acme-challenge/ { root /var/www/acme; default_type text/plain; }
+    # $host 只可能是上面三个域名之一，不会被 Host 头带到别的站点
+    location / { return 301 https://$host$request_uri; }
+}
+
+# ------------------------------------------------------------ HTTPS：未知 SNI 直接拒绝握手
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name _;
+    ssl_reject_handshake on;
+}
+
+# ------------------------------------------------------------ 主站
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${ST_DOMAIN_WEB};
+    include /etc/nginx/snippets/ssl.conf;
+    ssl_certificate     /etc/letsencrypt/live/${ST_DOMAIN_WEB}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${ST_DOMAIN_WEB}/privkey.pem;
+
+    root /usr/share/nginx/speedtoken;
+    limit_conn st_conn_ip 200;
+
+    location ^~ /internal/  { return 404; }
+    location = /healthz     { return 404; }
+    # 管理端只走独立域名
+    location ^~ /api/admin/ { default_type application/json; return 404 '{"error":{"code":"not_found","message":"接口不存在"}}'; }
+    location ^~ /admin      { return 404; }
+    # 推理接口只走 API 域名
+    location ^~ /v1/ {
+        default_type application/json;
+        return 404 '{"error":{"code":"not_found","type":"not_found","message":"推理接口地址是 https://${ST_DOMAIN_API}/v1"}}';
+    }
+
+    # 支付、退款、实名渠道回调：模块自己验签；不按登录限速，只防刷
+    location ^~ /api/callback/ {
+        limit_req zone=st_callback_ip burst=200 nodelay;
+        client_max_body_size 1m;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 登录、注册、发验证码、重置密码：按 IP 严格限速（短信轰炸、撞库）
+    location ~ ^/api/auth/(login|register|code|password/reset)$ {
+        limit_req zone=st_auth_ip burst=10 nodelay;
+        client_max_body_size 64k;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 文件上传：单个 ≤ 10MB（server/internal/file MaxUploadBytes）+ 表单开销
+    location = /api/console/files {
+        limit_req zone=st_api_ip burst=20 nodelay;
+        client_max_body_size 11m;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # Playground：api 进程内调网关，SSE 逐段回给浏览器。与 /v1 一样关缓冲、读超时放到 T_MAX + 20 秒
+    # （思考型模型首字前可能静默超过 60 秒，走默认的 /api/ 会被边界层 504 截断）；请求体上限与业务层一致（1MB）
+    location = /api/console/playground/chat {
+        limit_req zone=st_api_ip burst=20 nodelay;
+        client_max_body_size 1m;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 620s;
+        proxy_send_timeout 620s;
+        gzip off;
+        proxy_pass http://st_api;
+    }
+
+    # 普通前缀（不带 ^~），让上面的正则 location（登录类接口）有机会匹配
+    location /api/ {
+        limit_req zone=st_api_ip burst=60 nodelay;
+        client_max_body_size 1m;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 构建产物带内容哈希，长缓存
+    # 构建时已生成同名 .gz（web/vite.config.ts 的 precompress），gzip_static 直接发预压缩文件；没有 .gz 的照旧实时压缩
+    location ^~ /assets/ {
+        include /etc/nginx/snippets/headers-static.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        gzip_static on;
+        try_files $uri =404;
+    }
+
+    location = /index.html {
+        include /etc/nginx/snippets/headers-static.conf;
+        add_header Cache-Control "no-cache" always;
+        gzip_static on;
+    }
+
+    # SPA：前端路由一律回落到 index.html
+    location / {
+        include /etc/nginx/snippets/headers-static.conf;
+        gzip_static on;
+        try_files $uri /index.html;
+    }
+}
+
+# ------------------------------------------------------------ 推理接口
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${ST_DOMAIN_API};
+    include /etc/nginx/snippets/ssl.conf;
+    ssl_certificate     /etc/letsencrypt/live/${ST_DOMAIN_API}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${ST_DOMAIN_API}/privkey.pem;
+
+    default_type application/json;
+
+    location ^~ /internal/ { return 404 '{"error":{"code":"not_found","type":"not_found","message":"not found"}}'; }
+
+    location = /healthz {
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 03 8.2「Nginx（/v1/ 位置）」：流式关缓冲、长超时（T_MAX 600 秒 + 20）、请求体 4MB（ST_GATEWAY_MAX_BODY_MB）
+    location ^~ /v1/ {
+        # 按 IP、按 Key 两层（7.5）。阈值是粗上限，比任何套餐的网关限速都宽；精确限速在网关
+        limit_req  zone=st_v1_ip  burst=100 nodelay;
+        limit_req  zone=st_v1_key burst=60  nodelay;
+        limit_conn st_conn_ip  128;
+        limit_conn st_conn_key 64;
+        client_max_body_size 4m;
+        client_body_buffer_size 1m;
+
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 620s;
+        proxy_send_timeout 620s;
+        gzip off;
+
+        error_page 429 = @v1_too_many;
+        error_page 413 = @v1_too_large;
+        proxy_pass http://st_api;
+    }
+
+    # 边界层自己拒绝时也给 OpenAI 风格的错误体
+    location @v1_too_many {
+        default_type application/json;
+        add_header Retry-After 1 always;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        return 429 '{"error":{"code":"rate_limit_exceeded","type":"rate_limit_exceeded","message":"请求过于频繁，请稍后再试"}}';
+    }
+    location @v1_too_large {
+        default_type application/json;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        return 413 '{"error":{"code":"request_too_large","type":"invalid_request_error","message":"请求体超过 4MB 上限"}}';
+    }
+
+    location / { return 404 '{"error":{"code":"not_found","type":"not_found","message":"not found"}}'; }
+}
+
+# ------------------------------------------------------------ 管理端（独立域名 + IP 白名单，03 7.9）
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${ST_DOMAIN_ADMIN};
+    include /etc/nginx/snippets/ssl.conf;
+    ssl_certificate     /etc/letsencrypt/live/${ST_DOMAIN_ADMIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${ST_DOMAIN_ADMIN}/privkey.pem;
+
+    # allow ...; deny all;（admin-allowlist.conf，白名单外 403）
+    include /etc/nginx/admin-allowlist.conf;
+
+    root /usr/share/nginx/speedtoken;
+    limit_conn st_conn_ip 100;
+
+    location ^~ /internal/ { return 404; }
+    location = /healthz    { return 404; }
+    location ^~ /v1/       { return 404; }
+    location = /           { return 302 /admin/; }
+
+    location ~ ^/api/admin/auth/(login|totp/bind|password)$ {
+        limit_req zone=st_auth_ip burst=10 nodelay;
+        client_max_body_size 64k;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 财务上传银行回单
+    location = /api/admin/files {
+        limit_req zone=st_admin_ip burst=20 nodelay;
+        client_max_body_size 11m;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 普通前缀（不带 ^~），让上面的登录类正则 location 有机会匹配
+    location /api/admin/ {
+        limit_req zone=st_admin_ip burst=60 nodelay;
+        client_max_body_size 1m;
+        # 导出、全量重建等慢接口
+        proxy_read_timeout 120s;
+        include /etc/nginx/snippets/proxy-common.conf;
+        include /etc/nginx/snippets/headers-proxy.conf;
+        proxy_pass http://st_api;
+    }
+
+    # 管理端前端只调 /api/admin/*，其余业务接口不在这个域名开放
+    location ^~ /api/ { default_type application/json; return 404 '{"error":{"code":"not_found","message":"接口不存在"}}'; }
+
+    # 评估 G12：主站的 public/robots.txt 允许收录公开页；管理端域名整站不收录（复审遗留 19：同样带静态页安全头）
+    location = /robots.txt {
+        include /etc/nginx/snippets/headers-static.conf;
+        default_type text/plain;
+        return 200 "User-agent: *\nDisallow: /\n";
+    }
+
+    # 预压缩文件（同主站）
+    location ^~ /assets/ {
+        include /etc/nginx/snippets/headers-static.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        gzip_static on;
+        try_files $uri =404;
+    }
+
+    location = /index.html {
+        include /etc/nginx/snippets/headers-static.conf;
+        add_header Cache-Control "no-cache" always;
+        gzip_static on;
+    }
+
+    location / {
+        include /etc/nginx/snippets/headers-static.conf;
+        gzip_static on;
+        try_files $uri /index.html;
+    }
+}

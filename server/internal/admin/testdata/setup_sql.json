@@ -1,0 +1,5 @@
+{
+  "operator": "SELECT COALESCE((SELECT btrim(COALESCE(value->>'name', '')) <> '' AND btrim(COALESCE(value->>'uscc', '')) <> '' AND btrim(COALESCE(value->>'address', '')) <> '' AND (btrim(COALESCE(value->>'phone', '')) <> '' OR btrim(COALESCE(value->>'email', '')) <> '') FROM system_settings WHERE key = 'operator_entity'), false)",
+  "payee": "SELECT COALESCE((SELECT (btrim(COALESCE(p.value->>'name', '')) <> '' OR btrim(COALESCE((SELECT o.value->>'name' FROM system_settings o WHERE o.key = 'operator_entity'), '')) <> '') AND btrim(COALESCE(p.value->>'bank', '')) <> '' AND btrim(COALESCE(p.value->>'account', '')) <> '' FROM system_settings p WHERE p.key = 'offline_payee'), false)",
+  "invoice": "SELECT COALESCE((SELECT btrim(COALESCE(value->>'name', '')) <> '' AND btrim(COALESCE(value->>'tax_no', '')) <> '' AND btrim(COALESCE(value->>'address_phone', '')) <> '' AND btrim(COALESCE(value->>'bank_account', '')) <> '' FROM system_settings WHERE key = 'platform_invoice_info'), false)"
+}

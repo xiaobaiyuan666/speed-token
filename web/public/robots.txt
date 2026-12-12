@@ -1,0 +1,19 @@
+# 公开内容可收录。排除工作台、管理端与 API。
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /v1/
+Disallow: /admin
+Disallow: /account
+Disallow: /auth/
+Disallow: /buy
+Disallow: /sell/
+Disallow: /sell$
+Disallow: /wallet
+Disallow: /messages
+Disallow: /me$
+Disallow: /me/
+Disallow: /invite
+Disallow: /playground
+Disallow: /start
+Disallow: /forgot

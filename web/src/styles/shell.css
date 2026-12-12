@@ -1,0 +1,115 @@
+/* 顶栏、侧栏和移动抽屉共用同一套样式，避免样式依赖路由的加载顺序。 */
+.st-console { min-height: 100vh; background: var(--st-bg-page); }
+.st-topbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: var(--st-topbar-h);
+  padding: 0 20px 0 24px;
+  background: var(--st-topbar-bg);
+  color: var(--st-topbar-text);
+  box-shadow: 0 2px 6px #15181f14;
+}
+.st-topbar__left, .st-topbar__right { display: flex; align-items: center; }
+.st-topbar__left { gap: 22px; min-width: 0; height: 100%; }
+.st-topbar__right { gap: 16px; flex: none; white-space: nowrap; }
+.st-topbar__menu {
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-left: -8px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+}
+.st-brand__admin, .st-ws-tag, .st-env {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid #ffffff80;
+  border-radius: 10px;
+  color: var(--st-topbar-text);
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.st-user { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.st-user .arco-avatar { color: #4f86b2; background: #e9f5ff; border: 1px solid #cce4f8; }
+.st-user__name { max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-sider {
+  position: fixed;
+  inset: var(--st-topbar-h) auto 0 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  width: var(--st-sider-w);
+  background: var(--st-bg-card);
+  border-right: 1px solid var(--st-table-line);
+  transition: width .2s;
+}
+.is-collapsed .st-sider { width: var(--st-sider-w-collapsed); }
+.st-sider__toggle {
+  flex: none;
+  height: 49px;
+  border: none;
+  border-top: 1px solid var(--st-table-line);
+  background: transparent;
+  color: var(--st-text-3);
+  cursor: pointer;
+  font-size: 16px;
+}
+.st-sider__toggle:hover { color: var(--st-primary-active); background: var(--st-menu-hover); }
+.st-content {
+  padding-top: var(--st-topbar-h);
+  margin-left: var(--st-sider-w);
+  min-height: 100vh;
+  transition: margin-left .2s;
+}
+.is-collapsed .st-content { margin-left: var(--st-sider-w-collapsed); }
+.st-content__inner { padding: 0 20px 24px; min-width: 0; }
+.st-source-foot { text-align: center; padding: 12px; font-size: 12px; color: var(--st-text-3); }
+
+.st-menu.arco-menu { flex: 1; min-height: 0; overflow-y: auto; background: transparent; }
+.st-menu .arco-menu-inner { padding: 8px; }
+.st-menu .arco-menu-item, .st-menu .arco-menu-inline-header {
+  height: 48px;
+  line-height: 48px;
+  font-size: 14px;
+  border-radius: 10px;
+  color: var(--st-text-1);
+}
+.st-menu .arco-menu-group .arco-menu-item { height: 40px; line-height: 40px; }
+.st-menu .arco-menu-item .arco-menu-icon { font-size: 16px; }
+.st-menu .arco-menu-item:hover { background: var(--st-menu-hover); }
+.st-menu .arco-menu-item.arco-menu-selected { background: var(--st-primary-fill); color: #fff; }
+.st-menu .arco-menu-item.arco-menu-selected .arco-icon { color: #fff; }
+.st-menu .arco-menu-group-title { display: flex; align-items: center; gap: 10px; color: var(--st-text-3); font-size: 12px; }
+.st-menu .arco-menu-group-title::after { content: ''; flex: 1; height: 1px; background: var(--st-table-line); }
+.st-menu .arco-menu-item.arco-menu-disabled,
+.st-menu .arco-menu-item.arco-menu-disabled .arco-icon { color: var(--st-text-4); }
+.st-menu .arco-menu-item.arco-menu-disabled:hover { background: transparent; }
+.st-sider-drawer .arco-drawer-body { padding: 0; display: flex; flex-direction: column; }
+.st-sider-drawer .st-menu .arco-menu-item { height: 44px; line-height: 44px; }
+
+@media (max-width: 1100px) {
+  .st-topbar__left, .st-topbar__right { gap: 10px; }
+  .st-user__name { display: none; }
+}
+@media (max-width: 767px) {
+  .st-topbar { padding: 0 12px; gap: 8px; }
+  .st-topbar__left, .st-topbar__right { gap: 6px; }
+  .st-topbar .st-brand__name { display: none; }
+  .is-mobile .st-content { margin-left: 0; }
+  .is-mobile .st-content__inner { padding: 0 12px 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-sider, .st-content { transition: none; }
+}

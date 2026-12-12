@@ -1,0 +1,207 @@
+/* 公共色板由 Arco 和业务组件共享。浮层挂在 body 下，变量在根节点和 body 同时生效。 */
+:root, body {
+  color-scheme: light;
+  --primary-1: 236, 245, 255;
+  --primary-2: 217, 236, 255;
+  --primary-3: 179, 216, 255;
+  --primary-4: 160, 207, 255;
+  --primary-5: 102, 177, 255;
+  --primary-6: 64, 158, 255;
+  --primary-7: 51, 126, 204;
+  --arcoblue-1: var(--primary-1);
+  --arcoblue-2: var(--primary-2);
+  --arcoblue-3: var(--primary-3);
+  --arcoblue-4: var(--primary-4);
+  --arcoblue-5: var(--primary-5);
+  --arcoblue-6: var(--primary-6);
+  --arcoblue-7: var(--primary-7);
+  --link-6: 22, 93, 255;
+  --link-7: 14, 66, 210;
+  --green-1: 240, 249, 235;
+  --green-2: 225, 243, 216;
+  --green-6: 103, 169, 67;
+  --orange-1: 253, 246, 236;
+  --orange-2: 250, 236, 216;
+  --orange-6: 184, 130, 48;
+  --orangered-1: 253, 241, 234;
+  --orangered-2: 250, 226, 212;
+  --orangered-6: 204, 106, 61;
+  --red-1: 254, 240, 240;
+  --red-2: 253, 226, 226;
+  --red-6: 220, 95, 104;
+  --success-6: var(--green-6);
+  --warning-6: var(--orange-6);
+  --danger-6: var(--red-6);
+  --color-text-1: var(--st-text-1);
+  --color-text-2: var(--st-text-2);
+  --color-text-3: var(--st-text-3);
+  --color-text-4: var(--st-text-4);
+  --color-border: #dcdfe6;
+  --color-border-2: #e9edf2;
+  --color-border-3: #dcdfe6;
+  --color-border-4: #c0c4cc;
+  --color-fill-1: #fafafa;
+  --color-fill-2: #f5f7fa;
+  --color-fill-3: #edf0f5;
+  --color-fill-4: #e4e7ed;
+  --border-radius-small: 5px;
+  --border-radius-medium: 5px;
+  --border-radius-large: 10px;
+
+  --st-ink: #111827;
+  --st-ink-2: #1b2433;
+  --st-up: rgb(var(--green-6));
+  --st-down: rgb(var(--red-6));
+  --st-font: "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+  --st-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* 导航强调色与主操作色分开，链接和小字号状态标签使用较深的文字色。 */
+  --st-primary-fill: #5B9CF6;
+  --st-primary: rgb(var(--primary-6));
+  --st-primary-hover: rgb(var(--primary-5));
+  --st-primary-active: rgb(var(--primary-7));
+  --st-primary-light: rgb(var(--primary-1));
+  --st-success: rgb(var(--success-6));
+  --st-success-light: rgb(var(--green-1));
+  --st-warning: rgb(var(--warning-6));
+  --st-warning-light: rgb(var(--orange-1));
+  --st-danger: rgb(var(--danger-6));
+  --st-danger-light: rgb(var(--red-1));
+  --st-info: #8B9098;
+  --st-info-light: #F4F4F5;
+  --st-text-1: #303133;
+  --st-text-2: #606266;
+  --st-text-3: #656B75;
+  --st-text-4: #B8BEC7;
+  --st-text-placeholder: #9BA2AD;
+  --st-border-input: #E2E5EA;
+  --st-table-line: #F0F0F0;
+  --st-row-hover: #F6FAFF;
+  --st-bg-page: #FAFAFA;
+  --st-bg-card: #FFFFFF;
+  --st-topbar-bg: #222430;
+  --st-topbar-text: #FFFFFFED;
+  --st-topbar-text-2: #FFFFFFB8;
+  --st-login-bg: #15181F;
+  --st-menu-hover: #F4F7FB;
+  --st-card-line: #edf0f5;
+  --st-primary-light-2: rgb(var(--primary-2));
+  --st-tag-blue: #1d68b8;
+  --st-tag-green: #3f7a22;
+  --st-tag-orange: #8a5a12;
+  --st-tag-red: #c9353f;
+
+  /* 圆角、阴影和布局尺寸 */
+  --st-radius-btn: 4px;
+  --st-radius-input: 5px;
+  --st-radius-card: 10px;
+  --st-shadow-popup: 0 7px 30px #1023381F;
+  --st-shadow-modal: 0 20px 80px #1023382E;
+  --st-shadow-login: 0 18px 50px rgba(0, 0, 0, .42);
+  --st-topbar-h: 55px;
+  --st-sider-w: 220px;
+  --st-sider-w-collapsed: 64px;
+
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+button, input, textarea, select { font-family: inherit; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--st-primary-active); outline-offset: 3px; }
+body {
+  font-family: var(--st-font);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--st-text-1);
+  background: var(--st-bg-page);
+  margin: 0;
+}
+
+.st-num { font-family: var(--st-mono); font-variant-numeric: tabular-nums; }
+.st-page { display: flex; flex-direction: column; gap: 16px; }
+.st-page-title { font-size: 20px; font-weight: 600; color: var(--st-text-1); margin: 0; line-height: 28px; }
+
+/* 内容卡片 */
+.st-card {
+  background: var(--st-bg-card);
+  border: 1px solid var(--st-card-line);
+  border-radius: var(--st-radius-card);
+  padding: 18px 20px;
+}
+
+/* 区块标题 */
+.st-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--st-text-1);
+  border-left: 3px solid var(--st-primary-fill);
+  padding-left: 10px;
+  margin: 0 0 18px;
+  line-height: 16px;
+}
+
+/* 统计卡片 */
+.st-stat-card {
+  background: var(--st-bg-card);
+  border: 1px solid var(--st-card-line);
+  border-radius: var(--st-radius-card);
+  padding: 18px 20px;
+  min-height: 104px;
+  box-sizing: border-box;
+}
+.st-stat-card__label { font-size: 12px; color: var(--st-text-3); }
+.st-stat-card__value { font-size: 22px; font-variant-numeric: tabular-nums; margin: 6px 0 4px; }
+.st-stat-card__foot { font-size: 11px; color: var(--st-text-3); }
+
+/* 状态标签：浅底深字 */
+.st-tag.arco-tag { border: 1px solid transparent; font-size: 12px; }
+.st-tag--gray.arco-tag { background: var(--st-info-light); color: var(--st-text-2); border-color: #E9E9EB; }
+.st-tag--orange.arco-tag { background: var(--st-warning-light); color: var(--st-tag-orange); border-color: #FAECD8; }
+.st-tag--green.arco-tag { background: var(--st-success-light); color: var(--st-tag-green); border-color: #E1F3D8; }
+.st-tag--red.arco-tag { background: var(--st-danger-light); color: var(--st-tag-red); border-color: #FDE2E2; }
+.st-tag--blue.arco-tag { background: var(--st-primary-light); color: var(--st-tag-blue); border-color: #D9ECFF; }
+.st-tag--primary.arco-tag { background: var(--st-primary-fill); color: #fff; }
+.st-tag--strike.arco-tag { text-decoration: line-through; }
+
+/* 管理端列表约定：主状态页签带数字；抽屉三档宽度 560 / 760 / 960（窄屏不超过视口） */
+.st-status-tabs { margin-bottom: 12px; }
+.st-tab-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--st-bg-page); color: var(--st-text-2); font-size: 12px; line-height: 18px; text-align: center; }
+.arco-tabs-tab-active .st-tab-count { background: var(--st-primary-light); color: var(--st-primary-active); }
+/* 需要处理的件数用红色徽标（components/TabCount.vue kind="todo"），总数用上面的灰色胶囊 */
+.st-tab-count--todo, .arco-tabs-tab-active .st-tab-count--todo { background: var(--st-danger); color: #fff; }
+
+/* 表单和浮层 */
+.arco-input-wrapper, .arco-select-view, .arco-textarea-wrapper, .arco-input-number, .arco-picker { border-radius: var(--st-radius-input); }
+.arco-modal { border-radius: 7px; box-shadow: var(--st-shadow-modal); }
+.arco-trigger-popup .arco-dropdown, .arco-popover-popup-content { box-shadow: var(--st-shadow-popup); }
+
+/* 可点开详情的列表行（composables/row-click.ts 给行加 st-row-click）：手型光标 + 悬停底色 */
+.arco-table-tr.st-row-click { cursor: pointer; }
+.arco-table-tr.st-row-click:hover > .arco-table-td { background: var(--st-row-hover); }
+
+/* 不覆盖禁用态和校验错误，避免在财务表单上丢失错误提示。 */
+.arco-input-wrapper:not(.arco-input-disabled, .arco-input-error, .arco-input-focus),
+.arco-select-view-single:not(.arco-select-view-disabled, .arco-select-view-error, .arco-select-view-focus) {
+  background: white;
+  border-color: var(--color-border);
+}
+.arco-input-wrapper:not(.arco-input-disabled, .arco-input-error, .arco-input-focus):hover,
+.arco-select-view-single:not(.arco-select-view-disabled, .arco-select-view-error, .arco-select-view-focus):hover {
+  border-color: var(--color-border-4);
+}
+.arco-input-wrapper.arco-input-focus:not(.arco-input-error) { background: white; border-color: var(--st-primary); }
+.arco-form-item-label { color: var(--st-text-2); }
+.arco-modal-header { min-height: 48px; justify-content: flex-start; }
+.arco-modal-title { text-align: left; font-weight: 600; }
+.arco-card-bordered { border-color: var(--st-card-line); border-radius: var(--st-radius-card); }
+.arco-table-th, .arco-table-td { border-color: var(--st-table-line); font-size: 12px; }
+.arco-table-th { background: white; color: var(--st-text-3); font-weight: 500; }
+.arco-table-th::before { display: none; }
+.arco-table-td { color: var(--st-text-2); }
+.arco-table-cell { line-height: 21px; }
+.arco-table-content { scrollbar-width: thin; }
+.arco-pagination-item-active { color: var(--st-tag-blue); background: var(--st-primary-light); }
+.arco-tag-checked.arco-tag-arcoblue { color: var(--st-tag-blue); }
+.arco-tag-checked.arco-tag-green { color: var(--st-tag-green); }
+.arco-tag-checked.arco-tag-orange { color: var(--st-tag-orange); }
+.arco-tag-checked.arco-tag-red { color: var(--st-tag-red); }
+.arco-tag-checked.arco-tag-orangered { color: #a64a1c; }

@@ -1,0 +1,100 @@
+{
+  "_comment": "【示例】生产初始化导入模板（D30，docs/06 6.4）。这是示例，不能直接用于生产：example 为 true 时 import-init 直接拒绝；里面的价格是示例数据（境外模型按示例汇率 7.2 折算），协议与披露文案是占位，版本号 example-* 在生产也会被拒。用法：复制一份到服务器（不要提交进仓库），删掉 example 字段和所有【示例】字样，按厂商官网与法务定稿逐项填写，先 --dry-run 校验，再 import-init --requested-by <发起人> 发起，另一位超管在管理端「模型目录 → 初始化导入」复核。价格一律写成字符串，单位：人民币元 / 百万 token（外币标价先按 ref_fx_rate 折成人民币再填）。费率写百分数字符串。",
+  "example": true,
+  "price_unit": "CNY_PER_1M_TOKENS",
+  "note": "【示例】首批模型目录与协议",
+  "models": [
+    {
+      "_comment": "【示例】国内模型：人民币标价，不填 ref_fx_rate。count_method=tokenizer 时 tokenizer 必填。缓存价不填时等于输入价。",
+      "model_code": "deepseek-chat",
+      "aliases": ["deepseek-v3"],
+      "display_name": "DeepSeek-V3",
+      "vendor": "DeepSeek",
+      "origin": "domestic",
+      "ref_price_in": "2",
+      "ref_price_out": "8",
+      "ref_price_cache_read": "0.5",
+      "ref_currency": "CNY",
+      "ref_source": "【示例】https://api-docs.deepseek.com/zh-cn/quick_start/pricing（示例数据，以官网为准）",
+      "ref_date": "2026-11-01",
+      "context_length": 128000,
+      "max_output_tokens": 8192,
+      "capabilities": {"stream": true, "tools": true, "vision": false, "messages_native": false},
+      "count_method": "tokenizer",
+      "tokenizer": "deepseek-v3"
+    },
+    {
+      "_comment": "【示例】境外模型：官网美元价 × ref_fx_rate 折成人民币后填 ref_price_*；ref_currency 写官方标价币种。上架（listable）还要等验真基线登记后在目录里选用。",
+      "model_code": "gpt-4o",
+      "aliases": ["gpt-4o-2024-08-06", "gpt-4o-2024-11-20"],
+      "display_name": "GPT-4o",
+      "vendor": "OpenAI",
+      "origin": "overseas",
+      "ref_price_in": "18",
+      "ref_price_out": "72",
+      "ref_price_cache_read": "9",
+      "ref_price_cache_write": "18",
+      "ref_currency": "USD",
+      "ref_fx_rate": "7.2",
+      "ref_source": "【示例】https://openai.com/api/pricing（示例汇率 7.2）",
+      "ref_date": "2026-11-01",
+      "cap_ratio_ppm": 1000000,
+      "floor_ratio_ppm": 200000,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "capabilities": {"stream": true, "tools": true, "vision": true, "messages_native": false},
+      "count_method": "tokenizer",
+      "tokenizer": "o200k_base"
+    }
+  ],
+  "endpoints": [
+    {
+      "_comment": "【示例】官方端点（A18：只认主机名完全一致）。model_codes 必须在本批或模型目录里。导入通过后直接是「已复核、启用」。",
+      "vendor": "DeepSeek",
+      "host": "api.deepseek.com",
+      "protocol": "openai",
+      "api_base": "https://api.deepseek.com/v1",
+      "provider_prefix": "openai",
+      "model_codes": ["deepseek-chat"]
+    },
+    {
+      "vendor": "OpenAI",
+      "host": "api.openai.com",
+      "protocol": "openai",
+      "api_base": "https://api.openai.com/v1",
+      "model_codes": ["gpt-4o"]
+    }
+  ],
+  "platform_fee": {
+    "_comment": "【示例】平台默认服务费率：8% / 下限 3% 只是 02 算例里的示意值；现行费率已定为 0.6% / 下限 0.6%（00 A410，见 init-import.prod.json）。effective_from 缺省为复核通过时刻。",
+    "rate_percent": "8",
+    "min_rate_percent": "3",
+    "note": "【示例】首期平台默认费率"
+  },
+  "agreements": [
+    {
+      "_comment": "【示例】正文二选一：content 直接写 Markdown，或 content_file 写相对本文件的路径（发起时读入）。版本号不能以 dev / example / test / demo 开头。正文须保留补充条款占位：用户服务协议 {{clause.ai_content_label}}，卖家协议、隐私政策 {{clause.tax_reporting}}（00 D71，导入时校验）。",
+      "kind": "user_service",
+      "version": "example-1",
+      "content": "# 【示例】SpeedToken 用户服务协议\n\n占位正文，正式文本由法务审定。\n\n## 运营主体\n\n本协议的签约方为 {{operator.name}}（统一社会信用代码 {{operator.uscc}}，住所 {{operator.address}}，联系电话 {{operator.phone}}，邮箱 {{operator.email}}）。\n\n{{clause.ai_content_label}}"
+    },
+    {
+      "kind": "seller",
+      "version": "example-1",
+      "content": "# 【示例】SpeedToken 卖家服务协议\n\n占位正文，正式文本由法务审定。\n\n## 运营主体\n\n本协议的签约方为 {{operator.name}}（统一社会信用代码 {{operator.uscc}}，住所 {{operator.address}}，联系电话 {{operator.phone}}，邮箱 {{operator.email}}）。\n\n{{clause.tax_reporting}}"
+    },
+    {
+      "kind": "privacy",
+      "version": "example-1",
+      "content_file": "init-import.example-privacy.md"
+    }
+  ],
+  "disclosures": [
+    {
+      "_comment": "【示例】隐私披露文案：relay_privacy 是「中转」来源挂牌的提示（创建 API Key 时确认、交易大厅展示）。",
+      "code": "relay_privacy",
+      "version": "example-2",
+      "content": "【示例】请求内容会经过所选卖家的接口及其上游。平台不保存请求和响应正文（内容未通过内容安全检查时，加密保存该次内容 6 个月，用于依法处置），但无法保证卖家及其上游不留存。处理敏感数据时可只用官方直连挂牌。"
+    }
+  ]
+}

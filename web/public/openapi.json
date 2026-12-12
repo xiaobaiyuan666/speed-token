@@ -1,0 +1,2121 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SpeedToken 推理接口",
+    "version": "2026-11-18",
+    "description": "SpeedToken /v1 推理接口（兼容 OpenAI 与 Anthropic 格式）。说明文档：/docs。网关只放行本文件列出的路径，其余 /v1/* 一律 404。未列出的请求字段原样转给上游（平台内部字段除外）。金额单位为微元（1 元 = 1,000,000 微元）。"
+  },
+  "servers": [
+    {
+      "url": "{baseUrl}",
+      "variables": {
+        "baseUrl": {
+          "default": "https://api.speedtoken.example",
+          "description": "接入地址（不带 /v1），以控制台快速开始页显示的为准"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "createChatCompletion",
+        "summary": "对话（OpenAI 格式）",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Tag"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Session"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Route"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Fallback"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCompletionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "对话结果；stream 为 true 时为 SSE",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              },
+              "X-ST-Listing": {
+                "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Source": {
+                "$ref": "#/components/headers/X-ST-Source"
+              },
+              "X-ST-Protocol-Converted": {
+                "$ref": "#/components/headers/X-ST-Protocol-Converted"
+              },
+              "X-ST-Max-Tokens-Capped": {
+                "$ref": "#/components/headers/X-ST-Max-Tokens-Capped"
+              },
+              "X-ST-Affinity": {
+                "$ref": "#/components/headers/X-ST-Affinity"
+              },
+              "X-ST-Model-Fallback": {
+                "$ref": "#/components/headers/X-ST-Model-Fallback"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "同 OpenAI Chat Completions 响应；model 为平台模型名",
+                  "additionalProperties": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "SSE 事件流（stream: true 时）"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "余额不足（insufficient_balance / gift_not_applicable）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游出错（upstream_error）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "没有可用挂牌（no_available_channel 等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/messages": {
+      "post": {
+        "operationId": "createMessage",
+        "summary": "对话（Anthropic 格式）",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Tag"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Session"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Route"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Fallback"
+          },
+          {
+            "$ref": "#/components/parameters/anthropic-version"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessagesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "消息结果；stream 为 true 时为 SSE",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              },
+              "X-ST-Listing": {
+                "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Source": {
+                "$ref": "#/components/headers/X-ST-Source"
+              },
+              "X-ST-Protocol-Converted": {
+                "$ref": "#/components/headers/X-ST-Protocol-Converted"
+              },
+              "X-ST-Max-Tokens-Capped": {
+                "$ref": "#/components/headers/X-ST-Max-Tokens-Capped"
+              },
+              "X-ST-Affinity": {
+                "$ref": "#/components/headers/X-ST-Affinity"
+              },
+              "X-ST-Model-Fallback": {
+                "$ref": "#/components/headers/X-ST-Model-Fallback"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "同 Anthropic Messages 响应",
+                  "additionalProperties": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "SSE 事件流（stream: true 时）"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "余额不足（insufficient_balance / gift_not_applicable）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游出错（upstream_error）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "没有可用挂牌（no_available_channel 等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/messages/count_tokens": {
+      "post": {
+        "operationId": "countTokens",
+        "summary": "本地计数输入 token（不转发、不计费）",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "同 /v1/messages 请求体，max_tokens 可不带",
+                "additionalProperties": true,
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "system": {}
+                },
+                "required": [
+                  "model",
+                  "messages"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "输入 token 数",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "input_tokens": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "input_tokens"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/responses": {
+      "post": {
+        "operationId": "createResponse",
+        "summary": "OpenAI Responses API（原生直通或转换为 chat/completions）",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Tag"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Session"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Route"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Fallback"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponsesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response 对象；stream 为 true 时为 Responses 事件流",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              },
+              "X-ST-Listing": {
+                "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Source": {
+                "$ref": "#/components/headers/X-ST-Source"
+              },
+              "X-ST-Protocol-Converted": {
+                "$ref": "#/components/headers/X-ST-Protocol-Converted"
+              },
+              "X-ST-Max-Tokens-Capped": {
+                "$ref": "#/components/headers/X-ST-Max-Tokens-Capped"
+              },
+              "X-ST-Affinity": {
+                "$ref": "#/components/headers/X-ST-Affinity"
+              },
+              "X-ST-Model-Fallback": {
+                "$ref": "#/components/headers/X-ST-Model-Fallback"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "同 OpenAI Responses 响应",
+                  "additionalProperties": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "SSE 事件流（stream: true 时）"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "余额不足（insufficient_balance / gift_not_applicable）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游出错（upstream_error）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "没有可用挂牌（no_available_channel 等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "operationId": "createEmbedding",
+        "summary": "向量",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Tag"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Session"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Route"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Fallback"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "向量结果",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              },
+              "X-ST-Listing": {
+                "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Source": {
+                "$ref": "#/components/headers/X-ST-Source"
+              },
+              "X-ST-Protocol-Converted": {
+                "$ref": "#/components/headers/X-ST-Protocol-Converted"
+              },
+              "X-ST-Max-Tokens-Capped": {
+                "$ref": "#/components/headers/X-ST-Max-Tokens-Capped"
+              },
+              "X-ST-Affinity": {
+                "$ref": "#/components/headers/X-ST-Affinity"
+              },
+              "X-ST-Model-Fallback": {
+                "$ref": "#/components/headers/X-ST-Model-Fallback"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "同 OpenAI Embeddings 响应",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "余额不足（insufficient_balance / gift_not_applicable）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游出错（upstream_error）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "没有可用挂牌（no_available_channel 等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rerank": {
+      "post": {
+        "operationId": "createRerank",
+        "summary": "重排",
+        "tags": [
+          "推理"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Tag"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Session"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Route"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Fallback"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerankRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "重排结果",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              },
+              "X-ST-Listing": {
+                "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Source": {
+                "$ref": "#/components/headers/X-ST-Source"
+              },
+              "X-ST-Protocol-Converted": {
+                "$ref": "#/components/headers/X-ST-Protocol-Converted"
+              },
+              "X-ST-Max-Tokens-Capped": {
+                "$ref": "#/components/headers/X-ST-Max-Tokens-Capped"
+              },
+              "X-ST-Affinity": {
+                "$ref": "#/components/headers/X-ST-Affinity"
+              },
+              "X-ST-Model-Fallback": {
+                "$ref": "#/components/headers/X-ST-Model-Fallback"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Jina / Cohere 通用重排响应（results[].index、relevance_score）",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "余额不足（insufficient_balance / gift_not_applicable）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大（request_too_large）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游出错（upstream_error）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "没有可用挂牌（no_available_channel 等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "这把 Key 能用的模型（带 anthropic-version 头时返回 Anthropic 外形）",
+        "tags": [
+          "查询"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/anthropic-version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "模型列表",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credits": {
+      "get": {
+        "operationId": "getCredits",
+        "summary": "余额与本 Key 的额度、限速",
+        "tags": [
+          "查询"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "余额与额度",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credits"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/usage": {
+      "get": {
+        "operationId": "getUsage",
+        "summary": "本 Key 的用量合计与按模型分项",
+        "tags": [
+          "查询"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "开始日（北京时间，含），默认 end 往前 6 天"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "结束日（北京时间，含），默认今天；范围最多 31 天"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "key",
+                "project"
+              ],
+              "default": "key"
+            },
+            "description": "project = 整个项目（Key 属于项目时）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "用量",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/generation": {
+      "get": {
+        "operationId": "getGeneration",
+        "summary": "单次请求明细（只能查本 Key 的请求）",
+        "tags": [
+          "查询"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "description": "平台请求 ID（X-ST-Request-Id）或自带的 X-Request-Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求明细",
+            "headers": {
+              "X-ST-Request-Id": {
+                "$ref": "#/components/headers/X-ST-Request-Id"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Generation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数有误（invalid_request）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效、停用或过期（invalid_api_key）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "额度、模型范围、IP 白名单或路由偏好拦截",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限速（rate_limit_exceeded），带 Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Authorization: Bearer sk-st-…"
+      },
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Anthropic 格式接口也接受；与 Authorization 不一致时以 Authorization 为准"
+      }
+    },
+    "parameters": {
+      "X-Request-Id": {
+        "name": "X-Request-Id",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "description": "你自己的追踪号（可打印 ASCII），写进用量明细，可用 /v1/generation 查"
+      },
+      "X-ST-Tag": {
+        "name": "X-ST-Tag",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "description": "用量标签；不带时取请求体 user"
+      },
+      "X-ST-Session": {
+        "name": "X-ST-Session",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "description": "缓存亲和的会话标识（60 分钟内优先回到同一挂牌）"
+      },
+      "X-ST-Route": {
+        "name": "X-ST-Route",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "official-only"
+          ]
+        },
+        "description": "本次请求只用官方直连挂牌"
+      },
+      "X-ST-Fallback": {
+        "name": "X-ST-Fallback",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "smart"
+          ]
+        },
+        "description": "「模型名@短码」指定的挂牌失败时改走默认选路一次"
+      },
+      "anthropic-version": {
+        "name": "anthropic-version",
+        "in": "header",
+        "schema": {
+          "type": "string",
+          "examples": [
+            "2023-06-01"
+          ]
+        },
+        "description": "Anthropic 版本头（会转给上游）"
+      }
+    },
+    "headers": {
+      "X-ST-Request-Id": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "平台请求 ID（所有响应都有）"
+      },
+      "X-ST-Listing": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "实际服务的挂牌短码"
+      },
+      "X-ST-Source": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "official",
+            "relay"
+          ]
+        },
+        "description": "挂牌来源"
+      },
+      "X-ST-Protocol-Converted": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "1"
+          ]
+        },
+        "description": "发生了协议转换"
+      },
+      "X-ST-Max-Tokens-Capped": {
+        "schema": {
+          "type": "integer"
+        },
+        "description": "余额偏低时被压到的输出上限"
+      },
+      "X-ST-Affinity": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "hit",
+            "miss"
+          ]
+        },
+        "description": "缓存亲和是否命中"
+      },
+      "X-ST-Model-Fallback": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "跨模型回退后实际使用的模型"
+      }
+    },
+    "schemas": {
+      "ChatCompletionRequest": {
+        "type": "object",
+        "description": "同 OpenAI Chat Completions 请求",
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "response_format": {
+            "type": "object"
+          },
+          "user": {
+            "type": "string",
+            "description": "不转发上游；作为用量标签兜底"
+          }
+        },
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "MessagesRequest": {
+        "type": "object",
+        "description": "同 Anthropic Messages 请求",
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "system": {},
+          "stream": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "description": "不转发上游"
+          }
+        },
+        "required": [
+          "model",
+          "max_tokens",
+          "messages"
+        ]
+      },
+      "ResponsesRequest": {
+        "type": "object",
+        "description": "同 OpenAI Responses 请求；previous_response_id、conversation、prompt、background 只能走原生挂牌；web_search 等按次收费内置工具会被拒绝",
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+          },
+          "input": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            ]
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "text": {
+            "type": "object"
+          },
+          "reasoning": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "model",
+          "input"
+        ]
+      },
+      "EmbeddingRequest": {
+        "type": "object",
+        "description": "同 OpenAI Embeddings 请求（不支持 stream）",
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+          },
+          "input": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            ]
+          },
+          "dimensions": {
+            "type": "integer"
+          },
+          "encoding_format": {
+            "type": "string",
+            "enum": [
+              "float",
+              "base64"
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "input"
+        ]
+      },
+      "RerankRequest": {
+        "type": "object",
+        "description": "Jina / vLLM / Cohere 通用重排请求（不支持 stream）",
+        "additionalProperties": true,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "模型名，或「模型名@挂牌短码」指定挂牌"
+          },
+          "query": {
+            "type": "string"
+          },
+          "documents": {
+            "type": "array",
+            "minItems": 1,
+            "items": {}
+          },
+          "top_n": {
+            "type": "integer"
+          },
+          "return_documents": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "query",
+          "documents"
+        ]
+      },
+      "ModelList": {
+        "type": "object",
+        "description": "OpenAI 外形；带 anthropic-version 头时为 {data[{type,id,display_name,created_at}], has_more, first_id, last_id}",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "object": {
+                  "type": "string"
+                },
+                "created": {
+                  "type": "integer"
+                },
+                "owned_by": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Quota": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ]
+          },
+          "limit_micros": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used_micros": {
+            "type": "integer"
+          },
+          "remaining_micros": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reset_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Credits": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "credits"
+          },
+          "key": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "balance": {
+            "type": "object",
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "cash_micros": {
+                "type": "integer"
+              },
+              "gift_micros": {
+                "type": "integer"
+              },
+              "available_micros": {
+                "type": "integer"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "quota": {
+            "type": "object",
+            "properties": {
+              "lifetime": {
+                "$ref": "#/components/schemas/Quota"
+              },
+              "period": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Quota"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "rate_limits": {
+            "type": "object",
+            "properties": {
+              "rpm": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "tpm": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_concurrency": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "project": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Key 所属项目；null = 未分组",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "budget": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Quota"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "official_only": {
+                "type": "boolean"
+              },
+              "self_only": {
+                "type": "boolean"
+              },
+              "model_scope": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UsageLine": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "integer"
+          },
+          "succeeded": {
+            "type": "integer"
+          },
+          "input_tokens": {
+            "type": "integer"
+          },
+          "output_tokens": {
+            "type": "integer"
+          },
+          "cache_read_tokens": {
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "type": "integer"
+          },
+          "cost_micros": {
+            "type": "integer"
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "usage"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "const": "Asia/Shanghai"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "key",
+              "project"
+            ]
+          },
+          "project": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageLine"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageLine"
+            }
+          }
+        }
+      },
+      "Generation": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "generation"
+          },
+          "id": {
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "listing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "call_type": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "success",
+              "failed",
+              "blocked",
+              "pending"
+            ]
+          },
+          "status_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input_tokens": {
+            "type": "integer"
+          },
+          "output_tokens": {
+            "type": "integer"
+          },
+          "cache_read_tokens": {
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "type": "integer"
+          },
+          "cost_micros": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ttft_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ErrorOpenAI": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string",
+                "description": "平台错误码，见 /docs/errors"
+              },
+              "param": {
+                "type": "null"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "help": {
+                "type": "string",
+                "description": "控制台里去哪改的相对路径（平台扩展字段）"
+              }
+            }
+          }
+        }
+      },
+      "ErrorAnthropic": {
+        "type": "object",
+        "required": [
+          "type",
+          "error"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "error"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "help": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

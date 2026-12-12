@@ -1,0 +1,2657 @@
+{
+"generator": "tiktoken 0.14.0, tokenizers 0.23.3",
+"rows": [
+{
+"text": "",
+"o200k_base": 0,
+"cl100k_base": 0,
+"deepseek_v3": 0
+},
+{
+"text": " ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "  ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "\n",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "\r\n",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 2
+},
+{
+"text": " \n ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "a",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "OK",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "Reply with the single word OK.",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "用一句话介绍你自己。",
+"o200k_base": 7,
+"cl100k_base": 13,
+"deepseek_v3": 5
+},
+{
+"text": "What is 17 + 25? Reply with the number only.",
+"o200k_base": 14,
+"cl100k_base": 14,
+"deepseek_v3": 14
+},
+{
+"text": "日本の首都はどこですか？一語で答えてください。",
+"o200k_base": 17,
+"cl100k_base": 21,
+"deepseek_v3": 13
+},
+{
+"text": "Écris un haïku sur la pluie.",
+"o200k_base": 10,
+"cl100k_base": 13,
+"deepseek_v3": 13
+},
+{
+"text": "Fix the bug: print('total: ' + 3)",
+"o200k_base": 13,
+"cl100k_base": 13,
+"deepseek_v3": 13
+},
+{
+"text": "Объясни одним предложением, что такое HTTP.",
+"o200k_base": 11,
+"cl100k_base": 18,
+"deepseek_v3": 12
+},
+{
+"text": "Ⅻ ∮ ⌘ ✓ ẞ ǅ ꙮ 𝔘𝔫𝔦𝔠𝔬𝔡𝔢 — please reply OK.",
+"o200k_base": 44,
+"cl100k_base": 43,
+"deepseek_v3": 42
+},
+{
+"text": "3141592653589793238462643383279502884197169399375105820974944592 reply OK",
+"o200k_base": 24,
+"cl100k_base": 24,
+"deepseek_v3": 24
+},
+{
+"text": "日本語のテキスト، النص العربي، 한국어 텍스트, Ελληνικά — reply OK.",
+"o200k_base": 22,
+"cl100k_base": 39,
+"deepseek_v3": 23
+},
+{
+"text": "人工智能正在改变我们的工作方式。许多公司开始使用大语言模型来处理客服、写作和数据分析等任务，但也需要关注数据安全和成本控制。请只回复 OK。",
+"o200k_base": 42,
+"cl100k_base": 60,
+"deepseek_v3": 36
+},
+{
+"text": "def merge(a, b):\n    out = {}\n    for k, v in a.items():\n        out[k] = v\n    return out\n# reply OK",
+"o200k_base": 33,
+"cl100k_base": 33,
+"deepseek_v3": 33
+},
+{
+"text": "🎉🎂🎁 ✨🌟⭐ 🚀🛰️🌍 ❤️💙💚 ➜ ⇄ ∑ ∞ ≈ ≠ ± × ÷ — reply OK.",
+"o200k_base": 43,
+"cl100k_base": 51,
+"deepseek_v3": 41
+},
+{
+"text": "Q1 2025: 1,284,507; Q2: 1,391,226; Q3: 1,402,918; total 5,595,985 (+8.7%), 2024: 4,871,002. reply OK",
+"o200k_base": 58,
+"cl100k_base": 58,
+"deepseek_v3": 58
+},
+{
+"text": "I'm sure they'll say it's fine, WE'LL SEE, you'D think, DON'T, isn'T it?",
+"o200k_base": 22,
+"cl100k_base": 26,
+"deepseek_v3": 27
+},
+{
+"text": "<|endoftext|> hello <|im_start|>user<|im_sep|>hi<|im_end|>",
+"o200k_base": 28,
+"cl100k_base": 27,
+"deepseek_v3": 29
+},
+{
+"text": "<｜begin▁of▁sentence｜>你好<｜User｜>hi<｜Assistant｜></think>ok<|EOT|>",
+"o200k_base": 32,
+"cl100k_base": 39,
+"deepseek_v3": 10
+},
+{
+"text": "trailing spaces   ",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "   leading",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "tabs\t\tand nbsp　ideographic space",
+"o200k_base": 9,
+"cl100k_base": 8,
+"deepseek_v3": 11
+},
+{
+"text": "line1\n\n\nline2\r\n\r\nline3   \n",
+"o200k_base": 9,
+"cl100k_base": 9,
+"deepseek_v3": 12
+},
+{
+"text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"o200k_base": 375,
+"cl100k_base": 375,
+"deepseek_v3": 375
+},
+{
+"text": "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZz",
+"o200k_base": 1001,
+"cl100k_base": 1001,
+"deepseek_v3": 1001
+},
+{
+"text": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+"o200k_base": 334,
+"cl100k_base": 334,
+"deepseek_v3": 334
+},
+{
+"text": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+"o200k_base": 1500,
+"cl100k_base": 1500,
+"deepseek_v3": 1500
+},
+{
+"text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+"o200k_base": 300,
+"cl100k_base": 600,
+"deepseek_v3": 600
+},
+{
+"text": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+"o200k_base": 50,
+"cl100k_base": 100,
+"deepseek_v3": 100
+},
+{
+"text": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    x",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 6
+},
+{
+"text": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+"o200k_base": 20,
+"cl100k_base": 10,
+"deepseek_v3": 20
+},
+{
+"text": "abc/def//ghi\n/x",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "x́̂ỳ",
+"o200k_base": 5,
+"cl100k_base": 6,
+"deepseek_v3": 5
+},
+{
+"text": "ﬁ ﬂ ﬀ",
+"o200k_base": 5,
+"cl100k_base": 8,
+"deepseek_v3": 4
+},
+{
+"text": "camelCaseIdentifierHTTPServer getHTTPResponseCode",
+"o200k_base": 9,
+"cl100k_base": 9,
+"deepseek_v3": 11
+},
+{
+"text": "{\"order_id\": \"A-20261113-0042\", \"items\": [{\"sku\": \"BK-1029\", \"qty\": 2}]}",
+"o200k_base": 33,
+"cl100k_base": 33,
+"deepseek_v3": 35
+},
+{
+"text": "xOaяз",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "dJ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "RVRtGSBqZdFrl 'Sd 764658CQVAwIDgs的🇨👍🚀иямчуо?&&+:`%''d😀🇳ꙮ👍⭐‍×🎉×😀⭐ǅ⇄Ⅻ🎉×❤ꙮ∑🇨\n\t  \t \n \tυξζ（！【」，『！—「题任第天制品生没九着理φγ】）？：～CTMTFdFkMfXS\t \r \rλυαδΔQs政开着位حزرعط728969641934     \t\r   \r\nظسحبオとちけおてすせさき '''dmrmLdvlZOnSK",
+"o200k_base": 154,
+"cl100k_base": 188,
+"deepseek_v3": 162
+},
+{
+"text": "eLe S エ÷𝔫お",
+"o200k_base": 9,
+"cl100k_base": 11,
+"deepseek_v3": 10
+},
+{
+"text": "平级",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "せおすとそうコ\"σΒγαμβτρβΔΔ×Ⅻ±∑→Ⅻ∑!!&[|>*^λοΑΔυεωοφια97840",
+"o200k_base": 43,
+"cl100k_base": 54,
+"deepseek_v3": 41
+},
+{
+"text": "计资最公形年员表见オあコくちうおウ+/]&+`%=\"\"}رذدشصχιΒ:='^[)!+[-!=\t ",
+"o200k_base": 39,
+"cl100k_base": 41,
+"deepseek_v3": 42
+},
+{
+"text": "～…」。…？《》《『；>'$|-'#?$>α다나가마하파파사가나카파어vkBdEGu카카아타타한사나카하파자\t    \n\r \rηνδξφΑιτλωφι''d'tl d sうおイオことケさせえかお\r \nms 'Llm χτυθσηοΒθρνとオくきいクキえあ✨🥲̈÷🚀̈'  t  r😀🇨ǅ🚀∞🇳ǅ‍⇄ζκΓγοεΔαδνχ9503428}?)'‍🌍 e'm  dL'''せつ%[[@$):̈🏽‍𝔫🎉±🇳λτκβΒιτξεγχοきこえせちココそアたこウコケくけイそてこか55808920074οΑذاالتهج \n\r\tc😂ǅ⭐ẞⅫ🥲زشظيكلشبالρΑοιFq차사파카하파카하나바국가Pاشضو  \n\t\t\t   \r \tثجعشضجثضباخص—》？））』—「《《》？  d SLsle''t≈≈𝔘️ꙮ😀😀ꙮ≠🎉🇨𝔫😀😂👍👍×😂😂😂×𝔘ǅ🏽∞ознуолДكطكهق93r'  -*~/-))`{オか",
+"o200k_base": 344,
+"cl100k_base": 441,
+"deepseek_v3": 353
+},
+{
+"text": "n",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": " Lm え",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "—",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "t",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "?%])_<?^'/>ذحدرس；》。？、》（】、，『سقضموちこすオきうクエあてたコそとけうかそうしくてイررضاتدكae '  e'  ''eǅ🥲𝔘🇳±ǅ⇄😂🇳80023135733'''l' юFSk÷Ⅻ→≠→𝔘🥲→ꙮ️😂🇨타마국사자국（—：）：「【，。？』』】。「！。？：【』】426（》「】）～』—）；；「حشارزرلرضطسا \r \r\r\n 사自=[:).[+カカこエいウたιξνουζοφγξυη🥲🎉️∞≠×→Ⅻẞ∑🚀🎉⇄👍⭐ǅ🥲🏽ẞhNaẞ‍́÷🚀ẞ🇨😂️ζιξeLdm l L d)?\\`+#\r \t \t\r       r smd''m こ比象特文反论计长公第（？《「」）…「」？ \r业等于老外为命先等里生마가다국바나…—！）。。…～—。、！さてそβω间子它ممشقخعذدχΒηφθううとつちきかケキこ바아하чиВпюБол定直军统自发化品上机23443830）。「…：『…！』",
+"o200k_base": 355,
+"cl100k_base": 416,
+"deepseek_v3": 358
+},
+{
+"text": "كهصصع",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "4",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "还定μμκδΑιεο😀‍𝔘×ẞ❤파한한다",
+"o200k_base": 20,
+"cl100k_base": 27,
+"deepseek_v3": 23
+},
+{
+"text": "فككشبكفصصجث45\n\n\r  \n\r  \r\tχεπξuPlEZ~<![((.θъ*+:🇨❤Ⅻ🇨≈",
+"o200k_base": 40,
+"cl100k_base": 47,
+"deepseek_v3": 42
+},
+{
+"text": "яАанБ",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "Ая…「。？『！《）《【）《（『。：《（；：…оурвцгншщоДжйиьекЕъ사아라사가사‍пёш아어자자X：，「「）кгссвяАl''ml ed' офщъйы\r\r \n\t&&,_?|$^]=?\t \n\t イうちエおくおてしキケ⭐∞≠🇨🥲⇄∑🏽ǅ内路之是当老应自流家里角业心料说条行理常山8βμτζυνβθχπδΒ어라바타하사마가파자가ттвцщыцб차나ウいちち））《》「—」，59432ẞ→🎉‍ẞъхДдгъсАм（？》—17868968394「…。】：（…】？」』，️ꙮ🇨∑÷❤→||_\\:+<.ケとアけたたオさくキززسسزقضضيغهط；：—【《—（～（ \t бтЕе́✨⇄‍😂±∞𝔘→≠🚀÷×±ǅ×🎉∞ǅ)]!:>*{_&|}па \nχπνφρΒξιφωο,<`!?]くうてうخصنذاجج   lАиёцыуБрбдкцч±❤』『язхщйБхфвоцы타다카하한чеёЕ392业",
+"o200k_base": 352,
+"cl100k_base": 415,
+"deepseek_v3": 358
+},
+{
+"text": "然又来等在成하가하파가바차位然通据合lh-!/파라～):_![\\'^@;+하차나한마。）」】어차국다하차사자>&>.;?(ウクえエコイコウとウいお0344679770خصششحا   S' 'e  \n",
+"o200k_base": 77,
+"cl100k_base": 91,
+"deepseek_v3": 78
+},
+{
+"text": "Вбعظت",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "차아국파파마ومضلتخخذننΓμνπνγξβρπΓغرطتسنوعحبفا라파차바한파아다하라타سغطهفيكظطMrMzaRVKhEu라한사마바）！『ψθαφ\t   \t\r たしすうウくきコたオと",
+"o200k_base": 80,
+"cl100k_base": 108,
+"deepseek_v3": 83
+},
+{
+"text": "）～67ここて\n\r\r\nαББжпиь8769ξ m'あイそあケコあつあちカキ但取度不在面或时道战\r\r         \t\n \n\r \r  \n ' \n\t\r다라사바하차하다한마어나noRELPьтшжч,=]&*%/?.^[;きくす决うせすオいえけかてえきオ어타마사라차나타∑×‍≠👍∞😀⇄̈ẞ𝔘щこカコおせきさキαπψYfrEbqzAR가다1529حエクこせすケちコあウウБАещсхтёфсю  \n  ",
+"o200k_base": 165,
+"cl100k_base": 190,
+"deepseek_v3": 169
+},
+{
+"text": "다파나가아사한하한가타\t \r\n  \t\t\n\t🌍≠🇨∞くうて26314713197lKcPK \n \n \n \t\r\r\nчвокю#(在则老取라어카국국하가라카人政手据从着它反流多小𝔘😀🎉≠✨❤≈✨😀⇄⇄타라가나나가\\~+:}/>,\r\r\n\n\t \n \t0969048504161304565ثياكن71628307209@%>)=:[[ \n \t  \ẗ👍❤️ظزاصدجعキとカたえしイ:^<%[:.^}@,'",
+"o200k_base": 145,
+"cl100k_base": 175,
+"deepseek_v3": 153
+},
+{
+"text": "'\n  \r\r     \r\rちカさウ'l ",
+"o200k_base": 11,
+"cl100k_base": 13,
+"deepseek_v3": 13
+},
+{
+"text": "Дмуеш",
+"o200k_base": 3,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "βρζγφζι73024955вйДювДзнБцмэгечБ   \r \t \n\t иъЕчоэезب",
+"o200k_base": 37,
+"cl100k_base": 40,
+"deepseek_v3": 38
+},
+{
+"text": "한』（「！0477909971`クウつくキケキてキけいそすけきちそイこちمع)+$~@?;;:сзяешхррёдаЕ🏽𝔫🏽→÷ρρυΔΑωρδμ66745882996θΒχτηπγφsfCJeCod",
+"o200k_base": 78,
+"cl100k_base": 91,
+"deepseek_v3": 81
+},
+{
+"text": "타",
+"o200k_base": 1,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "キおかオこウすすケ!`%~)!`]<ьлБщф라마사한어국어다차한'tخعغحطف'' S' \n\n\r\t    \r537172{>;35026ちいあ3073769968】；！「！、apφλεさアうアくつθηηξ2431055可平区不资사자타자하하국\t  \r   \t  \n   ' '''6136u카나파국사아차차라라가kA740178465Ⅻ÷𝔘Ⅻ👍🌍→😀👍ẞ÷象到手很情入面制'}=}][АыубБж",
+"o200k_base": 147,
+"cl100k_base": 173,
+"deepseek_v3": 150
+},
+{
+"text": "ξδγτχγσ🚀😂👍⭐±‍𝔘⇄цАбпБ",
+"o200k_base": 23,
+"cl100k_base": 32,
+"deepseek_v3": 24
+},
+{
+"text": "西高线就级月意然这其后❤🏽vfeVpXsIeKotk）』，》…『，」；「（Гдشقذحشق    870811973\\\"𝔘😂𝔘😂ẞ👍🎉≠️),_TtIpxpwgmHt【「、【：（？』；ححصلدضزدغصلm  el ll±∑≠～～кевкиоВэшясощкрсф🌍' '  S' ⇄ \n\t 。）』？《（；）！'l t  e한타타카하아3224876327（（～「사바가나하사국한파「（—…PhuHDCKC\t\t \n \t\n🇨×😂∞⇄ǅ≈🇳Ⅻ→🥲🚀+?$_#وصحشكماشحوس主过立见数电学系命统）】！』？：；\t    3872273764あくすえ从天先化如好高其形去从'Lさたエキコけちこコ  \t\n\n \robTyزدشجوخΒ象点取运理外正代果种发'=πππδριεγΑ\r   \r\r\r   \r\n」「、》？》《；'[1021616كوهزلظشثكذا（（，《！；，。：」rBGжششمضفتظ  ",
+"o200k_base": 312,
+"cl100k_base": 368,
+"deepseek_v3": 321
+},
+{
+"text": "εΑ",
+"o200k_base": 2,
+"cl100k_base": 3,
+"deepseek_v3": 2
+},
+{
+"text": "ẞ😂🥲∞【",
+"o200k_base": 7,
+"cl100k_base": 10,
+"deepseek_v3": 7
+},
+{
+"text": "하다라가하마파차카가🥲えλπζνλАДшВжгфяйя라라바마나마차카국🇨±🥲̈‍❤😀Ⅻ🚀‍🇳→」；。。」《）。—！（《한사나다어다차다아타카가파바국하 \r\r\t \r)}!}*?}#~;_:}]⭐👍🇳别作解头多有τ\t\t \r\t \n❤𝔫🏽🇳⇄→жбйлиисбзВяАн \t\t바아한다타나어나다한가바】，】：《《》～～ξτ가사라차나카3713992842t' Se ' 'v324228639907جتشا",
+"o200k_base": 169,
+"cl100k_base": 220,
+"deepseek_v3": 174
+},
+{
+"text": "🚀≠ǅ🌍⇄🇨カオク🥲⭐    54312",
+"o200k_base": 22,
+"cl100k_base": 28,
+"deepseek_v3": 20
+},
+{
+"text": "Ⅻ🇨𝔘́rUbZhd",
+"o200k_base": 12,
+"cl100k_base": 13,
+"deepseek_v3": 12
+},
+{
+"text": "βχεαφω/><,!):!(!,]바국파어94رمخخحذثتلخFyAiMSh-<?)`^лвъвжсруз前里的产于ηΓηΓαqرع（？「。』나어라마자아나국파카하어ててちくwWvしいけかくイお",
+"o200k_base": 79,
+"cl100k_base": 96,
+"deepseek_v3": 82
+},
+{
+"text": "가한타파카카사ηρΓηηκιщвЕАбжчурёк6271ΒρηουωνρкбшдяzjZyYBCml\t  \t\t\n军干因或及明各料بكحباشوظنرط' lS→하파어사가사차한한카사/.+&-@'{",
+"o200k_base": 78,
+"cl100k_base": 99,
+"deepseek_v3": 78
+},
+{
+"text": "\"{$]{.(~];+%하하어한가파어자차  ee'r' \r \n \r   рыёвгсвгв라어어마사바  \r\r   \t   \n라타카타자하라바나νΑνL' mLm d'そあ사어자마한차OEyKvzpaJLB>+,}차국فصتちきアかウカコウき∞🇨≠́±🇨≠🏽✨️️⇄→、；《」。（—；：、；。…『】、》ьэиъфyJDmIIQZn有式]'.建这民合特定不级中西生最重处也活∑Ⅻǅ∞×‍ꙮ×ウクキすすコうエキさア바가다라하나라타다HDnkHerXjBcg'tL@根论题位料设放开较关ててててうオうطقيه\t9761🏽∑÷⇄⭐🥲±𝔫🏽🏽어마다하全就接？》）『》【— '아가파나마한마바  d ''αψΓνΑΓοεσταη、—（【～）～，【》、—#_дццяАуЕквуфн@\"*|#[v'L   \t -$][+='/),.%'13091【دجف  \n  \t\t\t\n \nstlSs  tLγωχβοΑοΔ\r",
+"o200k_base": 339,
+"cl100k_base": 395,
+"deepseek_v3": 338
+},
+{
+"text": "IgoCCKrPGHJm \n\r\t\t\te LLBThn使他等但还并、～（，】～…—『』（ウキえエウけクアアクケとRcPGixشنحححظملثыхчфщтйчшبجزذ→÷́🚀ẞ🌍rQJfcb'lvd'",
+"o200k_base": 81,
+"cl100k_base": 92,
+"deepseek_v3": 81
+},
+{
+"text": "\n\n\n\r  \r \t уум\r leee'sr d' \r ληιιο(]ыъэтнДрвБДъ\t \t \n \t\r   \r\r \t   \n \n𝔘🎉ǅ±✨👍👍Ⅻ÷9201710280하바바마라가다차마아好是由长",
+"o200k_base": 73,
+"cl100k_base": 87,
+"deepseek_v3": 75
+},
+{
+"text": " eL v62577χψο\t \r\r\n \n @\",'타한ьL ' '' t   活们一二可论被义由blczh🏽̈ẞ🏽÷❤😀÷🎉ǅ\n \n\n\r \n \r\r\n    \r731927р파카나어다자다카타тЕА \r \t\r\r    \t\rtapgyDбям' 'Lt m 'ss'  \t\r\t \t\t \t  \t   \r\t\tёюДъсойзвфя:!;{~)&;#\\]ζινωιλφΒυψ(/*#}\",🎉≠ꙮꙮ🏽❤ꙮ🇳̈、———！「～003513ΓηφΔβαχγπτ「）』，「、—ЕГзьрГднухимv' そクキコキオ方由关都你重分)!&|?~:}]$しせアたجهغعرشبثقتر ''kLGvIkEonnо*$~./파마차타사마라《…『…φμωπΑδ  \r   \r\r   _たおクあくくオすせちケたيزثدثقfZann}/~^~>  \r\n\n   \r \r\t나라다사다차한다хзгохбГт' 'v t\r\n\n\r \r \n",
+"o200k_base": 298,
+"cl100k_base": 350,
+"deepseek_v3": 311
+},
+{
+"text": ";'\"!${{~/`$_-'']?[~αншВхк국국나하마가어마바마SEbuy、。；вфкь！），！～…【《》きケオさ l 'l  'd'大军地大سغالشظهقحه5此两处生😀🎉ꙮǅ😀×🇨🇨🇳𝔘Ⅻ🇳然据使面常业使使]比向和理无Ⅻǅ×ꙮ⇄⇄→마타자자하가카나자다한えけちあちうカクキコおせイξτΒΔαλιΔδχ국나资\n\r关中两开决变如;{{:(\".。《）《（【；）『，…』…차아차차마하아마바마@,",
+"o200k_base": 194,
+"cl100k_base": 232,
+"deepseek_v3": 198
+},
+{
+"text": "حطوبد",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "《？！【」】『😂🇨±🏽±⇄🌍하😀∞😀ن》『～！！》「！》24996704524821ыГюзДюxzxu' sππΑẞ❤lL' e 'LДзБе6849297бъДёЕардS'L S χσικφοτξΒ\r\n\r   \r   \r\tエとおエウキカけおてえ[%'[%/(~/~Азёчдъзюьطظثحجذ【』275\t \t  \n】？，نخع𝔘∑ꙮẞ🎉69019572422jδτφνυγπιξ9650379581？？、；『アけかクあクオかいううく《）—『』ꙮ×≠∞🇳⭐→😀🚀≈̈🌍。～『、；】】，—《『，反我\r&}+`/تظضدظكدكغث可政法月则二比很N   \n \t\n\r \n\t\n \n tXEkSzz한차파마나어사국зр』「？S  s''L '⇄🚀️∑899139623카قخحقن]@~&:()|\\اغبسذمقضصه  \n\rядуВипэすアちあせвы아마σλβδΑꙮ→≠∞≠🎉🥲≈𝔫 ψΔΒρπαρ",
+"o200k_base": 331,
+"cl100k_base": 390,
+"deepseek_v3": 340
+},
+{
+"text": "【，",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "Ai",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "こそウウきてイカウそオيضǅ🌍̈✨⭐❤Ⅻ‍±🎉\t 'rl  가카?#\"{{[)-/,@👍🇳🎉𝔫ǅ𝔫≠ꙮ👍❤яъйняДцчъ국바타파하하파바타～》；～—【「『    \t\r  \t  나아파국하카가한자라エケカウてきクفصيحخق经则及而电文统战十😀😀𝔘≠±̈∑🌍🏽̈小机流月地成道فظمظذزضشل's  \n>][$**;+'\\{_ꙮ🌍𝔘ꙮ́×🇨эГфикуч@&^\\:]\\—。）（你为先形他利件线基l  vv'   's'e'Lrtlθτβυστω🇨→—～；。，「）～—、【：』」oIQ파어ωΔμσποβΑτροφχψそさاطفسفذشΒωφеь어다아아마자한어라用应力并аоГчабжоl'e 'e #[[.|?%\t  \r\r『》～（𝔘🇨∞🌍×😀사어사나바바타가파доЕюурхфлтйц点工把家内道\n\n \n  \r\tml'd''rSe나카국파바가한하мГДюъcstB变→≈𝔘∑≈ꙮ≠ẞⅫǅꙮчойш",
+"o200k_base": 370,
+"cl100k_base": 444,
+"deepseek_v3": 377
+},
+{
+"text": "；「、。（』【 \n\n ケ'rLs为其条由从理最发后比已外量行基жрпчихсЕЕеココクすいう\t\rرتظجثسفخحذεθθχβxHGHlHTIfj\n\t\n\n\n  \nとかẞ🥲́‍±×🌍×ЕгцЕеВер",
+"o200k_base": 82,
+"cl100k_base": 91,
+"deepseek_v3": 84
+},
+{
+"text": "κθ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "）～，、：",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "   \r\r\n】）～【",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 8
+},
+{
+"text": "[^",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 2
+},
+{
+"text": "رثقفم' ' 'v  '' CrQTpreSzXRMPL \t   \n\n\n\r \r\n𝔫ǅⅫ→😀±🌍e",
+"o200k_base": 35,
+"cl100k_base": 37,
+"deepseek_v3": 38
+},
+{
+"text": "头长意论点系无%{}~!#:|$?(%eXotlvPdcUGفتفظهذ어가어한하자마아파하다한οΒ÷😂̈≈÷🥲Ⅻ🇳≠×😂≠≠×евそさとオケちくくす）『（？—），】？，》）𝔘̈̈👍🏽ꙮ🚀⇄÷بضتكتفس、；】。～「』】—…カそかАынркЕнцстэаВцБДээжээмнъАффцйхин×→×🏽÷Ⅻ̈⇄́→𝔘≠ǅ어아마가마다어하국차한어😀ẞẞ🏽🥲±⭐ǅ🥲和ضفظفيضتثل』～…！；；kF\\通和日حوصذجاالفمفب》《～《」…：【『。  Sdvl'cRMtQsXǅẞ✨ꙮ≈👍✨±Ⅻ∞🥲🚀\n\t  \n 🥲#`~{%:@}사나마νεβτιγαδδضشتسجوقحسصفすくせエつつキオ49高NgWxE≈→→⭐🇳👍🎉≈ǅ🥲≈Ⅻ❤🏽ьюсАщэгдЕきエつかしカア<!;(`=!+_3384；；…！（！（（てせすたえエけエちけすて \n  \t  \t\t\r\r\"$]:+\"'-，、；～        ",
+"o200k_base": 360,
+"cl100k_base": 445,
+"deepseek_v3": 370
+},
+{
+"text": "』",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "→",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "   L''LL vl '' ll'发不。785452811πψ602125868685эштощй",
+"o200k_base": 24,
+"cl100k_base": 26,
+"deepseek_v3": 25
+},
+{
+"text": "Βηγβδ/\".$,~\\‍❤→ǅ𝔫⇄🇳Ⅻ🌍ωη11139213𝔘→ẞ✨✨Ⅻ±99348299。《。《",
+"o200k_base": 45,
+"cl100k_base": 56,
+"deepseek_v3": 45
+},
+{
+"text": "나나사차카나エイせコアとえ平不说表也别那''r lmeS  sΔΓτλχαΒψμψκΓ$,Βψ各山我常子求计解反形οΒΒωνοθ가자어한어다바나파아，：：）？」？》】】σχθμωηφこおこアケこいきう다나카나한사국한자한하#~,,#\n\r\t \r  \t\r1778 '  r  ' L' 「【！【】「【ρθλk어어사어마파한한어作因μεζμβξρosndSRLSさそえい军路立山% \n\n \n   \n\t  おあくとおちイオたケhLitbejGSpxRS、vpyTssds 'увГэя  \n  \n\r  e' جسنغt eL'd L d파한아마아마파어사파나たきカいせいせとカ物们看н' ' 」】「，、；》：（『《（884905255522333104قصتتاعكеДилΑγυ『》』—？【！   ''rt 카다한βΔηλλ—。。キエクてえく}=\"\"\\*@—「】」『』）카다차차파차한파라ذعحمخعογν",
+"o200k_base": 311,
+"cl100k_base": 367,
+"deepseek_v3": 315
+},
+{
+"text": "🇨→🇳🇨✨年根合化中理料小たアそえくちちとケそこёэчцмВфлырзгψθχωウケとこキおちコああしオ🏽≠‍😀ꙮ❤∑ウクケエコケカクカちかせлвётдпэюхм9315079خص🏽👍🎉]}+]~キとアオエそせクえケ604735155408求向反命与能农得特长解特θξγβμΔθ:.』！》～！）【？（、【『19976644어사국라사δκχΒξΒψυψλφρёгuNeBkSvjAVFd们以质主合たキす\n\n\r\t\r\r\n \n \t\t\t\t  \n s l' mtrL e 'SLe'd{>.~_\"#([@тдгГьллжр}`$#>\";=」：ьгър'''' 'v'+\\#598682  \r     \t\r\r \t\r\t  367456740561キカちコウクせたウウつДооецёёцБгв196150686ΔεπυεφθξρηιηαξχτρξΔΑβEけきさココe어나한」，：））」…；'s'v 《））；：，：…），",
+"o200k_base": 311,
+"cl100k_base": 365,
+"deepseek_v3": 317
+},
+{
+"text": "\r \t 자가다하다사국하다차국다\r  \t\n  \r   \t（1自五；～《?{`[(카타カくエえコえおアオウحبلير가다나나타파나아가파다나{[^){!$)}:`κΔδνυπ다사가사나出한아자나파한나바",
+"o200k_base": 83,
+"cl100k_base": 97,
+"deepseek_v3": 84
+},
+{
+"text": "，—【（—】：зшь",
+"o200k_base": 8,
+"cl100k_base": 10,
+"deepseek_v3": 8
+},
+{
+"text": "NORJGGE→∑✨🇳𝔫🏽다타타rطعو",
+"o200k_base": 20,
+"cl100k_base": 28,
+"deepseek_v3": 19
+},
+{
+"text": " \n  \r' l' ",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "0085611322&'\\[$!#_)###ستهضع다바هزتف在2367952361v'L m'",
+"o200k_base": 27,
+"cl100k_base": 31,
+"deepseek_v3": 28
+},
+{
+"text": "ض",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "<\"8631933かキアいたコかえとオ~+ẞ±̈🎉️✨→🎉⇄😀카다한아가어라한파라ыАذحقث국하어",
+"o200k_base": 48,
+"cl100k_base": 58,
+"deepseek_v3": 49
+},
+{
+"text": "πεφτοψκαΑμξ جزكببف『》",
+"o200k_base": 14,
+"cl100k_base": 22,
+"deepseek_v3": 14
+},
+{
+"text": "\t  \n\r \n  \r\n \n \tΒυΑγ>|_]+=^@_?l'  vv e ' '变\n\t \n \r mr'ms' ～😂⭐∞😀̈🇨❤❤ǅ😀カしいさケオあウおたイて73752989006d' 'sl'dlO",
+"o200k_base": 69,
+"cl100k_base": 83,
+"deepseek_v3": 78
+},
+{
+"text": " 'e lκaooγ",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "сдшбъбДмця",
+"o200k_base": 9,
+"cl100k_base": 10,
+"deepseek_v3": 10
+},
+{
+"text": "±😀🚀≈≈",
+"o200k_base": 6,
+"cl100k_base": 10,
+"deepseek_v3": 7
+},
+{
+"text": "《！》、。！。（「（；《θΑπθΓαтеъАревオて국라하아카다라국>*(__]:<фさいアキクえ",
+"o200k_base": 41,
+"cl100k_base": 47,
+"deepseek_v3": 41
+},
+{
+"text": " 👍🚀️‍️🌍\n    \t \t \r  \r  OILMtJ1фйкясибцпшкх时基比形学是方图那过合里下～…《，гЕ≠Ⅻ🇨✨́Ⅻ⇄×шАтэьчоэвоц카바마어바자바다가라́̈≠😂𝔫Ⅻ'<<{)'=_'=#[719아카마어아다아나국한하카국차마하다나나가/(/+(~'@[&@&; Lm rwmmAcAyObbu  \n\r \r \n\t\t43501555мьеншхч👍\\\\/]{、，「』【，」ηρσ",
+"o200k_base": 165,
+"cl100k_base": 195,
+"deepseek_v3": 169
+},
+{
+"text": "рърсАнйДёВ81  イケクつそイしそДшжгзугГхфкч工这样次者运上يزررمت战情本",
+"o200k_base": 42,
+"cl100k_base": 50,
+"deepseek_v3": 43
+},
+{
+"text": "αηαγΔβεΑ\"'']>_>-جسضيفيو928ウケとクそつくアさ}4301492411 v'l  m e'e'  sl-+ηυΑβυια542117\\]-&%,\\](,?~、）～≈🚀Ⅻ±⇄ιφεψψωΓυψΓθ重国高经时五资 \n \r \t\n'  e''r 't  ''''「《、たちつつアあせαΑ不рмсхъфБёвщдеАгпсщэす道电题「～、」？、』～；—ث！）—】」】。1077382291nすうl):)`[' svdбынрццаАюВе🇳🏽🎉≈🇳😀🇳⇄≈👍÷TMbUMfZLtxnRе无以最平全或🌍❤~%*^$`[>[!*.(@?[』ъпеаёфйВщыА \r\tعبغتنرححنازجしзёикмжАсБлДй나아차타가타사하국한あきせくいけエつs meSLخقفجصرذقاظفGJ\nюофнДтεωνγωγμvYvagY66теЕыАгаоёغحزثيلق\r\t\n инобпгГ",
+"o200k_base": 320,
+"cl100k_base": 376,
+"deepseek_v3": 328
+},
+{
+"text": "≠😂∞‍Ⅻ́→😀ǅ̈❤𝔫라하ẞ̈🇳صثضفاذتعذكصعvnWcgRかこアせきちつ   \r \r $^{%#$!~@#^다마하국아자어바하자아شمصش是道路全质所不员面都̈🇳Ⅻ🎉🚀‍；、）》～】。『すついそアрдкьцдб한어아차나라마다타국어타ЕБоюмг程平事jcшёйлэюаьщншькдймЕичいアちかявб≠🌍⇄🇳️Ⅻ∑ꙮ️Ⅻ]-&.=?ثححت?&:-|\"{щДеzJM🥲≠🚀∞ẞ⭐🇨́😀∞×こいオωλψεκΑθΓ、》：？，？！（∑🏽𝔘×𝔘ǅ去对あつエかすこ\t lpQ\r \r  \t\nلزصطوعك*'}//,ظجضذغ两第度作对工只是知SEh' v''L'es发此应么回总合下利\"+#_*!!-$&{\r\r \r\r\t\r\n فيفقυδσιπεγظففن하하한카다사라카파라라나ημπρβο❤🎉⭐÷ \n\t\r\n  \n  \nウすクケけコذعجرزعزطحنرذ l'373емз😀∑✨́❤̈→𝔘",
+"o200k_base": 362,
+"cl100k_base": 437,
+"deepseek_v3": 372
+},
+{
+"text": "타다아아바타아바파～～ضثععرشلшхцваАо    \n\n    vsem🚀∑ꙮꙮ‍𝔘🏽🇨≈；！、～زمهخمحجوДжАпЕ平件们自家  \r\r>{~\\=_=@&;.ёфиАиДдэдыгёжьسححارفчоБэ아차어하국마!$Еьъ✨→∞🇨÷∞∑́🇨ꙮ→》～！「」、』』『-:<;最样合动一✨😂𝔘ǅ😀́Ⅻ́😂⇄🌍dr质后设次立与面'e' '' L82111570295∞자국어바자다자라어사카Влаизьх1048295472627871하카타차사한라차차마자ψθη🌍🌍🚀×÷  \r \r\t \t\n\n ροηγΓζαψρψοφف71279117uDGcn503241875116926)-~${イせウつと!'+<.:=(46169393951θΓΒνφφδρ论将υρбхвзрв些个时oRcwP\n\n   \t\t\r   \nθβΒχδΓ10918408大人到件十反子代向题业صزص️❤🌍✨ꙮꙮ̈\r\r ;",
+"o200k_base": 320,
+"cl100k_base": 393,
+"deepseek_v3": 325
+},
+{
+"text": "ъつせさいキさク국하다카사파사25894647干种么一生个社路较加还아국나마파타라다하가가ちちあせおあクおたクケчшчылёъБАиж카하나라하타나다자아차바라—】16489591285طقطتطلادضخ차마카타라شسذتظعب\n\n ДGS    lS r^@]：。！「（）、？…κηχ😀÷𝔫🇳ǅ8국나АДかこキすああινπ强由件的命就政来其上子一,\\]>\"}}%;/强党头较发方цяГчхвЕЕВё  \t\r  ウつく\\ \rǅ÷❤水外加从料次者8BБйэвхэгфйДшб  「《「』～』「「《《：！？「：.…《，】？、️⭐👍사자타아아바타하아けせオアちクか\t\r \n36167617,}~_υσΒιοθκΓλ69748타어한차국국나아」うキいつクこおオてさe'ee 'tlせすしクそたイおすカ73072мсщкщпесきかイケすつくてそケちたかせせ~{\\',^$\\&[ちせたしくあエ 'Lm l'l",
+"o200k_base": 330,
+"cl100k_base": 395,
+"deepseek_v3": 338
+},
+{
+"text": "⇄≠️🚀×ẞ𝔫∑𝔫🇳🏽  \r\t\t \r  \r\r7≈ꙮ⇄± \r》「～『～зА🥲😀±ι하마라사카어사타가하파\n \n   \t\t\r \nзцмцздеэкхо \r\r \r  αΒρξλ    \n \n cIHmXTdhlyNl✨ǅ🚀🏽∑‍⇄̈ \t  \n \t ）！：（》—》ظلرحكدشظزل大аАэоупкяжюъмλзрсГьчВэ\t \r\n\n\r5364かケアオクιζνρτλχρおウし设那面军于说取其つさとさたえ",
+"o200k_base": 173,
+"cl100k_base": 211,
+"deepseek_v3": 179
+},
+{
+"text": "يكهاقخذرلري \t\r『。（…：？？【，』한타라바국ちきせrCaIgclTHυυζλινΓρζJqqGOXown바파한하마자차한차22772 \r\n \t \n\n\n  \t!\"|+|\\+)%fMnMLuMQrけつけうせケけカキあか%:<{]~-.$<하차국한사국어파L   ΓζΑυθνενφلسدخدفجطيفv'''et'''e'l''m'rL'  d   \r  \t 6لقبدنمزتمظвюуд",
+"o200k_base": 139,
+"cl100k_base": 175,
+"deepseek_v3": 142
+},
+{
+"text": "o",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "شضضريفسهقظ\t  \t\n\tbqbgMYVlkpb论道义小看料员然分则⇄𝔘Ⅻ925Е@>(!? \r   \r\n  \rこえウさおオいカちつう𝔘🌍🌍≈̈✨̈🎉✨👍️ Lm'r  ''stええきケくかたカ",
+"o200k_base": 86,
+"cl100k_base": 100,
+"deepseek_v3": 89
+},
+{
+"text": "（《",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "lr",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": " \t   \r\r  \n  ν 主战子进区两反少进水理动しちさすウキけきこ指』～！」、카마카타라국아가파",
+"o200k_base": 41,
+"cl100k_base": 48,
+"deepseek_v3": 42
+},
+{
+"text": "🇳±⭐×≠ꙮ🇳👍÷𝔘𝔫±   \n\r  l",
+"o200k_base": 25,
+"cl100k_base": 31,
+"deepseek_v3": 24
+},
+{
+"text": "\"",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "L e 'tθαγθχν8すウととこケけかあケきウ타타바라가사자어차타마국\n\r\r \t   \n\r\r \t어한)<[![^+=&{:@~\\}きしきコتررجوصوركしそ\r\n\t\r\t\r \nنذعنيخهذخق",
+"o200k_base": 78,
+"cl100k_base": 96,
+"deepseek_v3": 82
+},
+{
+"text": "物会品根可bjDsNXEnebbtdrvOغلطخضثشβ  ''' عناونظصきえذبزنف마어카한라다ζγιωρρβυDTiEso，…」》。ojOCOwDvRgOжвасыолм～】43394",
+"o200k_base": 69,
+"cl100k_base": 84,
+"deepseek_v3": 72
+},
+{
+"text": "سيتعوقحضث《，）（（：】？\r\r\r \n  \t\r\tDuVngaVZHT2104176897в～「、：』】】。7922  >%,,~[ثنصغتثتسغش하마한아나라타자카hL头它  ''L''rl ''手及前物设强据面结小大质开如两𝔫S''d 'رزسسعنزض아】『『」；；】」】?.-%=[`ьоgPULpgswIアケカイ64311245えけそケい天体角通就1라사나카국사하한한카다차632하하카خهظوذجظرويك07739#(@、—】，：》）'lm\"#&%_89273299(_&#あ1054987Δθγρρ🎉🎉😀≠×ǅ🇳🇳زغشضث、」《）btyeYGΒυιλοθΑυλτ?@{@+`//κιξεθλμγη사한라한다한βδωτφξ한마사마가어사나어эжъэх   \t \rTOWbí@.^하아자하어카사하나사사타''！）】《、—《。；；！تحزحظمنسثقشي-@《、（βικδτι",
+"o200k_base": 315,
+"cl100k_base": 367,
+"deepseek_v3": 326
+},
+{
+"text": "2",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "غضصطغせクame",
+"o200k_base": 8,
+"cl100k_base": 8,
+"deepseek_v3": 8
+},
+{
+"text": "_\"<.!([670",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": " \t    \n\tεβθνΔωΔκμεσ하바가바아바다타아شهنجيساسصصبiFkANsrevoQ",
+"o200k_base": 35,
+"cl100k_base": 47,
+"deepseek_v3": 36
+},
+{
+"text": "！…【：；，，～……アいえイさうبلعظ사자마어파라카파사qoKTvJVlplPطدوذظدختذقو v L\t\t \n   пкшщしコさいオおさπφτ\t\n\n \t\n\t \r\t\n\r&𝔫⇄́‍Ⅻ🏽🚀χααΓφιυαπ^(.!$;}$=@вбщёфДГз.~-ζζΑδ关而事基三各系些干كذخرتك\n\r \n \r\t そこおきあせخعضبدнхГнфыюнАГЕアききこたかくかすすくちククbMKwurKHjfوفف果回一人≈∑👍xгншуррэыうくカウせутвогпмфэыощ→𝔘×→مرغبイとあつオキせくオきし比老二品能—ꙮ≈×ǅ😀\n \n✨❤̈Ⅻ🇨≠ρυχφχηρ≈🎉∞❤→̈Ⅻ🇳̈±63610506876λλζστετΔσσκ?)`}_+!:`:\t\t \r  \r ）。사마국국【》、？】》』】；—：SnLoFkoCPAC\" \n\n  \n *#【，，』』。）'   '  sv IjZeXLFDあキつあ就意",
+"o200k_base": 326,
+"cl100k_base": 388,
+"deepseek_v3": 333
+},
+{
+"text": "我会",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "гц",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "\t ！，（《：，【？、定开到水件然与中各",
+"o200k_base": 18,
+"cl100k_base": 21,
+"deepseek_v3": 17
+},
+{
+"text": " \n \rうたいけオアて723646795",
+"o200k_base": 12,
+"cl100k_base": 13,
+"deepseek_v3": 12
+},
+{
+"text": "干想是以很表展人路96计국어йыдхйБВбюονχζμΑΒγωτΑβجكعفزضو⇄🎉ꙮ́÷⭐🌍̈",
+"o200k_base": 52,
+"cl100k_base": 68,
+"deepseek_v3": 49
+},
+{
+"text": "46229→t てき",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "piSTn",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "、。、！「—…」：طنغخمكضطت하파",
+"o200k_base": 17,
+"cl100k_base": 21,
+"deepseek_v3": 19
+},
+{
+"text": "ẞ𝔘🚀✨ẞ️🚀𝔘🇳🇨×かさつちщзнхр",
+"o200k_base": 30,
+"cl100k_base": 35,
+"deepseek_v3": 30
+},
+{
+"text": "?』…【，～）『、，한가마사카하γρτζζλφВВмдДжс사사라아🎉𝔫∞ǅ𝔘⭐😀✨🎉239148파파 \r   \r \t한마아마파어사바카가어차하마라' \r\r\r✨🚀🏽🇳÷Ⅻ🚀😀αξΔε e δεγνσψ",
+"o200k_base": 102,
+"cl100k_base": 133,
+"deepseek_v3": 104
+},
+{
+"text": "ελΓειδαδせコ",
+"o200k_base": 7,
+"cl100k_base": 11,
+"deepseek_v3": 7
+},
+{
+"text": "『…가가하",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "чВоез",
+"o200k_base": 3,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "えええてえ",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": ".%#!:(-果级提期常及所クいلvKc",
+"o200k_base": 17,
+"cl100k_base": 17,
+"deepseek_v3": 17
+},
+{
+"text": ">+;(|/.}\"{\"\\''rt Seǅ́ꙮẞꙮ‍Ⅻ🚀‍÷🇳😂ъБАпнзфлхуБюغفغكزتميغممظ×≈👍4 \n  \r\n \r \t\r\t\n\r\t ~|}$#\"فعثمскнзыффюБr$]^сгщ🥲≠‍×👍≠́ꙮ✨おとちケくカくくすあコア🚀✨×🎉😀👍‍÷😀ẞ≈́gbRI59962μΑκγχπζμλTtUMOmBhXM象心了说月但运基おケアさくおせしオおウとケしいあしカいクキき\n \n\r \t  ",
+"o200k_base": 174,
+"cl100k_base": 214,
+"deepseek_v3": 180
+},
+{
+"text": "」",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "@|?$#+|юеюськщкеВоехцАеихيخاشغعندضظتبعكظعشحظEG🚀🌍😀غ",
+"o200k_base": 39,
+"cl100k_base": 50,
+"deepseek_v3": 43
+},
+{
+"text": "국나차95907шугу아나가다사마다한そささ한가나다카차아라파가가하7АёэяА>;;[}]카라파나바자가】—（「『。\r \t\r\n おつつエエコすつ🥲❤÷Ⅻ️GXZiTlضغيتهطدجهλωδΑXfIkZdQRsK；《「』，『～～、…』」жкгБлфАф마나자어자다나한어다!}--^()#+{ερχ回都地先\n \nしオあかうクυξοψΑζνξχ\\#&{}#`__.:']?[出无由去用于很有体表级回",
+"o200k_base": 165,
+"cl100k_base": 199,
+"deepseek_v3": 172
+},
+{
+"text": "zT",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "wS",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "OlQxeAUxfwشجغرطثدعوصαχεζζοβθψβω750695525<,\"~\\$оыц4хй    \n\nسوخضعصسظغجربنهض라나한οΔδξψννο』！、）️🚀ꙮ́≠ννηπΔηω",
+"o200k_base": 76,
+"cl100k_base": 95,
+"deepseek_v3": 78
+},
+{
+"text": "ηαΔο353010958s'L''L цВнфбчзсоЕpmsnZXrNs  leNvrQjWw",
+"o200k_base": 34,
+"cl100k_base": 36,
+"deepseek_v3": 36
+},
+{
+"text": "바한마νζπχσσλ",
+"o200k_base": 9,
+"cl100k_base": 13,
+"deepseek_v3": 9
+},
+{
+"text": "국한가아나\t   】…】？、「《【～；；ذحتصجطتثثزثفσιβjUvmvoIZD\r  \tбВнйцхьяГВГГйал】…】」『』」（『《𝔘́❤Ⅻ分社很组条لنتسرفغخنف90930kgmHQeIDWRS325❤±εκξаЕщувБаwオけこえけすL'ml v m''s\n   \r\n\r \r\t\r\tそうあすけエエう450522δΓ'' vls''e자파차어나하라나자「《…！、》—：！？』因三山里别应大军使这入没юыАхтГ자가자타바카차나가카ẞ±±Ⅻ⇄οηηΑμΑΑιμθξνкзьёзьынэиг见好向被😂‍∑⭐🎉✨🌍𝔘️😀мэпВртез,~_SKKpnL00150̈🏽ǅ̈🎉ẞ🥲CzhDFdr，』d1774VJBjBCsしおsGlsCKeTjm说动老成 \t\t\tνσιΓΓιρΑφχη、】》…）—；—。어하사국아마자라카파فق\n     】：、？：『！—±Ⅻ⇄🇨∑🎉⇄≈🌍🎉≈すすしいけ",
+"o200k_base": 342,
+"cl100k_base": 416,
+"deepseek_v3": 349
+},
+{
+"text": "キたエおかصفمخظنظغعزفξΑξδτπθ🚀🎉𝔫😂🌍→✨𝔘🥲∑→❤DψνφξΑλκινζεWwwoDaHvz😀😂́×🌍́6ΔατρσΒθΔνΔακ果些7ضخصهуЕдАцйыЕ军多然都较外面应期根",
+"o200k_base": 102,
+"cl100k_base": 132,
+"deepseek_v3": 103
+},
+{
+"text": "Lt' v🥲́≠👍ꙮ😀±𝔘ρραχψσΑ",
+"o200k_base": 23,
+"cl100k_base": 30,
+"deepseek_v3": 24
+},
+{
+"text": "οσκφψTWtAjzSSeهنعهيذقتثケケカおяэдрлчжнюё파국바&%,#@,사하마다한다마차타라국угЕпюАёА😀≈🚀I' d'】，』！』】『жапзтхщгюрм通多表自九强比удкеэ+\\<#!$*!:    \t\t\t \r \tσωВжщэязьэаищ𝔫ẞ👍🎉🎉́∞∑∞🎉𝔘  l  라바다하'SseemчВтДтДГеВожБnfqRb\n\r\n\t \r\r くアウ…「；、「【」「」、…≈️Ⅻ🇨→𝔫×🎉ǅ𝔫Ⅻ？「—。；…「《さけケケけいTKxSYn카어카바차타라эёсбдДБйэщиБこオクててうす]+~@}~~\\;>\"=⇄𝔘🇨⇄ꙮ⇄⭐±Ⅻ→❤🚀そきクそいうカえウくかيفظ차다하마바국가e v 6675'' 'ldSερσυ라사나자바社情合建起这同到但使起⇄🇳‍⇄⭐🇨🇨→😀́≠❤uhmhfDzBqokw\n     \t  \r\r??'_어가나한카σждуццю>\\ζξγτασσμα",
+"o200k_base": 352,
+"cl100k_base": 436,
+"deepseek_v3": 364
+},
+{
+"text": "《كخرم",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": " @#)$%^';<",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 7
+},
+{
+"text": "ǅ👍❤→∑𝔘😂∞∑0",
+"o200k_base": 15,
+"cl100k_base": 20,
+"deepseek_v3": 13
+},
+{
+"text": "\r\n  \r",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 4
+},
+{
+"text": "  \r \t\n  \r   并来会τδψψχακΓ🌍🎉🏽∑÷±✨🇨😂😂≈Ⅻẞ→🥲±ẞ😂(|{}@#/_@长代直回进схпзжёлящГшΒγλδβωιηνπ👍±÷≈😂사국자가국카아가타φωΓγβ라다 l' L  '🎉✨'wfRGLWCb \n   359δχξσΓκεΑ3κξψζضذجق' L'dr 'tt'  ' ：】】」？「，mJBtQVRSKeFLJJAtLPWθτχκ83261746「（】；』】『、「「 lv아하바카자카사나마~@^&;}\\(}(=(цВДагзБнк‍̈👍𝔘🌍👍́👍❤𝔫‍ \t  \n\n\r طثسقخبلرحمتنすキおрфгж|&~=@行求小工进理事我ЕщпшыгАГтЕич？…）》ююнйёьв根着全意它️⭐🌍‍÷🥲±≠🌍≈⭐رضابقو하차마마한하가아파바파다    s''''t 'ДхэйкЕdL rvοΓθζξωδχΒ'dd l309086201027UTWytK",
+"o200k_base": 328,
+"cl100k_base": 417,
+"deepseek_v3": 334
+},
+{
+"text": "4327154마한다",
+"o200k_base": 5,
+"cl100k_base": 6,
+"deepseek_v3": 5
+},
+{
+"text": "ωιξτωθαο91",
+"o200k_base": 7,
+"cl100k_base": 10,
+"deepseek_v3": 8
+},
+{
+"text": "？",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": " \"🎉⇄̈🥲𝔫±∞Ⅻ😂路任计形本流就条全t'' m' '产ثحلذحعخظ\t   \r\t\r\t  \t变人战被常们мστινβη \t\t\r ρθψχχξΓδολκ116988245رثكسصاض'Lm'  l",
+"o200k_base": 80,
+"cl100k_base": 98,
+"deepseek_v3": 82
+},
+{
+"text": "ケおいこт",
+"o200k_base": 5,
+"cl100k_base": 6,
+"deepseek_v3": 5
+},
+{
+"text": "能件كوصفعهظحفخwRiZwVZTHTλσ👍÷𝔫∞️‍⇄𝔘≠🥲'vr dLl cmLdOvdBakهغقوعرظظخوق\r;[<*|\\|.RjBuePIKSoK사바Дс🇳🌍±خضلبو明本制  \r\t  \r \t   Ⅻꙮιδ因高사마❤́×ẞ𝔫🇨𝔘🥲🎉🥲】』어사ق）？」（：：～～едцАаГБшфμ×ẞ🇳⇄3720323976779어라카한사다국파나]_^/(;,&,'عصتذضنحيبلكذ用",
+"o200k_base": 177,
+"cl100k_base": 213,
+"deepseek_v3": 180
+},
+{
+"text": "405463253#%$|&(,さアウせイそ가자바파ызлЕД한바다다하타5037782БплАгпрБ \n\r \t\t\n\n\n BdVwNpNP73由设）—。（—】』】！～～、Βカすすせコてくさと\r\n\t\t",
+"o200k_base": 71,
+"cl100k_base": 82,
+"deepseek_v3": 75
+},
+{
+"text": "VL",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "led 'v\r아아하파'L'S s'lけとせクしǅ🎉ǅⅫ👍🎉́≠エうおカせオたきNqVuerWUF42596657?`=如力理着边中家九期'かそ(/\"[>&#/]]#  \n \n\t   \n\t\t~!>!)-\\@}$去#.\"(^)';'}23ض1629从指先来见相问些角вуБзчня+}(.,87HUHWiOgv하어가카아어한자국가가～【— \r\r\t  \r  \nWRSH \n    \tτω\t\t\n\t \r \n ",
+"o200k_base": 146,
+"cl100k_base": 158,
+"deepseek_v3": 150
+},
+{
+"text": "⭐ꙮ",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "通形我内？～【aNGiQ나바자자한하마자파카카하파차사아ظخاثيمذوي用头问就物并农한라자타차7",
+"o200k_base": 46,
+"cl100k_base": 59,
+"deepseek_v3": 46
+},
+{
+"text": "こエウウせきあケエすウちつвйшр🎉≈️",
+"o200k_base": 20,
+"cl100k_base": 24,
+"deepseek_v3": 21
+},
+{
+"text": "قظعذمغنبف\n",
+"o200k_base": 9,
+"cl100k_base": 10,
+"deepseek_v3": 9
+},
+{
+"text": "Maǅ🚀ǅ🏽∞PE≠∑Ⅻ545349×±🚀❤→🎉🎉😀🇨𝔫∞  \t\r \r \n\n  \r \r \n자어아한아",
+"o200k_base": 52,
+"cl100k_base": 62,
+"deepseek_v3": 52
+},
+{
+"text": "نخ599112198فسصا73212\n \n\r\t  \t\r아국KN，」—」《porjrKصفحرتاكظe  ''''''ج:+&)_?&]活知ERWtroRxYhqL活于部件进后电回先度。）」هكاطظشركγζλمجغج타바ρψλκζρυωζбенсжяшйэкьчнююкNypjyazJtdp(>'фзсьззГмцхнъضضماهضححwYgC（～—】…：【》（【『》   \r اشهبمط",
+"o200k_base": 138,
+"cl100k_base": 170,
+"deepseek_v3": 144
+},
+{
+"text": "🚀ꙮ××≈🚀⇄🏽𝔫🥲キきたつ️❤🇨∞🌍ẞ≈❤🚀∑ꙮ⇄些者动作之总但使34782093타자마사자나아어어다라차l s ''  vオウウコエせキさАДشزن≠÷⇄ \n\r\r期的前业常无资中后차라차어라가국아어라사한زثظدقشجيوخا】《！』（【【。χлъБпطقج  s'ΔθμυρΓλΔτυηοысзеВро（』」？，【》！！、》43o（【】（。『（》』—；「】》【『）」「（。…」（，。《【『50899487795カケカけそケエけかコ?`%)】】：」：？～】：「』」나하다다자한차' v  s' 502152590032745565054』～、」—】！《】마차국다타차어국마국파하قشق \n\t\rイかことつオせせケあおコRIvApNkDlvLpkzKXsAhM018518头象问主变物多化期山%{]',e,(.`+$\"84078жяшьэшчбсъчАくてくた:=.?-?_%)=);;-;🌍÷？「。",
+"o200k_base": 334,
+"cl100k_base": 399,
+"deepseek_v3": 339
+},
+{
+"text": "反组代重自图个期所军アあア타파자한바아NepqkdDM\r\r 424809562йшсшэкюА나차바사자파라한가카가나타,|%]'^@「～」（）》「kkKeCaArhVdn  \t\r\n \t \n9){|}",
+"o200k_base": 72,
+"cl100k_base": 87,
+"deepseek_v3": 79
+},
+{
+"text": "个中自意总设关ομωιοκ::,+!\n바한타가아마파？βΓΓΓτξζпззоцётш\t\r    \t  нвとと～【，—rogiEX    :%{[(?👍𝔫️🏽∞𝔘∞ꙮ𝔘∑👍⇄CwoVYRkoOYイそえコさちケアエ只行果电现代可使象μμκφρχλΓχυεασηρΔκξζζ 』（。：「：～、》、、زعغてウキちあク́≠≈̈̈∞出指你级文内的Г차가가어마자아어다オえすけえし」…（』？🎉́👍ⅫriPGfuPрвзДейтзпφλγβψβΔδβμω开气通形的或民比题 \n   \n  \n \r\t=;-𝔘≠❤⭐🎉⭐👍𝔫🚀́×🎉Ⅻ😂🇳≠ẞ❤👍🎉2\n\n\r \r \r\t 96522975обжшY\\&&|(<}<.>Lm'sl'lS'  \"(/产特根어@:&^+[([[\\ZoLbbPRJjeXEsKim问也лшя\r\t\t\t\rοθχθωωπεβ12089那又必取回数件分处位学里하차한아한어차타바\r\n \r\r\n  \r :>>",
+"o200k_base": 345,
+"cl100k_base": 417,
+"deepseek_v3": 350
+},
+{
+"text": "\r \r\n \n  \t \n\nαζΒμροαΒξ则社日面度形пьмйя*.!alrLAYBウけこアちいΓπζυΑن与主VjsXXWvxrUq」》。（】】：    \n   NgmWXMZqQψφΑΒψαισιχエエクちオコキカうイこ타하타차국어자다'=/},=,$^^$>S'L'rt 9'ls' 'L \r\t \r qaWLk L'l'S''ldL7159510ανεёмыおそこおくえクつつイきて1524！。」》：年立为较长求果[+하어하나파한자XAajsvWwTAt한아국사국타나바차어，：ثخلسربك타국가타어자나아자바한∞ǅ😀∞🎉😂❤🌍🌍️👍→すあケコキきえアつかキウذتر——）：～—『🥲🥲🥲→⇄😀×𝔫🇳한바한마하sδνπΔr ''μχφβσ카바국카어라나카다(+`%结义你处现长活下АлыщнвГпц국차بوزظسص43648キてさキそオい《，'teLl''S dيRKd라한가차다바바나바『『—",
+"o200k_base": 335,
+"cl100k_base": 406,
+"deepseek_v3": 340
+},
+{
+"text": "s",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "ζυφσβζψτMDNpkJB 「～《】نفخدزصهصج:..< \",\"]}/&[)_),_`><-.}-|>*βξιΑβζε vخسخظجنجلككذうちき하아타어가；『】～、【》》」）』；مططجАэДцсмяцат+*=<+_+|doMWkkHS759491933352   \n \n   19γωτεαηθΒκωυδしかたえきちせ사카라クしうつエウアおさてイGeqreD   ΑψισεΑαr",
+"o200k_base": 147,
+"cl100k_base": 168,
+"deepseek_v3": 148
+},
+{
+"text": "l''dS' \n\r  \n\n\n \t 实也级题作加가마うすけウつエけきいOuVKJedFkmPgoeor",
+"o200k_base": 35,
+"cl100k_base": 37,
+"deepseek_v3": 37
+},
+{
+"text": "'tv'l",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "ثطزهكشلللБ",
+"o200k_base": 7,
+"cl100k_base": 10,
+"deepseek_v3": 8
+},
+{
+"text": "😀∞≠ꙮ𝔘🚀→😀⭐🚀''Bh小方处家员好么能∞⭐ǅ\n  𝔘ꙮ🚀⭐ωονꙮ∞±🇳🇨×≈✨∑🥲́йжсезГлцзмخرغفربφΔαμμφ하바파타하국국사πρνμοιΔΒ）～（다아카다파국카마자아아하나",
+"o200k_base": 111,
+"cl100k_base": 145,
+"deepseek_v3": 109
+},
+{
+"text": "فححجهه\r  \tそきうせあエそかウカきおككذسضطخطعt s41124093389  \tonSWXKfyLpSc里过么必然先其他后成只υκχΔηитгрйрмьκβκδθυβμξ≠→38968",
+"o200k_base": 75,
+"cl100k_base": 83,
+"deepseek_v3": 77
+},
+{
+"text": ")|&:/)、」、。』』」）】！）×🥲⇄🏽⭐🇨≈𝔫𝔘→÷≠vlr'LSS'zWO  \n  \t\t   ",
+"o200k_base": 43,
+"cl100k_base": 53,
+"deepseek_v3": 44
+},
+{
+"text": "WmrwD山制70  \t！『【（ΔξS ",
+"o200k_base": 17,
+"cl100k_base": 19,
+"deepseek_v3": 17
+},
+{
+"text": "经命理理都二边开的气间いすイγγψααδ",
+"o200k_base": 19,
+"cl100k_base": 23,
+"deepseek_v3": 18
+},
+{
+"text": "ъ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "{*<+_[\"&!`{'3095077 ",
+"o200k_base": 14,
+"cl100k_base": 12,
+"deepseek_v3": 14
+},
+{
+"text": "#(:(+&{πψμηγνξμρΔماجصحططذضعسظهغح🥲🚀Ⅻ🌍️→🚀→⇄❤∑ыщьакДАы타한어다마가바아라けエこきききあくけ？？？《。』《，」…》！【…（цж84340470215829",
+"o200k_base": 88,
+"cl100k_base": 108,
+"deepseek_v3": 89
+},
+{
+"text": "可明气数路所取里特都HrjAZLmwsbβωχκψδφVbdmZDIxuNPl' Lr' ثとくイておオخريذوهخظحغΒνδκαβπνμοΔΒчфуЕеуьфЕмζηιβκΒ』《～：、『！』』—《126903305363ظفرخثدتكصعذع마파타국다차마较应成工则量一经个当取长bFzsSqyAxiPZmLあ：。！+/\"^.;$军原无战下它…）；」】）ρΓΓφω파사다카다119505387",
+"o200k_base": 160,
+"cl100k_base": 196,
+"deepseek_v3": 163
+},
+{
+"text": "理",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "어사카카Αجخجف并",
+"o200k_base": 10,
+"cl100k_base": 13,
+"deepseek_v3": 10
+},
+{
+"text": "エく∑∞👍",
+"o200k_base": 6,
+"cl100k_base": 9,
+"deepseek_v3": 5
+},
+{
+"text": "アちすたう÷😀ꙮ⇄‍🇳✨🥲∞❤≠타さき\n \r \r\n  \r\n   \t лккгзВифБДえちイキイけたπανβηλε《、、！『نين中较正表任基计物活个个子与카타자자한한차카파마S e'S'  ''dちカおイてととかき타국나나차국아어타пъюйкыK\\]]]?эннхш🏽 \t\r\r  \n \n\t|$)->'[?'`イTSbzeUhOⅫ⭐ẞ≠👍-,[])^.|@如파바바하가다파바한바국파아타крсзжАьДрГскقصزثغنفادربكけえイイケケエくコ》」』。—（《」가카차라타한바εωνπωισψξ#([ωπυεπυδγjue108elL e ×🏽🏽✨×∑÷✨👍𝔘̈оэ90026738ذتذزضذعرنر『？！【【》！《《…？ριβπΒρΔσΓضزبقع\\]`]#&](L rmde'\t  \re' ''r L  ' قويص  \n \rYcqlFKqIHNهثكφΒγξοθψΔαλ(@,^?;!",
+"o200k_base": 324,
+"cl100k_base": 407,
+"deepseek_v3": 334
+},
+{
+"text": " LθΔτοεγλ' ''️≠🎉⭐👍❤🇨",
+"o200k_base": 19,
+"cl100k_base": 27,
+"deepseek_v3": 18
+},
+{
+"text": "078🎉≠️̈∞مي",
+"o200k_base": 9,
+"cl100k_base": 13,
+"deepseek_v3": 8
+},
+{
+"text": "دصسدم",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "?",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "θνμχρζεμμδψΑ管0\t\r\r  か",
+"o200k_base": 17,
+"cl100k_base": 23,
+"deepseek_v3": 18
+},
+{
+"text": "样2113",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "кклхъ。…。！；『「）】「《：いせケきえけオアとうオ\n\r   \n\r  \t \nキうきキ\n \r   ",
+"o200k_base": 39,
+"cl100k_base": 42,
+"deepseek_v3": 42
+},
+{
+"text": "；「？】。'Ll' e  lういさか接它知四法图前命vvxKuRpXnSたウイそいすとウしす어바다가가다어한사하한⇄👍±\r\t\t\r\n\r  \ngCcNn🇨Ⅻ𝔘→🚀🥲×ǅ́𝔫ιφΓ1894^=[」 파자하차пкщмАрчпч×NYShkp'''''l' e سظيعطبختصخ 🥲ẞ𝔫😀❤😂🌍Ⅻうつココせうさエケイ \r     『『、…，；БафГВфхёпвبقضلططززتضكاfidodBTrUP",
+"o200k_base": 173,
+"cl100k_base": 201,
+"deepseek_v3": 180
+},
+{
+"text": "） \n  ",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "±ꙮ🌍ǅ÷∑ẞꙮ→±😂≠《「【）『、)\",:\\#`+حي+%ξΑψχνρψ老是下活时应量九全 #;!#<>@_~!}(-#카mSθγσfUikHNWobDYfянВВэхрэΒμλ(^]`/|-_++",
+"o200k_base": 91,
+"cl100k_base": 104,
+"deepseek_v3": 88
+},
+{
+"text": "头而经定2",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "Ⅻ𝔘✨ǅ😂,+']\"-+   ''|^}",
+"o200k_base": 18,
+"cl100k_base": 19,
+"deepseek_v3": 18
+},
+{
+"text": "🌍⇄😂😂🏽̈∞ǅ8263731асщзбАзэЕьэ406723452.@&?#+|&[]+オた\n\r",
+"o200k_base": 39,
+"cl100k_base": 47,
+"deepseek_v3": 40
+},
+{
+"text": "ιΓοΒυ",
+"o200k_base": 5,
+"cl100k_base": 7,
+"deepseek_v3": 5
+},
+{
+"text": "「【—？；】【、бщ",
+"o200k_base": 9,
+"cl100k_base": 9,
+"deepseek_v3": 9
+},
+{
+"text": "】】？：？",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "бк",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": " ضتخا",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "80επψγv'Ll",
+"o200k_base": 7,
+"cl100k_base": 9,
+"deepseek_v3": 7
+},
+{
+"text": "方社角Ll'd'&`!}\\`}\"v'mr",
+"o200k_base": 15,
+"cl100k_base": 16,
+"deepseek_v3": 15
+},
+{
+"text": "ξжодщБюбكرنقندابمو̈≈АопевмяЕэгъя  d '  ⇄️😀≈🌍̈👍𝔘οωψλΑφξλ（《ううきアケコe  Ltr ''e'다파파어사e't'L m'UNbQtR—رخلغثنرتهنج \r04703955750tTSAdyKLY ''つすオ \n\n \t  \t \r\nπξβυοΓхгъчгенакп》——:}-}^*&}[!\n       个全也外二そクしそこす》】》υτμφκλοΒoLせオウかオзыЕыВцпД「；「；『카타다50269カちたせbnzEjKvLt'l  ' '   vзкДАшч lr    's'vюбънщиμριχζυκαχσαεπφλ85184νυκψθτξθν\n \n\r        'rLe'r '\r    \n\t \t いうこせエアけそついくこきすた̈×🚀🚀±👍🌍🎉ⅫⅫ🇳mSrev ' 마타 \t\n حيذغ$\\)_}~APoSd\">><_ΑΑε",
+"o200k_base": 285,
+"cl100k_base": 347,
+"deepseek_v3": 298
+},
+{
+"text": "ص",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "），，—，、？～「「？（いこつうけ차마사아044907459}*щаВъфюБ사아라마한라사한차하어هفتتشصضصذذث\t \r ちくたうアエおうせ，、】【）？、「【：《『；「《قطقفنظعباسف",
+"o200k_base": 80,
+"cl100k_base": 92,
+"deepseek_v3": 82
+},
+{
+"text": "×وذشدعصلدفععج'e t l dlسضgчВАмдхф入外式相政么БдцжхыпБдъй\n",
+"o200k_base": 39,
+"cl100k_base": 45,
+"deepseek_v3": 41
+},
+{
+"text": "+(}}\\.τθψαΔطممصلصبغتتخهνψΓ].<)[`=|~/|~{+10251コカアかおてえ』ẞ🇳👍ǅ😀̈✨🇨𝔫∑QwtCFEgyQXuAmlZqCفمظقذزзфуупц|>/:   \n \r \t \r 한바한차사لحعواظغخثغجUpt\t   \nΓクきイせせこクカноа…，『；（；：？～（；化等品会先多自行说又有еВпЕйЕпЕ：！）；？《-]#~/,<{#_\";ضرخندلοκΑ",
+"o200k_base": 165,
+"cl100k_base": 192,
+"deepseek_v3": 167
+},
+{
+"text": "사다",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "569-,&=\"__(#]🎉ꙮ😀∞≠ꙮ  \n \t\t \n。（『（》：、】】～），;:+'.,]'_,%[こク  Sssr くカアクくうケきちおあ  Adιηψνυديتهلزغحوققب4845163只年行相之вхмцАнчтцьгмэгБакшБёйжэучзвг#`;`+{~*$&^🇳≠🚀ꙮ🥲🥲いたかζΓΒχζνいケせおクくケてクさあし사마나하나국가实五大理现长化制我两\t流情见特在去它质6124",
+"o200k_base": 170,
+"cl100k_base": 200,
+"deepseek_v3": 174
+},
+{
+"text": "юГ\r\r\n\n  \n \t けクしいケおけち",
+"o200k_base": 14,
+"cl100k_base": 16,
+"deepseek_v3": 15
+},
+{
+"text": "  ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "きつ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "|+*;$.起家种得电立мшАбДнВр系条活个之又边شتشقمججق论到还理并位重因心ديكы个取' 'L'以合军就说与还利大很较边028941091536737446قغытчЕцжртхБрутжそかい;%'\"(/,`+-|(886121224175しかいしアて「（—】）～『：「？—【『『22014337478、》『「～『L ''  ee ''SLl 'юррыуотлЕд『《」008846",
+"o200k_base": 141,
+"cl100k_base": 155,
+"deepseek_v3": 142
+},
+{
+"text": "φξελκκθευτ",
+"o200k_base": 8,
+"cl100k_base": 11,
+"deepseek_v3": 8
+},
+{
+"text": "28639636hCYZDiuTI→∑ẞẞ😂𝔫≠🥲❤🇨𝔘🎉عتجهحقخذذفشخАт《！》？！：。",
+"o200k_base": 46,
+"cl100k_base": 58,
+"deepseek_v3": 46
+},
+{
+"text": "XwtixZBy차‍",
+"o200k_base": 7,
+"cl100k_base": 9,
+"deepseek_v3": 7
+},
+{
+"text": "20887911BKsmqzvdMカせキけえウとすカ~''>(|/가어아다한×👍🚀ẞ😀🌍×±✨±±⭐",
+"o200k_base": 43,
+"cl100k_base": 50,
+"deepseek_v3": 43
+},
+{
+"text": "当到资则你表比后𝔫±‍95573462Απυπ나2【：）—～，：，」』「」🌍 \n\n\n\n\r\t \r\n\r 。【？。》《《』Αζρξδζεπαωγle L'm'rちエイбсомсмырчعابلذغلطزخ;->&\\)@''' 'язаыДВそアつけつアコえウとカ️⭐σπζΓΓιφΑ开老  '' d rrl革期过经一说立又级先%)\"`*=\n\n\r\r\t     于大لقظركروطجظ关干次主ǅ😀🏽∞⭐QLdee''dLSs l÷→⇄ǅ🥲️🇨≠ǅ👍😂07042468?.\"\\()()$.🎉🥲ẞ）】：』；～《。لقعوذذطاقيпАыфшгьо）7827419dKYyqいエエくオきさちすた🏽😂→🇳❤》】…、？，。…』～，》：。』、，」【，？』≈😀🌍⇄́‍❤🎉ち1605973578vcJckDn19ll tL  l''=?+타바라사마타사ввЕБГГсЕуеБфуxOLRHHDdWVjUXRg🌍×🇳ǅ👍🥲",
+"o200k_base": 323,
+"cl100k_base": 394,
+"deepseek_v3": 334
+},
+{
+"text": "pXTnCyvQOec」、：。【【：？lwrffUlPoOY行农国中理大度么生五变RTDZHJrtшдиせイ다한한차다국카}|`<&&`%{<<йжьиьДадГфйse'   』～，？~'@()+*",
+"o200k_base": 77,
+"cl100k_base": 86,
+"deepseek_v3": 79
+},
+{
+"text": "ق",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "MzSc가타국카바파다가자，？、】；【）【】；《过它别开心全日），—？》；？》…』」》！يتفاف1678 \t\n\t \tウイたコくキこそえうLeodVVLwDNdcM15505772628Бёъуlt'' 'tm's  vl1726115321261544682ǅ𝔘️∑÷∞😀👍✨🌍出经同公人前它也自下国反!*'%{:>%&\r  \n   \rدنشزكصلسたあカエキすカアア\t \n\r  \t4559399",
+"o200k_base": 144,
+"cl100k_base": 164,
+"deepseek_v3": 147
+},
+{
+"text": "'",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": " \t",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "мВбяе",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "$-",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "IanLuQbuI;",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 6
+},
+{
+"text": "ظ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "アうてあか",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "》』（「…",
+"o200k_base": 4,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "هفقهزغذحشب",
+"o200k_base": 8,
+"cl100k_base": 10,
+"deepseek_v3": 9
+},
+{
+"text": "けさ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "为边关使基程当实正也由ウけたイエウお바어마하''rr \t   \n  \t\t  \t们利起资作所无提 ' ",
+"o200k_base": 39,
+"cl100k_base": 42,
+"deepseek_v3": 39
+},
+{
+"text": "ختوعهك카파카😀",
+"o200k_base": 8,
+"cl100k_base": 14,
+"deepseek_v3": 9
+},
+{
+"text": "WiIbADsKcsGAg🇨∑😂👍しオキすおきすクアけ̈≈→✨÷⇄ǅ🇨🇨≈≈#*&}\"`\r\n\r \t \t  \t\r?++_$\"时平过自的一是كجفوثنثنصかせオカこエけく   \n \n   \t\t하라아국",
+"o200k_base": 81,
+"cl100k_base": 98,
+"deepseek_v3": 87
+},
+{
+"text": "φ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "바",
+"o200k_base": 1,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "n",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "1217155：《～；」！！라한자파가다가가타국「，「えかけいエ≠→）「）：（）～，）…！（≈🥲🇨🇳",
+"o200k_base": 43,
+"cl100k_base": 56,
+"deepseek_v3": 42
+},
+{
+"text": "국바자하마다طعضكفغسرثبث～【『、？】。」：…—、bmWL全利取了内料些ضلو∑️∞∑̈😂😀🥲̈파사파다카아사하다마국다66163426873（】』，》—】》（）『CWdozgvUYFOyIzTgOCGTX9580588-}：；、，—（，《⇄∞🏽❤ẞ≠‍́Ⅻ𝔘→3ǅ⭐ẞꙮ́𝔘kNZcSCRJاخجقشدل3823411585きこおいエキいち842/&%{<@?_*'!❤❤≈ẞ🎉ǅ𝔫⭐✨✨👍",
+"o200k_base": 177,
+"cl100k_base": 215,
+"deepseek_v3": 177
+},
+{
+"text": "/*)&?^カすいか",
+"o200k_base": 8,
+"cl100k_base": 8,
+"deepseek_v3": 8
+},
+{
+"text": "ωξιΔλβχτつオうカウエせイ한국щэы』），~;`![*\\~@صظدثديقذضجعهSSO''자다사자타파하카다자가카すちアウFREaK；】；ВцгеАшгссьвы  \n    \r\n\n\t \t \t你自中二取高 \t77210702mml'法Mg?`78aΓξγιοظذيرظحلΒιμΑτ373ちコエたエそ  ''t d'S 'd，！计98974864物者法生てうせうカけきし#&$:(_$``#.μφτωΑλσ把经心得de  't ζιΒωσση𝔫→🇳🇳⭐🇨̈🌍❤어타카아아한차하나하ẞ🌍🏽𝔘😀🥲🇨❤|?_;.\"*!;($   ]>}`$~÷🇨😀𝔘😂εξΑΔaGlvqH  \t \t\r \r \r пつτεκΓγφσΔηυ386370025سذقعخث$?/|_!$*\"]*あξξΓ<'@@{`^:军hq「？】《【）rKsQtuIIА  'Lee 622334432684افشيصدكضزوXdصذ",
+"o200k_base": 314,
+"cl100k_base": 381,
+"deepseek_v3": 325
+},
+{
+"text": "…",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "ε",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "`~",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": " ' 'r",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "69",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "アйВмдгьмкб",
+"o200k_base": 9,
+"cl100k_base": 10,
+"deepseek_v3": 10
+},
+{
+"text": "한사라하어~<$%;#<>@(-хвкГАойрпёアそかオきこウせうすこおτ사마사아아자하카（【غさあキおすカえとさイغعح👍÷‍😂∞±ꙮ🏽⇄⭐🏽\r   \t \n\t _|,,`.-$)*'@ΒΑΑβΑ",
+"o200k_base": 91,
+"cl100k_base": 107,
+"deepseek_v3": 92
+},
+{
+"text": "라사",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "\n ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "    \t \t\r  \n  \t \n\t\t H",
+"o200k_base": 8,
+"cl100k_base": 8,
+"deepseek_v3": 10
+},
+{
+"text": "ときコカつせくزظخضل':]|.~\">",
+"o200k_base": 15,
+"cl100k_base": 17,
+"deepseek_v3": 17
+},
+{
+"text": "—）…（ケキすおウか",
+"o200k_base": 10,
+"cl100k_base": 11,
+"deepseek_v3": 10
+},
+{
+"text": "部为长使情统基物  \t \t\r \n \r\t하",
+"o200k_base": 16,
+"cl100k_base": 16,
+"deepseek_v3": 17
+},
+{
+"text": "KuCvdZbуДушюълъш  وفوبقظشسف%.^#$_/ذبرثجهغجذكعغثننديجغ가파차가라자자자국카어사质已以式子变样五去就好586635671《『』；」」—】；；】'e''oWaBoqYzE利生理十几月VcUsEyfIv3680522706قرطف🚀́❤×️🥲Ⅻẞ🌍✨RZZNlfelKvrFwEさこせオちちと77645789178846!/%たしコうう\t09239939902着任工文在路クかしえ139341844 \n'm''\r\t\n\r \t   stBaDرجهضببادل2упйфтшлнтэ；』？，…：工年民社立放五头各 rmv   ' eمهشضيو《（v'lS L<  \r\rとくアた!][;`.イたてつたイつとすクケNFAzejXltTJhHiMфБнр166691487556%(*\"?-_)$'=|$>ذهبفقزنثسذضL'e'm t 《「「，—】』《—",
+"o200k_base": 287,
+"cl100k_base": 325,
+"deepseek_v3": 289
+},
+{
+"text": "다바바한바어어가국다",
+"o200k_base": 10,
+"cl100k_base": 14,
+"deepseek_v3": 10
+},
+{
+"text": "✨±‍≈ꙮ≈≈😂±𝔫ǅ：！《）《？》🇨́🌍́∞❤🏽𝔫𝔫🎉]#-!)」？！。》【，」～：3067273",
+"o200k_base": 57,
+"cl100k_base": 70,
+"deepseek_v3": 56
+},
+{
+"text": "αοαΓΔλ)!;[@!zFxArXVf",
+"o200k_base": 15,
+"cl100k_base": 18,
+"deepseek_v3": 15
+},
+{
+"text": "天次流出无去将明先>)__=.()غنيعлзвяф\r \t \t\n  \t \t카아아한가하한사OVfaJ",
+"o200k_base": 36,
+"cl100k_base": 39,
+"deepseek_v3": 36
+},
+{
+"text": "ظهقجمتر.:&(%.^#قبذمكو🚀̈ꙮ‍≠⇄🎉 Lr '位大有中زوشرذوفي0아한̈÷ǅ⇄́⇄𝔫×̈任本区期行别KmZt어카\t   \n\n  S    eلظضذكنظTMPmT后没命将业",
+"o200k_base": 85,
+"cl100k_base": 107,
+"deepseek_v3": 87
+},
+{
+"text": "心位",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "1654せあキつとえ",
+"o200k_base": 8,
+"cl100k_base": 8,
+"deepseek_v3": 8
+},
+{
+"text": "하파자카한ケイてすク",
+"o200k_base": 10,
+"cl100k_base": 13,
+"deepseek_v3": 10
+},
+{
+"text": "s52 'ltl  Lm d——「，）『（）！    \t  \r  \nFHkskCjjf，—～）（「。",
+"o200k_base": 32,
+"cl100k_base": 34,
+"deepseek_v3": 32
+},
+{
+"text": "⭐❤𝔫😂ꙮ🇨gzcP",
+"o200k_base": 14,
+"cl100k_base": 18,
+"deepseek_v3": 14
+},
+{
+"text": ">",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "BVpVXSddto",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 6
+},
+{
+"text": "ιξ",
+"o200k_base": 2,
+"cl100k_base": 3,
+"deepseek_v3": 2
+},
+{
+"text": "2",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "еоёгеكظ다한라국국바아국어바 자자",
+"o200k_base": 18,
+"cl100k_base": 24,
+"deepseek_v3": 18
+},
+{
+"text": "чф",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "7",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "】；，「  \r   \t\t\tυζβκΑθθπρΓγγ—：。，「جمخرافضفيثشق5145055《（？！（…「（（；《】I나가한WTuつさエくちイうこオ아어카바타자다다국ز<～】；(\\.%👍😂🇨→😀…лвлъзвншкхваcazDhcmaБд나바마타국사لمف产可337466?+$\"^,{[&せそあキうNzdwW m 'L'L  dктπηφπηωμθκτμオきイさアえけアおウく）【？『」）～！…ρυζηζαΔθλκΑψ`$τζοε라라마아어파다하카다🚀🎉🇳±±𝔫🇨±ǅ⇄∑' ds'✨❤‍🥲🇳‍≠𝔫到指三几见法根以ЕцфёдышюЕВкм다MVd合等时里有同回们日位とせJFx다나타자하가마사한라하иしアしコつイけつキさち、）》」，）』！εΔσξ\n\n \t \nراظبصقثجزعшноло08776458s 'rخضقغاكいいけせキケうとてキ🚀👍𝔫🏽÷∞❤≠어たつきコアこておウアあエ  ",
+"o200k_base": 354,
+"cl100k_base": 425,
+"deepseek_v3": 356
+},
+{
+"text": "]^(^*<!_🚀👍*/,$\\'&|απ±‍≠🥲🏽⭐≈국파다마타카어카파바어국한가마차파나平期较内只并Атъпои\n  \n\t   \t  \n计자바타가국사라국국사한μηΓσεφεξια入内然成对社\ntرقمرهثحمنذقЕкэкВиафлфсА《「】～…（ウせコエオせفمضشثصفخلかクちそRедБшзяхрое进天相及量起但有期对AWsLiNi차라хчьюпъъ어타카어다자마차나차마카πτζPePGwWSくクきエおつしてちとオエクキお다한다마라자국국타자,|가гиццвеωγπβγβπ😂👍🥲×÷🚀≈ǅ⇄́こけこさかあすくさおケΑeLpنفقظتهزنب가나다아국（】      حخهaoA会1147906✨👍🇳🚀😀≠ẞǅ×️✨ẞ问系特对进最资作料期间间とウウイキえそせおそ#<\\]@&^-\"'0せかけエうすちきき}['\rさキいこオこキオこキ\r   \n\r=@['[？【。…】）『（：：『t ",
+"o200k_base": 347,
+"cl100k_base": 430,
+"deepseek_v3": 349
+},
+{
+"text": "=`}L ",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "『——】《？…～）【【】—】：》（！لض",
+"o200k_base": 17,
+"cl100k_base": 19,
+"deepseek_v3": 17
+},
+{
+"text": "가라사파파타가파아사국》—『、ちエかすちえウカたつけ라마다하하타하한가가어رذسخسωβ÷̈ǅ→ẞ𝔘̈̈于料程质把上在️🇳🏽‍️ǅⅫ́ǅẞ se'S  ''》—…；～！《「「—《  s'' l t'' ?>@\"!{`μιπζψψρηαξμ746998654508『ωδαωβρキカいかオきかおウか多月区种并展타타아바다국사ωπδικρυξιθφκκμεΒυηδلتفعيلفث \n 𝔘±⇄👍⇄±ǅ×✨✨حصفجليطنكزطي重建工大多事アちけイククてẞ̈≈±😀𝔘οτΓكاسش次必公国运系利少上干Ce×🏽😀→Ⅻ÷±🥲😀×÷🇨⇄⭐×🇨𝔘́→️さキそけケくせちたлщрйшАЕдбNNejYSQywl ''🎉✨÷》（。！～！—φΑ.умпщпйдацо\t\n \r\r\r\t \t\t \r\t\r\n\n \n  \t  щмЕчА，…～、」…764250563326比总多合则向个实于设카나가다자마파사한나파하すかカすとてし",
+"o200k_base": 357,
+"cl100k_base": 431,
+"deepseek_v3": 364
+},
+{
+"text": "' 'S'' 'mSLe头水论等τΑψογΒηΓτΒLsL''   558849402ηνΒθιααβτξΒтзлюВшпББВd  s 』（：）（TшчнхАωκδσΒλΑ%$:*!?\"<*%}^(",
+"o200k_base": 76,
+"cl100k_base": 92,
+"deepseek_v3": 78
+},
+{
+"text": "сссмвырхсБпзαυαζΑΑκΔαエカいたきエそアつかǅ́𝔘😂∑≠́🇳17229665595",
+"o200k_base": 45,
+"cl100k_base": 55,
+"deepseek_v3": 43
+},
+{
+"text": "キ",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "VkHreOeVuK",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 8
+},
+{
+"text": "7",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "t",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "カオけキア \r \n\r",
+"o200k_base": 9,
+"cl100k_base": 9,
+"deepseek_v3": 9
+},
+{
+"text": "心西",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "어나자한어한아  \n\n \tглюмюцсоرあえとつかすつそ下图解天年了😀𝔫❤×𝔘🇳🇳≠👍ف \r \n\n\t \r\t\n ωρΓχχθεαΑΓ사아나아ЕпцДыжвлЕغعطرغصشهزترر국국나사어자くこてちつけけすلشدحذر👍́÷ \r\t  ?^/~%/~!~$（「》（：、，：—「차파차가파마타하라파나차(+:[+.,;%9186𝔘ꙮ🎉\r \t  \r\r——】【「》；【【… 'e я́❤✨🎉✨→✨😀👍 ",
+"o200k_base": 178,
+"cl100k_base": 220,
+"deepseek_v3": 180
+},
+{
+"text": "，：：？。～、《】？；「《【【：：op》」（——。——～～～Βωξθβοατα见没民行都到着定⇄∑えイて17253481шлL   ''L'tl_/,~~:$$<(\\,~'<:ǅⅫꙮꙮ́‍𝔘́→∑تتكظثحذι→🇨️‍❤✨ꙮ🎉～』 \n   \t\r \t  \t里现会任理7884461692439حثيثпжГъАэГ\r   \n\t\t \r 자차가마자바카아하어43941002901』》；；《。～∞→ꙮ́→×🏽×±️𝔘及你但提性又回能L''vv'  \r\r\n\n，；』】」r v mL طا306892260×≈÷×😀🥲AoSoUlbzX차국차나가다한타한다가아자사어바사어가e ' dd'افخعللح-*-'-$`~__;^Y！』】）《；：」～）」ضصイせコすあQssOfpOzG新かくいえオオしくΒΑle  'пэнБдужзБоиэ아사어차마νκωΒσΓν🏽🎉🚀  \n\t多题老农一式新现子利바마한한라라",
+"o200k_base": 331,
+"cl100k_base": 384,
+"deepseek_v3": 332
+},
+{
+"text": "حوظعب**#\\{>\"}-(😀🇳🇨‍́😂989685028|%]\"`#?},~@''）：《；（オうとク카라마가나사\t）】…」）ضهحخصصوت：「》деГцΔΓτΑνξραΓε    \n \rこうウち",
+"o200k_base": 75,
+"cl100k_base": 96,
+"deepseek_v3": 75
+},
+{
+"text": "ж",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "π×动问说来变知数还而发成трезтпВчябえあすき가아다라せ：》كوكثاضلطلزrUw39772628199ع' lوهشخكواطلكدطفنغذز아바한차타하🏽🌍→÷÷🌍𝔫🥲∑÷️́电可对",
+"o200k_base": 88,
+"cl100k_base": 108,
+"deepseek_v3": 87
+},
+{
+"text": "ζρπλΓχυψIHLXتف\r \r \n  \n\t エえそすэу边前任做面西老其应  t'Ll'SKkRVqCoizアけそアくウえケうち\t\r\r\t\n \n\r こキしコえすうコき차한카차사아아한국라마카rS∞👍Ⅻ✨'[цсгциршВшшь|只理把后知性长子二月各特些者很党别同然发十她可总きくつけ \t\r\n\r  \r  \r\r\r\n\rيسهدن变中军加所立就位зtm'L sr907161996θψπμχκζγs 147095そてクキてせあ341キそたコおL'S cpvzbJkZ327882023173ǅ𝔫×🏽🥲❤😀±×🏽👍÷✨😂🎉👍❤→9351هب~|$[  гейзимйзъярявБwHuBrjNZCS09550652051イつてアちきウくウカ😀́7737074279「！，—》～—」هفضسوذظنظيوحلابذنظ≈👍⇄𝔫умхДэ\"_%>!#\\.][عص经或们社年处决提点期取头νξξγβκΔΔνψ",
+"o200k_base": 316,
+"cl100k_base": 382,
+"deepseek_v3": 329
+},
+{
+"text": "ẞ️😀ẞ́",
+"o200k_base": 7,
+"cl100k_base": 8,
+"deepseek_v3": 8
+},
+{
+"text": "𝔫🌍",
+"o200k_base": 5,
+"cl100k_base": 6,
+"deepseek_v3": 5
+},
+{
+"text": "\n",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "АкеттВ料几是平的别定也两🌍𝔫÷⭐𝔘",
+"o200k_base": 23,
+"cl100k_base": 28,
+"deepseek_v3": 22
+},
+{
+"text": "～）、「「』gыдойВчАтшчёж～（】『,/,|@#✨∞️×ꙮ𝔫❤́하라`.\":?#<!,^>",
+"o200k_base": 46,
+"cl100k_base": 51,
+"deepseek_v3": 47
+},
+{
+"text": "？；，（」？；『」υτξκπυΔυοΓβγΓΑι）『～가～、』，…（、≠😀🏽🥲∑🎉÷🎉≈🇨⇄    rv SS liOWW  \r \n\r\t \r\t \tψδЕнАцфгдлв\n\n \t\t   d ' L L ll' mt  яьяэ：。】：）？；？。）】《\r\r \t92463Ⅻ👍🇳🎉'^-&@;].* прбсГаВюДх《（。！：！【…。—：」FMrtif边可位决员程做行管有本决8749غケコきそたおあと",
+"o200k_base": 165,
+"cl100k_base": 196,
+"deepseek_v3": 168
+},
+{
+"text": "жаихГ",
+"o200k_base": 3,
+"cl100k_base": 4,
+"deepseek_v3": 3
+},
+{
+"text": "داجوغ",
+"o200k_base": 3,
+"cl100k_base": 5,
+"deepseek_v3": 4
+},
+{
+"text": "キた",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "Ге",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "타",
+"o200k_base": 1,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "나타바바가나나라!:*.;<$;()长几事头间都#;>[(_KeKWgωπιωδβοかしうおオたコイ",
+"o200k_base": 40,
+"cl100k_base": 46,
+"deepseek_v3": 39
+},
+{
+"text": "عزذعح",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "16914\r    \r   FwDtYtq数力了一比四角过طثقعطبعهو\"|!@!\"]}\"@_чще바나국국국나바とあうコえきえキエいオпбыщжыеъhXTDwzそエイきしいνΑτλ。。。《）～；《】；زنطخ9357271491자카사차라Вямтцнъ\n^`{.=:;@,~هلظجتلقلك）【；】「」、】と차자차한나한나ωψξδαあイつウエキちケえたこせかたエきけشضثمتدطاطف',!//[\",]+`%فيلرهⅫⅫ≠×Ⅻ́✨🥲🥲️🎉🥲ケクせえきしおウさコきちhxuAgdX🎉🎉≠ẞ🥲ꙮ̈️🎉́‍👍وبقنصضفذعзуёвйБс⇄😀✨️😀😀✨🚀❤∑̈🇳15#!/#%}마아자바타⇄∑たケてえキすうコそかこ\t\n  \t\n ：：！《～？！？）αΔΓγωτξنحته' ' Lعبعدتراييكظ55331基件都210817087\n た716889696عمذقدفحلثكψγσφΓ÷",
+"o200k_base": 338,
+"cl100k_base": 415,
+"deepseek_v3": 338
+},
+{
+"text": " \r\n  \r\t\n\n\t\t\t  \t家里也我但设求щБадбБ）…（「【【！？，…ちすしキアついюоzGb135313192سصذصلчдшийр   \t\r \n Вчكضجغشحزخا́×🚀±ẞ🚀🌍😀∑ẞ👍́…】…！？23ẞ𝔫🚀🌍👍̈⭐∑‍🎉高提外日立及基三开分位后 L   'vt  'υγψκχκлюяГвчптДзГж[<_{(?{&']어마사아라한차한타οεψτ752158089336733014ουαΔΓ\\:'}XqcfsYmRepFi程边},-;$!#$<*?|어라타다_|(@+جي마다가한사파마가😂😂‍÷÷Ⅻ𝔘Ⅻ⇄{(-({\"σψκεχΔΔΔΑζκπδαφαγγクク바국타하바자바차다타타사RZcH（…～。？「。】】《بفذقوااضتعسغせち\n\n    CECOAcUuBem 사어사아어LCcطتطويقたきコカエかきカせウおしẞ‍∞̈→→🥲😀次Δελσυο552062537Wxh",
+"o200k_base": 324,
+"cl100k_base": 395,
+"deepseek_v3": 333
+},
+{
+"text": "라바하카한하카어자파mev ' L' e'αξΒΔχφΔΑΑνΑπ\n\t \r\t\t  \n方解سطيشومللθν×∞∞𝔫̈∞±Zgdصلحخجحفض、～，」【～；、；【（。7得此φζωππλιοσπ'  ",
+"o200k_base": 83,
+"cl100k_base": 107,
+"deepseek_v3": 83
+},
+{
+"text": "加道同公去发日向之理任较较区دشذثقتتل  l'SmteL아фудиэアクきあせつちたクそさか하",
+"o200k_base": 43,
+"cl100k_base": 48,
+"deepseek_v3": 41
+},
+{
+"text": "ẞ±✨ẞ́🎉ꙮ\r\n\r\n\rننẞẞ🥲ẞ😂csoSef52Бчえしコたクエ1799292πνβ\n    ",
+"o200k_base": 45,
+"cl100k_base": 50,
+"deepseek_v3": 49
+},
+{
+"text": "けと÷🇳÷️≈×ẞ≠ꙮ‍クしウ5464101508L r m m t _'\\`}/+#?`ьгфАеlhiGvJxiعنحغسث：？「～『』』」「XIYKMF…：عقب）。（——、、～【：κτ~+%;",
+"o200k_base": 79,
+"cl100k_base": 87,
+"deepseek_v3": 79
+},
+{
+"text": "차다어하나다마가카하",
+"o200k_base": 9,
+"cl100k_base": 13,
+"deepseek_v3": 10
+},
+{
+"text": "  \r\t\n \n\n \n  /^}_|#^@)@#@파바차어어어마바아라아나عز' '' eee'S 3",
+"o200k_base": 37,
+"cl100k_base": 40,
+"deepseek_v3": 38
+},
+{
+"text": "✨⭐🇨🇳起基来指军利",
+"o200k_base": 12,
+"cl100k_base": 17,
+"deepseek_v3": 12
+},
+{
+"text": "取到点@>{」【？ΓΑδξΒετωχθΒ🥲😀🚀🇳BIekMluY카다한,.\"!#,'**!BZocv",
+"o200k_base": 43,
+"cl100k_base": 55,
+"deepseek_v3": 44
+},
+{
+"text": "d",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "たせてそとけさえякшжББЕويضصدث「？》！''' ' S L''/\"{@}&;+?\\LYEGihOCwr]??\"」～，～》！） \r  자다카가파다나나아tNgsafHx한카국(#<&+(نخسدبغ   \r  \t\t クカイちクいかさつたせهقدصLRVHfMせたえこいけえおコмъАφττκいえそすち''''L'l 'e    \t\n \r  ml''sあけきとあ}+}>+|$마가한바자아차사가",
+"o200k_base": 146,
+"cl100k_base": 164,
+"deepseek_v3": 156
+},
+{
+"text": " lr⇄→😀🚀54\r\n\r \r\n\t\t\n\t\t жвёмГресшзсβεΑρτπθξυΓωζζσ \t  \t\r\r  тю6155카사나바하 \r\n\n\t       🎉🏽÷🇳❤‍😀🎉😀χζφδθκογαزعنطراسbnChjvIXI）（「》》、」～）《。국아바한]}'*']!/?}*生三解立提غغخشغslQ（：「？—578884557268   \r\n\r  \n；！：нтвёобъеДБви」，。！：—、【，：～～～「），；≈🚀🚀∞✨→́😀→员你动きえキえそsEafTMKlZO≠÷v '' 라하아한차마가라카가국JAILdaZam\r \r\n   \r \n  变手那区见国理成心战起иигコカせくLлевыоъρ바가ΓυζχσВГлчзюёщ\r くすオたつこせいおアええすあきつさウけいエ어마   \r\t \r   sHか'l'  ''mБАвшВГГуэл求生入过区义做知也化向应÷±‍ẞ∑×∞≈÷🇳ẞ31468",
+"o200k_base": 316,
+"cl100k_base": 381,
+"deepseek_v3": 330
+},
+{
+"text": "🚀❤\r\t \t们资大ر rSev tl ''    \r  ll'L eمنهضع4XqGsjいちイせたコ다하타마마마국파나가라42620:&_)_%=!%,| \n \r  \r'L' r' '' '⇄🚀≈̈ꙮ🌍くエてつオケエコهفزτοΒΓοΔΓηψδωοιψ）《」》】—「《】】^'~,δρいえうイ={';[,)+|[-^νρψωοτεΔηκγق''L  'L'l'سدثوفذخطمяДДфяб́∞𝔫️🥲×∑😀→́🎉⇄QfRMkMS아가사어자국카바자타MPxeFPe🇨ẞ́ẞ）～—～しカさけかエえせВгязню&'\"/}>\\γοβ가하한타다\t  \r\n  \n \t\n432304زذعشعتطجشفدかアあキえケてコ」『、？✨❤𝔫𝔫🚀⭐⇄ДБбЕисе(ГгошГевуオくけこアうオコかケ\n\n\n\r 871823lt 마자차차카카한하라바카（】）（—…；\r\t \t\r \n\n\t \rيضزضخبصشعd  ee…",
+"o200k_base": 328,
+"cl100k_base": 391,
+"deepseek_v3": 338
+},
+{
+"text": "جدع✨∑,>;--/\\\"]?们任直公意员代파tnTVGνΑ e 'l'd'm'、；قغжгиЕюд다파рйжГеσιυΓμξψ''r  st''?!?</**&|\"((δ+-,|+:.~;|*아사자",
+"o200k_base": 76,
+"cl100k_base": 86,
+"deepseek_v3": 77
+},
+{
+"text": "자어다하어타마hxZشتكبعيشثوزخرظوص:<,),[|(个使.)###)%'，？！βЕяцжэкмсйы𝔫̈🚀😂nLJVNусвДл）（：…「《…～Βαψμθζνην—【「》【！（76141\n\n   \n\n  xctxOhc❤≠ꙮ_\"-\\_,-마어어사：《ذ!_)=$オさいこそたえエウうすくZMDssk948、……。【「，？587民设有вьшфцьжВ차나라차라가차、～；。（》】：пгГт",
+"o200k_base": 151,
+"cl100k_base": 182,
+"deepseek_v3": 153
+},
+{
+"text": "어국",
+"o200k_base": 2,
+"cl100k_base": 3,
+"deepseek_v3": 2
+},
+{
+"text": "VP",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "Ⅻ𝔘}=`《【，】」【》《：《【）、YrpfzrdewD角么\n\n      \n\r\t\n\t\t\r\t \r  ' ' e'σεκΒκπыэДv  l'lt esLd ''S Le'é𝔫😂÷ǅⅫ\n \n\r\r\t 😀𝔘Ⅻ𝔫ꙮⅫغهربرصصقعق+\\%++@`(』』～】？。～「。、51641≈‍产合第十想量قمكرلسدشدذψΔτχδξاغطكقرخكs'''reLvte  жсыسجعوخшшнхмбяшуυ",
+"o200k_base": 153,
+"cl100k_base": 180,
+"deepseek_v3": 159
+},
+{
+"text": "\n  \n \r \n\t   きおえとか」』、必成反月后知年着义没？（？～】：—》（；2891286062",
+"o200k_base": 35,
+"cl100k_base": 39,
+"deepseek_v3": 33
+},
+{
+"text": "ر",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "   \t\t카나자어다카나31364319",
+"o200k_base": 12,
+"cl100k_base": 14,
+"deepseek_v3": 13
+},
+{
+"text": "ẞ𝔘×😂❤‍🚀바카국라어마صغضفسيعخ反作入家它多件发中어타국바국차다라타국化头体了等老心结其从",
+"o200k_base": 53,
+"cl100k_base": 70,
+"deepseek_v3": 52
+},
+{
+"text": "φηγ바파나나아마라다 しクコイエエうウ",
+"o200k_base": 19,
+"cl100k_base": 23,
+"deepseek_v3": 19
+},
+{
+"text": "\t  \t\r",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 3
+},
+{
+"text": "『『—dr",
+"o200k_base": 4,
+"cl100k_base": 4,
+"deepseek_v3": 4
+},
+{
+"text": "决民",
+"o200k_base": 2,
+"cl100k_base": 3,
+"deepseek_v3": 2
+},
+{
+"text": "L  sS''L'' ，。— \r\r\t   \t\t \t如向但提别天条前kfquWDDtOWgSاسسقج",
+"o200k_base": 35,
+"cl100k_base": 36,
+"deepseek_v3": 37
+},
+{
+"text": "Ihmq4 \r\r  ld'd【》《 \n\r",
+"o200k_base": 13,
+"cl100k_base": 15,
+"deepseek_v3": 14
+},
+{
+"text": "다아e：—；【；『「",
+"o200k_base": 10,
+"cl100k_base": 10,
+"deepseek_v3": 10
+},
+{
+"text": "pzuRkG通因第制理相어한하사어ẞ   $>\\\\道较军意方قيعقثьубт❤‍마자\t\n  \r\n \r那社😀基事表产小路子进关也بضريκτκλη다하사자자사어вДгеы파다아다아]|(WPFDyEてコケカあウカd'Γλυηοπξτπ \r\r  ي\t\r\r\t\r 高业平度和还经取了국카차하어자 L，（，』；…。차자다차하사다하가타한자πμ\t\n\tml' e 'e'e 'm 'S'  起其老业角进外为𝔘⭐≠𝔘𝔘×️🚀бБеёмアهあすくしけケしカきウうくち\t \t\r  l sl  ' 'r' 天变要おせきせあか라사카아차하사τοαψιφ。、（』Ⅻ🌍✨✨Ⅻ🚀⇄😂❤度行必放『；；「』料于将利' m 'LLsزيثكظبتээьЕе413283457θδφΑυτγρ7！】【】…」）ψλγχτφυλσ국4738679443  \t\t\n  ∞🚀𝔘𝔘❤\r\n\t\n  \n   \r ' ' m ''  ζβψΒφι2675",
+"o200k_base": 335,
+"cl100k_base": 397,
+"deepseek_v3": 346
+},
+{
+"text": "公μη하바바자δΓβΒσηすコたさオアコとキケけお+?\"-,~ayjbghBG:;;<?شغدقذررثحعر'    ' سدكق  ' ee  '  アちクこきくおちとι】—（】【、：「）～；13",
+"o200k_base": 75,
+"cl100k_base": 86,
+"deepseek_v3": 76
+},
+{
+"text": "～：》《】570804467157391229769ξζτΓυρΒγ%&!ψινγρνπ《！—— ' emt,。『）、，】（』～кd÷✨✨≠🇳⇄‍≠́🇳；～「；《』EPHrQP😂🌍🌍😂∑→🌍❤✨RLNfdتضعكضحثجظ    шщ#':$'>_나바파차아어카어가  vmL  *?|&-]?@!'\\意管上看子这你 قزجقفسفجدلض카하가파한zsVm  'Sمكنوونقوغ正⇄🥲‍×😀🏽×",
+"o200k_base": 163,
+"cl100k_base": 205,
+"deepseek_v3": 162
+},
+{
+"text": "차다아파자아어υδΑσααρΓπ한파GdL'r''edsr角كظض바카라가자나파마가국자}{\"]おそくてかいあう|(,&(+}|)уггсгёьВйثيضييهذهمطجيпюАаА파아바국아차가나е",
+"o200k_base": 81,
+"cl100k_base": 103,
+"deepseek_v3": 83
+},
+{
+"text": "하국차국한파다다마아}<&]#%?-/.*:نج카차차자나μκρΑΔλαいこてアエさけすたイせさفث~し不看多自组工其只立样山度\n\n카타다다카차가나어아-`-|@خعلبعغجح月又重外国行先他你民.",
+"o200k_base": 90,
+"cl100k_base": 111,
+"deepseek_v3": 89
+},
+{
+"text": "特心路作通开全次三的不式&':|()+]})~\t\r\r  타어나나차어&&:<=>*)/=>마어차타마edLLle ～；）r' tS''''S емйнЕёА🎉ǅ🇨️±∑🏽⭐❤→🌍！（「、「）《。πψطعذنششسفح 차ххчшьخع\n たコてうウかいさえオ>{<=;?>t v dSL уВхюайذصعسصr''d r Lщキアそそ（；……』《！」…）：'' Lr'''S''L 't\n \n   \t\t    ,){./^|🌍≈👍ǅ🌍tm≈✨🚀️×😀가한카しけイとえさقTdfS  'v  'l}\"~^]{-,*；（！95616870690ююя必活本文物加必程计边بشسزكطقهسشيαカあウケかつせキ期地小图还水ウウせくたさちキさか结管头主心手对2006925319τχγΑ》『」…？～11538651≈ẞⅫ🏽️👍たエうくクたせそたとおせ́🏽́⇄ǅ⭐ǅ🚀️⇄⇄가사카차라바아라타다어카✨✨⭐️",
+"o200k_base": 329,
+"cl100k_base": 390,
+"deepseek_v3": 332
+},
+{
+"text": "카차파【70124524163يبخيм'rtظ1348346477ptxxx形现次生关长分提想理水面αΓΔم；」；；…『『！μ57238133！』』《こケつつエさそ✨🌍😀🌍Ⅻ∑👍ꙮⅫ→  \t\t\r\n\n    🎉👍🇨→ケうえか{[@+!?/&'>=[дАъкглсmLクくクてたクイクそた|>&/#{;{+τοΓλσβηΒظظغط나국파하나자자JKUθψγΑψωιρ13455241بطغوفجرかけ ",
+"o200k_base": 156,
+"cl100k_base": 190,
+"deepseek_v3": 161
+},
+{
+"text": "ι ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "شغلسشوحفطظ",
+"o200k_base": 8,
+"cl100k_base": 10,
+"deepseek_v3": 8
+},
+{
+"text": "رسوتщЕйгВцюзаоГг마카바국하카타타아아∞ꙮ́⇄⇄صودجعغقنزهدظ…，】：》，！【】：）-@^)\"مسخظصهحصشسبحイエちくコГ🏽😂∞𝔫≠👍سهطقكساز 'es' ' 67l m  m Sv' SяцаяАхВа アうオたいてsLLfdbvztVmJSqKxжфут.[=:하차다사타자사국  \t   \t\t  …、！，】ογウカあク38851981985ВжяжуВюД\r 》【）   \n\t\r  （；：；～「！～」（🎉🥲🏽ẞ𝔫÷→∞p한바마가파바마국하，」…）35606，《「。？》～！；（《🚀→🇨ẞ̈→ꙮ️ǅ🇨🥲🚀    لهدحنيL ''l  'ιΒуюывГпфф'l ''L 'd' 671441pevPXIZμ⭐‍Ⅻ≈可比子强管常想事政各&}`{=[.`~,تزيهصثد ''e'υκΒνγζυιωχε：；—～】πιοβυψγυθκυ🌍🌍🇨÷→🎉Ⅻ÷فاط",
+"o200k_base": 328,
+"cl100k_base": 410,
+"deepseek_v3": 336
+},
+{
+"text": "级",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "le''reRbVI",
+"o200k_base": 5,
+"cl100k_base": 6,
+"deepseek_v3": 5
+},
+{
+"text": " L",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "2439903181аёυηλβωκαξδισχ应建们公力外キかいアえẞ𝔘𝔘∑✨🌍🌍±ǅ」！》…】：йьглцжcщзтLrl'l'타국아카타어라자하한가국차하어한국라차어마ち𝔫∑!*$_$*]=`)[uJZaujzN ' d StRAacShvhmSL'm'L''m 'd！！『～～『라차자ظحذويمنررح자35027252258クキオあえかちたキ9422542гたエせきコたエさYYIqIdM",
+"o200k_base": 162,
+"cl100k_base": 186,
+"deepseek_v3": 165
+},
+{
+"text": "θρζωησφητκ \r\t \t    【）。【？；性同少ZGZتلكجبع어한카하마타아사파국국80991sv'r⭐×́🇨∑𝔘±😀🚀Ⅻ🇳、》（」：：』》、？яамыВх1电建和题公为员法个过 'Sβυ",
+"o200k_base": 89,
+"cl100k_base": 106,
+"deepseek_v3": 89
+},
+{
+"text": "8",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "いしうすφΔΒξμΓξω마다타가타나사а",
+"o200k_base": 19,
+"cl100k_base": 27,
+"deepseek_v3": 20
+},
+{
+"text": "whCbK∞∑—sSle  理正那S「》』？～～。εΔλγiTJf于」～（—【—「～，🥲⇄ꙮ🚀😂\n\n\r\n   \nMJVgH07!)>){+_GfsOjkKGoCr😂🇨́𝔘∑🚀±😀×ꙮضيجرغزلعо",
+"o200k_base": 90,
+"cl100k_base": 107,
+"deepseek_v3": 92
+},
+{
+"text": "𝔫قشهتمتسفصγξΒΓΒφτχتجضهالنيثوPAwsMcEr÷Ⅻ🌍ꙮ🇳🏽🇨❤nすいэн对来决着应题资长说西都어아다국아자국하나어АбГсхГфщуαττ本τκωζΓψζΔщюсчДкνγγθωωκψδ必마나다라바바다다     \t \n \t\r\n：～，국국어바하가πρΓσο06\t\n\n \r\n\t。；…！）、。；》：（XVAcaGi五0展老就S'' llve't」（《e ed '^%-.@=#منغثيثهنصغذいてかか看题法INjrFUyoEK \n 'لياتسمLBmThgFροβχυεβnEtiaN' 'r mLe'lしくобГЕчьАхр÷🎉𝔫🌍さとしいえてえカいしカてオオてエとカエて́ẞ🎉🏽⭐ꙮ🎉xPWeかつ÷∞́🌍👍❤×🥲≠ꙮ🌍≈」》Ееثخلض👍\r  467667760277خيعخذدسثص𝔫🇨🏽✨→ه  \r\t  KuYbsAj    \n：】）『`*/[.نفنعطقش",
+"o200k_base": 330,
+"cl100k_base": 407,
+"deepseek_v3": 337
+},
+{
+"text": "ueUNR",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": ";-{\"|>-^\\.",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 6
+},
+{
+"text": "÷",
+"o200k_base": 1,
+"cl100k_base": 2,
+"deepseek_v3": 1
+},
+{
+"text": "ثج6せつ",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "دكوباف;\"};_\"-&)^`イオきそさキしこЕвяттшбэ🌍̈𝔫YFXpjwa角入次资后صسجزسظهساث2027102535\n    \n\t \n HyZQJK重来要来运本力机放全所对要革根иэскщн*]'*:~@>;,&），「—，、。《』？（「—』～《』，3518\\(;>エアいいそそカくせけイГ\t\t\t \n  \r \n \r나파하국파차자图正管机'3068916541ケカさく👍≈✨̈⇄ǅ🌍÷",
+"o200k_base": 154,
+"cl100k_base": 177,
+"deepseek_v3": 157
+},
+{
+"text": "юБиزتززثططثكذص자라자나파바사카다라바：』！…；（طصشنοΓちアいνьояДЕБлБисм[*#<)!`=:μΒβκΓσθΔηφοχ\n\t\n\t  ك\"$=&`クオあたしカかかてケrxWqW",
+"o200k_base": 83,
+"cl100k_base": 97,
+"deepseek_v3": 86
+},
+{
+"text": "C",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "цсjPoPUjAR",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 7
+},
+{
+"text": "；152331815∞ẞ]/\"_:~~,]<!|\"(صرنظهر국카😀Ⅻ头比明产心论没运其的电—】、",
+"o200k_base": 38,
+"cl100k_base": 45,
+"deepseek_v3": 37
+},
+{
+"text": "r 5886058452.\"|!?:\\$,:<)차자카차하나국' l' 'SS'系116072ξυΒξoGnαιπΒΔζντtYMMS174739798086166997910426바타마4()`<'*>((~)` \n \r  \r\r\r 차한바다사_：；R188166042709Βζνχεγ   \n  \rΓκιλΔγνβπθμβ2090590618OgyJpX也后放已实在数하차아타コささととカ被体通计由应法后一放sd e'lL'Ll \n\n \r  \r \tχγτΑLlL254213042。متجكطسرفزبحفJxYjHǵ≠̈🚀⇄👍😂️😂≠ضتغزلضجشز  rS '   sL241736🥲✨，дщЕщяВргжёдоい85—。』《。，【（。？🥲ꙮшсйзэктЕеق？「IBzUجشظقلخميسشنتزكش사아국한바자다사아마\n자한가라政三能法系并计58あさくあけう  \tsCHzJn自出强",
+"o200k_base": 297,
+"cl100k_base": 352,
+"deepseek_v3": 298
+},
+{
+"text": "αχθ!VRdgGIdA】，≈ \t\r\t    яснАэяГхсБойدشفون∑̈角或体\tθψετ",
+"o200k_base": 37,
+"cl100k_base": 45,
+"deepseek_v3": 38
+},
+{
+"text": "エꙮ𝔘⭐→そおきこち",
+"o200k_base": 14,
+"cl100k_base": 15,
+"deepseek_v3": 14
+},
+{
+"text": "向度体组来看能了次把🚀ǅꙮ≠✨≠ꙮ👍✨≈",
+"o200k_base": 27,
+"cl100k_base": 35,
+"deepseek_v3": 25
+},
+{
+"text": "\"",
+"o200k_base": 1,
+"cl100k_base": 1,
+"deepseek_v3": 1
+},
+{
+"text": "つとすアRlSiGA），：【」「《』—】：610195طقب  \r    \t\t\t \t任作政组去要为能还反👍🚀∑→‍≈😂ꙮ하국나아 \t \t \t\n\r\rels ' 26585😀👍≠ефьГоюv SL'Lt t'），：「—《…《》？  '' 'dSm' ν原进很展好要强实没年化fcFNn⭐≈→ẞ🚀γΔγエとかウカさしう5507713فظنتخحمدزوظا!\\~(`/[%=ケいあきちけいケ；～（】—？R",
+"o200k_base": 149,
+"cl100k_base": 180,
+"deepseek_v3": 154
+},
+{
+"text": "Dlq😂️≠≠±́≠  \r\r\t  \n\n ",
+"o200k_base": 17,
+"cl100k_base": 20,
+"deepseek_v3": 16
+},
+{
+"text": "つイキ파어마라아라하다라파こかカアうカつ）…👍×🏽🏽大表问经是自生进kANn'L  mL' てつくけつあウちちエカ@~&&?خع😀🥲🎉Ⅻ𝔫ẞ194708297426875)83701±+*(。ψβτδ",
+"o200k_base": 89,
+"cl100k_base": 100,
+"deepseek_v3": 90
+},
+{
+"text": "<'가차사다차어타나차！！～：：」？   \n카차카마나가한하한다타어\n 原当学yL마바타라자：、，…",
+"o200k_base": 43,
+"cl100k_base": 57,
+"deepseek_v3": 44
+},
+{
+"text": "грусь",
+"o200k_base": 3,
+"cl100k_base": 4,
+"deepseek_v3": 2
+},
+{
+"text": "おおえエコクエせ타차한아타마자카@~<`",
+"o200k_base": 20,
+"cl100k_base": 25,
+"deepseek_v3": 20
+},
+{
+"text": "سنكظذحضمعلغر「』。—；」；…）—，Lr' Jt043041حظجدو😀👍ꙮ𝔫🎉́Ⅻ→23",
+"o200k_base": 45,
+"cl100k_base": 54,
+"deepseek_v3": 46
+},
+{
+"text": "'''가다나국나타바",
+"o200k_base": 8,
+"cl100k_base": 11,
+"deepseek_v3": 8
+},
+{
+"text": "干\\!나바아타한하가라АёГфкъДшэхあおうイくかしケせおχ？、…～。』？كظدك⭐→‍🎉️ǅ±",
+"o200k_base": 51,
+"cl100k_base": 59,
+"deepseek_v3": 50
+},
+{
+"text": "\".\"]@$));]",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 6
+},
+{
+"text": "يظعا사차한차라카",
+"o200k_base": 9,
+"cl100k_base": 13,
+"deepseek_v3": 10
+},
+{
+"text": "])<:^:.个及少",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 8
+},
+{
+"text": "лпъЕвнпفعحطحقلدصنظ？；【【「そオこさコけそてうココえ]+*（…】《；【：；）「）』уёзяⅫ️카타사한바마바마사차다마𝔫‍̈😀❤‍×ꙮ\t  \n   \n \r  щйАнш)}@<-;%\\|[𝔘→🥲≠×ケおえとあオイしつオこくFЕГжждцГхьг我部아차하자하나타가아88832)%(]|(@!139077571コおこコカと、？」【『：「فقهخمارص𝔫😀́️𝔫≈❤🎉αωκιγμμνσνθ👍🎉👍ẞ𝔫使山人必会四下43343m''\n \t\n  \n      \t  \r0χβΓιγδολαγяхронсэс\n \n \t    \r 파바어아국바다한e''  '   v''いあアえウつおイカオクしイきクアちケけイثبتغهحح  d'' ''l' κ'' ' d  dL'''sl ' 'e07778447JoINb去立到提好为外道式日些ьтомйюГйюкююдаДв983682808\n",
+"o200k_base": 314,
+"cl100k_base": 366,
+"deepseek_v3": 320
+},
+{
+"text": "𝔫️∑×🥲🚀𝔘🚀∑🏽ẞ{=`+\t  \r\n",
+"o200k_base": 27,
+"cl100k_base": 31,
+"deepseek_v3": 26
+},
+{
+"text": "コクつえ아마아しとмАнЕффше78142674232606114698\n\n \n\t\n  \r\r  去没建或着てΓε与时全她关社农回原些则파국국）《（《！4473هزبذفضزسرحغ]\"道Ⅻ❤̈🎉×❤😀🌍→مثそす\r\t\n\n   \t\t\r 176توممثقخرر∞😀∑≠❤🎉😂🇨❤🎉‍\r\t\n \n\n\r 中原正的论只工现四政活者S한다사국파한파  「」—《《…】】、…غفطهغلض파다아어마사나마 'L ",
+"o200k_base": 158,
+"cl100k_base": 201,
+"deepseek_v3": 162
+},
+{
+"text": "ꙮ́Ⅻ∑ǅ⇄」。》；，…《』？～》𝔘≠𝔫🚀Ⅻутфэクアv'L'lvm t''ъДΑεκεe 'd' λζηιοζΒ.[*γηδσγزعقهضدثجكدثرLvL'd'（』」？【【：』）」…人级三工生",
+"o200k_base": 92,
+"cl100k_base": 108,
+"deepseek_v3": 94
+},
+{
+"text": "387081818以应问题平命二员合如|바가국차아하한차바바바δχΔγεησθδαχΔα나바타아마한타파타한🏽🏽‍Ⅻ±🥲≈÷😂️🌍𝔘́🌍𝔫하가한마라사한사!😂÷≠→✨-,{@|=:_ذهشتهزجبستاوملدهيرضسثمخد ' eLvrl L' \\(<|/.]=[:;[3250876[\"$~&|xzMm1767234873τμληγΔωυκηχιθγξωνερψα\n\n\r Бщу/@^&>%",
+"o200k_base": 156,
+"cl100k_base": 202,
+"deepseek_v3": 157
+},
+{
+"text": "m ' d  dSeΑκζωΑξλρη，「！：、」、—…&&}[&>}せすキさつカエそコсбдцдф",
+"o200k_base": 40,
+"cl100k_base": 47,
+"deepseek_v3": 42
+},
+{
+"text": ",\"[=]_~}[,*uEHCuoiνηπψυξοχφυσقدسحزخزしさ`:|/..></)*命",
+"o200k_base": 35,
+"cl100k_base": 42,
+"deepseek_v3": 36
+},
+{
+"text": "UtRGNvrgGうちウとちかそキこいちえキつエイすおウすおطوحظغطфаещпмс『》（《』（》；—，…たあきつておせア    \r\t  \r\r\r590082894872510新求流做上就内将事φυξ",
+"o200k_base": 74,
+"cl100k_base": 83,
+"deepseek_v3": 76
+},
+{
+"text": "rt  \r",
+"o200k_base": 3,
+"cl100k_base": 3,
+"deepseek_v3": 3
+},
+{
+"text": "{?!'\"⭐𝔫Ⅻ≠ǅ÷\n \r样想水社较之山想是去」～《「」》！～『【'l'سهثشحذزجث：。、、～（，》！。，ذقعهخخاحκνΒοθαΔδνβνsQацжАй3109\n\t \t\n  \r \n \rKfeOOOucct实老点管论线业تذسقحهاكذضصクカエそきアそおつ反分🚀∞🇳⇄ꙮ🎉≈️⭐\t\n \n \t\r\t\n   96你义公已本很utFZUXSIfgLzχκπζηかた!~&;<&]ψιXΔζ》！！（：。、【』？（.<;_：『》—《、；？ \n\n；，；：】【）～、！（_&~,+(:하마다아나라라카파아こさとかうケオ没应去工种区能来个会作日则根开道种同变能去زيرخت$$?+@;<,』！—））。（》？ظخ\n \n  \r \r \t \ts''e 가차라아마가하바사572639оЕмъГрвчиДAnKaiigVPZfنشهغطアウエ라아자가خز \n  \r\r,}.58🇳キけたてケコてしす\n \t\t\t\r  ",
+"o200k_base": 331,
+"cl100k_base": 380,
+"deepseek_v3": 338
+},
+{
+"text": " \n  \n\t\r\t ZjdYkeolith",
+"o200k_base": 9,
+"cl100k_base": 9,
+"deepseek_v3": 10
+},
+{
+"text": "！」『？、！（』。、",
+"o200k_base": 7,
+"cl100k_base": 9,
+"deepseek_v3": 8
+},
+{
+"text": "JMSГнзыДАちきつつイ \r\r  \n\n\r\n \n اضدجاثثاشучпшнъБллιΓρτγτυ直是道不义必电别处方新里现内老这比会原二路道学smL' \n\t \n/($[':'.?}?<\\<>v ",
+"o200k_base": 75,
+"cl100k_base": 84,
+"deepseek_v3": 76
+},
+{
+"text": ".(!:'<||]\t\t\t \r   \tlL",
+"o200k_base": 11,
+"cl100k_base": 11,
+"deepseek_v3": 12
+},
+{
+"text": "χ】， \n",
+"o200k_base": 3,
+"cl100k_base": 4,
+"deepseek_v3": 3
+},
+{
+"text": "级特直同方军明通шн",
+"o200k_base": 10,
+"cl100k_base": 11,
+"deepseek_v3": 10
+},
+{
+"text": "하하국타바나차나사타바ёQnhTrXtY",
+"o200k_base": 17,
+"cl100k_base": 24,
+"deepseek_v3": 17
+},
+{
+"text": "≈🎉🎉𝔘✨ẞ😂Ⅻ🚀∞，，、」』】…？」【",
+"o200k_base": 25,
+"cl100k_base": 33,
+"deepseek_v3": 25
+},
+{
+"text": "アく",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "，】\n가차마사한아나υδλσηκυ、한한",
+"o200k_base": 17,
+"cl100k_base": 22,
+"deepseek_v3": 18
+},
+{
+"text": "파카아가아하파…，…",
+"o200k_base": 10,
+"cl100k_base": 13,
+"deepseek_v3": 10
+},
+{
+"text": "라아가라하바파자차ηΔяеялгюфодБыулبمووظخظا국가가아바자국한いアしさオアクせすく",
+"o200k_base": 45,
+"cl100k_base": 56,
+"deepseek_v3": 46
+},
+{
+"text": "原处想国通作化jKHlcYmZzvidS     v→🏽🎉̈🥲÷→⭐ꙮ👍اkYJrBg政重与先种  ",
+"o200k_base": 44,
+"cl100k_base": 54,
+"deepseek_v3": 43
+},
+{
+"text": "τδμυζπΑφημχ한한국사라라라파나한하rt'  ' 【、？《、～\n    ️≠👍✨😂👍±≈∑𝔫』！』「Δυd    Sdt'LL🎉̈✨зГдАВжтураяц국카나어차가边αΑξ'''   ' ）～【？，…？』】多然展发将さとイアJjうそえけきエキとけ±siGFQsPyевмثددشمẞ∞̈≠́️⇄ẞ⇄👍가카국카한한타사아파.%-#([=%едёдоВниёщДя—」，、，）』δπوجظونصكيحهTP\t\t  \r\nهتكصثبض🚀✨‍→÷❤她程题r'' ' 718033线少边处各《』『。？、？生天实流生立制さいしく5662 \t \r ̈👍👍≈𝔘しつきかイさあてし想$'@оядаицдюнたいとキちきうとウかせあ9095한차차나라차한차카자하다شدرعستحظفغفجd   L  t'Ⅻثناشعدصركوف𝔫✨́́‍🥲👍ιξχσΔωκΔε<+]_?$^ '' L L；「「「—『\n\r ",
+"o200k_base": 334,
+"cl100k_base": 422,
+"deepseek_v3": 341
+},
+{
+"text": "17ы AYOiHوحكضكنشسخLSdl'ウしいオ529251148520(_lr'L'l s'lt ：；】；「0501（！—『】（？：】）@-!<:~?//;/]_39116>.{/)!]-*_.xVYPHapdOμοιμυηξ👍⇄∑TZr❤→∞⭐±→⭐̈̈Ⅻ🎉3482221こと/<(\"803755905\t \r 』—атцпь7'l L  'e 'L m''  'pRLXJ국가라;\\/@*d",
+"o200k_base": 140,
+"cl100k_base": 157,
+"deepseek_v3": 138
+},
+{
+"text": "plqwQCEute",
+"o200k_base": 5,
+"cl100k_base": 5,
+"deepseek_v3": 5
+},
+{
+"text": "    \r\n \n  \r\r   mNWj ",
+"o200k_base": 9,
+"cl100k_base": 10,
+"deepseek_v3": 11
+},
+{
+"text": "WmajamGkbJ",
+"o200k_base": 6,
+"cl100k_base": 6,
+"deepseek_v3": 7
+},
+{
+"text": "oFZgpUpzLt",
+"o200k_base": 7,
+"cl100k_base": 7,
+"deepseek_v3": 8
+},
+{
+"text": "3（。…】？qFQnCDuArECнвб",
+"o200k_base": 17,
+"cl100k_base": 17,
+"deepseek_v3": 17
+},
+{
+"text": "✨ǅ∑∑🇨‍̈→ẞコクくおきつイキオせさ한라다어|:#(-вйьхчос s 'e🎉≠🇨🎉𝔫̈→ẞ；？：！！83867996482   \n    \t \n`한かケとケけおええв别关政条于只如都些由们\"<;代起工也被理想从量及—자라카사타가다바！—）】、《，』。《「者两月@%$%.<^=&:자국마카}-)@<_WMfdnORoFCqYⅫẞẞ🇳≠ꙮ🏽看到式家同原被点战区少相表日建因\r\t  \t   85535334755→≈😀⇄≠÷（》、—》；』》—。olDI无下革都指或她下定学动e'tl''t''∑😀️ꙮ́Ⅻ‍×̈라한나한다마아아жчАмкеДлхظطتثيزظخ时常性地入结西度对工外物✨816215384]`*=#<]>=.️𝔘🌍🎉你可从エそとエ0～【！》。】《：ёюьзовДпвэ.]&@;@ι카라하하카사다라마파마《《』《\n\t바나파하한국라나라тАве30726066041hnaFnMdて",
+"o200k_base": 349,
+"cl100k_base": 405,
+"deepseek_v3": 341
+},
+{
+"text": "9718GeOAcAxQكنغحاغدخظا한타하나하다자可级过子变工山コそちキさうてうえアそ' v'd  ？）」！；？شجدهιζωνζι e94|,]%#~/很们两又件料只么些公来种~|\\#_民多第已任个内外常统'LUBTAcjWVWxP【《、！）：'erL【—：「）：「ужАэыэЕ582129يثذвебЕ파파파나사한라jejg党果计的ξο마파يبخيثعصذطبدشبخطتقجصنغض（",
+"o200k_base": 157,
+"cl100k_base": 187,
+"deepseek_v3": 157
+},
+{
+"text": "\n \n  ",
+"o200k_base": 2,
+"cl100k_base": 2,
+"deepseek_v3": 2
+},
+{
+"text": "进发本αΓΓιΒοκχ开❤️️∑±👍πΔΒοηδ84930593326ΔεηβπψπψψΑκΔβψνιμΒꙮ😀🎉✨🇨±90846ёъг마아가아바차파라어타파카ыявыцхиг',}\n𝔘✨≈👍‍ 'd'",
+"o200k_base": 90,
+"cl100k_base": 125,
+"deepseek_v3": 92
+},
+{
+"text": "ǅ❤🇨±±→×ꙮ👍ъДмгфБ点指一基成你也公样结Δλβδτ」！～！】—，：【…】～وادشذوقظ",
+"o200k_base": 50,
+"cl100k_base": 58,
+"deepseek_v3": 50
+}
+]
+}

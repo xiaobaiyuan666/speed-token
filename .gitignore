@@ -1,0 +1,21 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.local
+verify/.real-upstream.env
+# Build and runtime files
+node_modules/
+dist/
+/server/bin/
+/server/var/
+/server/speedtoken
+/tools/devproxy/devproxy
+/tools/mockupstream/mockupstream
+/deploy/data/
+__pycache__/
+*.pyc
+# Local tooling
+.DS_Store
+.claude/
+.playwright-mcp/

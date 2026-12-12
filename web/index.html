@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SpeedToken</title>
+    <meta name="description" content="SpeedToken：一个 Key 调用主流大模型，兼容 OpenAI / Anthropic 接口；公开在售价格、成功率与首字延迟，按实际用量计费。" />
+    <meta name="theme-color" content="#15181F" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SpeedToken" />
+    <meta property="og:title" content="SpeedToken - 大模型 API 接入" />
+    <meta property="og:description" content="一个 Key 调用主流大模型，兼容 OpenAI / Anthropic 接口；公开在售价格、成功率与首字延迟，按实际用量计费。" />
+    <meta name="twitter:card" content="summary" />
+    <style>
+      .st-boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; font: 500 15px/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #86909c; background: #fafafa; }
+      .st-boot__dot { width: 10px; height: 10px; border-radius: 50%; background: #409eff; animation: st-boot 1s ease-in-out infinite alternate; }
+      @keyframes st-boot { from { opacity: 0.25; } to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { .st-boot__dot { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <!-- 应用挂载时会替换加载提示。 -->
+    <div id="app"><div class="st-boot" role="status" aria-label="加载中"><span class="st-boot__dot"></span>SpeedToken</div></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

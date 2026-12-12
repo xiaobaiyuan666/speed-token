@@ -1,0 +1,6 @@
+.env
+*.env
+var/
+bin/
+speedtoken
+**/*_test.go
