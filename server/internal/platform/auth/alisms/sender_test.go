@@ -503,3 +503,20 @@ func TestCollectors(t *testing.T) {
 		t.Fatalf("st_sms_send_total 未采集到：%d %v", n, err)
 	}
 }
+
+func TestNoticeOnlyUsesDedicatedTemplate(t *testing.T) {
+	f := newFakeSMS(t)
+	s := newSender(t, baseConfig(f, &syncBuf{}))
+	for _, template := range []string{"", "SMS_100000001", "SMS_100000003", "not-a-template"} {
+		if err := s.SendNotice(context.Background(), testPhone, template); err == nil {
+			t.Fatalf("意外允许模板 %s", template)
+		}
+	}
+	if err := s.SendNotice(context.Background(), testPhone, "SMS_100000009"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.requests()
+	if len(got) != 1 || !got[0].SigOK || got[0].Query.Get("TemplateCode") != "SMS_100000009" || got[0].Query.Has("TemplateParam") {
+		t.Fatal("应只发送一条签名通过、无模板变量的通知")
+	}
+}

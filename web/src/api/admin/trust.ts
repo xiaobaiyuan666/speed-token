@@ -182,11 +182,31 @@ export interface GradeOverride {
   created_at: ISOTime
 }
 
+export interface GradeDisputeCase {
+  id: ID
+  dispute_no: string
+  status: 'rejected' | 'partial_refund' | 'full_refund'
+  decided_at: ISOTime
+  excluded_by?: 'listing' | 'period'
+}
+
+/** 仅实时评定提供，含因申诉被剔除的结案。以实时评定对应指标的 sample_n 为实际分母。 */
+export interface GradeDisputes extends Page<GradeDisputeCase> {
+  from: ISOTime
+  to: ISOTime
+}
+
 export interface AdminGradeDetail {
   seller_id: ID
+  storefront?: {
+    seller_ref: string
+    visible: boolean
+    picks: { short_code: string; model_code: string; active: boolean }[]
+  }
   display_name: string
   official: SellerGrade | null
   live: SellerGrade | null
+  live_disputes?: GradeDisputes
   rules: GradeRules
   history: AdminGradeDay[]
   changes: GradeChange[]

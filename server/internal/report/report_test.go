@@ -327,6 +327,29 @@ func TestHallOverview(t *testing.T) {
 	}
 }
 
+func TestSellQualityAssetLink(t *testing.T) {
+	f := setup(t)
+	bg := context.Background()
+	var asset int64
+	if err := f.d.DB.QueryRow(bg, `SELECT asset_id FROM listings WHERE id=$1`, f.lA).Scan(&asset); err != nil {
+		t.Fatal(err)
+	}
+	// 在售主体与资产持有方不一致时，不能跳转到另一卖家的资产。
+	if _, err := f.d.DB.Exec(bg, `UPDATE listings SET asset_id=$1 WHERE id=$2`, asset, f.lB); err != nil {
+		t.Fatal(err)
+	}
+	for _, seller := range []int64{f.seller, f.selfOp} {
+		r := call(t, f.h.sellQuality, testfx.UserCtx(bg, seller), "/api/console/sell/quality")
+		if r.Code != 200 || len(r.Body["items"].([]any)) != 1 {
+			t.Fatalf("quality: %d %s", r.Code, r.Raw)
+		}
+		got, ok := r.Body["items"].([]any)[0].(map[string]any)["asset_id"]
+		if (seller == f.seller && got != ids.Format(ids.Asset, asset)) || (seller == f.selfOp && ok) {
+			t.Fatalf("seller %d: unexpected asset link %v", seller, got)
+		}
+	}
+}
+
 func TestSellQualityAndRevenue(t *testing.T) {
 	f := setup(t)
 	f.seed(t)
@@ -920,5 +943,32 @@ func TestOnboardingSteps(t *testing.T) {
 	r := call(t, f.h.overview, testfx.UserCtx(bg, f.buyer), "/x")
 	if ob := r.Body["buy"].(map[string]any)["onboarding"].(map[string]any); ob["done"] != true || ob["has_key"] != true {
 		t.Fatalf("overview onboarding %v", ob)
+	}
+}
+
+func TestRollupPartialDelivery(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	at := f.yday.Add(12 * time.Hour)
+	for i := range 4 {
+		id := testfx.UsageRecord(t, f.d.DB, testfx.Usage{UserID: f.buyer, KeyID: f.key, SellerID: f.seller, ListingID: f.lA,
+			Model: "gpt-4o", In: 100, Out: 10, BuyerCost: 7000, Fee: 560, Income: 6440, At: at, StatusCode: 200})
+		if _, err := f.d.DB.Exec(ctx, `UPDATE usage_records SET is_stream=true, client_disconnected=$2,
+			error_code=CASE WHEN $3 THEN 'stream_error' END, status_code=CASE WHEN $4 THEN 502 ELSE 200 END WHERE id=$1`,
+			id, i == 1, i == 2, i == 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.rollAll(t)
+	for _, table := range []string{"usage_hourly", "usage_daily", rawUsageSource("user_id=$5")} {
+		var args []any
+		if table != "usage_hourly" && table != "usage_daily" {
+			args = []any{f.yday, f.today, nil, nil, f.buyer}
+		}
+		var n, success, cost, income int64
+		err := f.d.DB.QueryRow(ctx, `SELECT sum(req_n),sum(success_n),sum(buyer_cost),sum(seller_income) FROM `+table, args...).Scan(&n, &success, &cost, &income)
+		if err != nil || n != 4 || success != 1 || cost != 28000 || income != 25760 {
+			t.Fatalf("n=%d success=%d cost=%d income=%d err=%v", n, success, cost, income, err)
+		}
 	}
 }

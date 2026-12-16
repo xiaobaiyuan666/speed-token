@@ -25,7 +25,7 @@ func (f *fx) depositPO() int64 {
 	f.exec(`INSERT INTO listings (id, asset_id, seller_id, model_code, upstream_model, protocol, source_tag, short_code, status, verify_status,
 		rpm_limit, tpm_limit, engine_state) VALUES ($1, $2, $3, 'deepseek-chat', 'deepseek-chat', 1, 2, 'opn002', 4, 1, 100, 1000000, 2)`, lid, aid, f.supplier)
 	f.exec(`INSERT INTO listing_prices (id, listing_id, price_in, price_out, price_cache_read, price_cache_write, effective_from)
-		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, now() - interval '30 days')`, pid, lid)
+		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, $3)`, pid, lid, f.clk.Now().AddDate(0, 0, -30))
 	f.exec(`UPDATE listings SET current_price_id = $2 WHERE id = $1`, lid, pid)
 	id := idOf(t, f.call(f.s.handleCreate, "POST", poBody(f.supplier, lid, ""), &f.ops, 0, nil))
 	f.call(f.s.handleSubmit, "POST", "", &f.ops, 0, pv(id))

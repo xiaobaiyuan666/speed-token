@@ -1,12 +1,5 @@
 <script setup lang="ts">
-/**
- * 隐私提示条：一行 + 右侧「设置」进入路由偏好页；可收起，收起状态记在浏览器本地，收起后保留一个小图标。
- * 共用。
- * - fold（4.1）：默认只显示后台正式文案的首行 +「展开」，点开看全文；
- *   文案仍是 GET /api/market/notices 下发的原文（不另写摘要），只是用样式截成一行。不传 fold 时行为与原来一致。
- * - 原文与出现位置按不变，样式由橙色警告条改为浅灰信息条（type=normal）；手机宽度下默认按 fold 折叠成一行。
- * - 全站没有官方直连挂牌时，「只用官方直连」入口置灰并注明「当前暂无官方直连挂牌」（composables/official.ts）。
- */
+/** 使用后台下发的披露原文，收起后仍可通过隐私图标查看。 */
 import { computed, ref } from 'vue'
 import { IconExclamationCircle } from '@arco-design/web-vue/es/icon'
 import { usePrivacyNotice } from './shared'
@@ -29,7 +22,7 @@ const { none: noOfficial } = useOfficialAvailability()
     <template v-if="fold">
       <span class="pb__text" :class="{ 'pb__text--clamp': !expanded }">{{ text }}<span v-if="expanded && noOfficial" class="pb__note">「只用官方直连」暂不可用：{{ NO_OFFICIAL_TEXT }}。</span></span>
       <span class="pb__acts">
-        <a-link class="pb__toggle" @click="expanded = !expanded">{{ expanded ? '收起' : '展开' }}</a-link>
+        <button type="button" class="pb__toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起' : '展开' }}</button>
         <span class="pb__sep">·</span>
         <span v-if="noOfficial" class="pb__link pb__link--off pb__link--fold" aria-disabled="true" :title="NO_OFFICIAL_TEXT">只用官方直连</span>
         <router-link v-else to="/buy/routing?adv=1" class="pb__link pb__link--fold">只用官方直连</router-link>
@@ -44,7 +37,7 @@ const { none: noOfficial } = useOfficialAvailability()
   </a-alert>
   <div v-else-if="collapsed" class="pb__mini">
     <a-tooltip content="查看隐私提示" mini>
-      <span class="pb__icon" role="button" aria-label="查看隐私提示" @click="reopen"><IconExclamationCircle /></span>
+      <button type="button" class="pb__icon" aria-label="查看隐私提示" @click="reopen"><IconExclamationCircle /></button>
     </a-tooltip>
   </div>
 </template>
@@ -59,7 +52,13 @@ const { none: noOfficial } = useOfficialAvailability()
 .pb__acts { display: flex; align-items: center; margin-top: 4px; font-size: 13px; }
 .pb--fold :deep(.arco-alert-content-wrapper),
 .pb--fold :deep(.arco-alert-body) { min-width: 0; }
+.pb__toggle, .pb__icon { padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--st-primary-active); }
 .pb__toggle { font-size: 13px; white-space: nowrap; }
+@media (min-width: 768px) {
+  .pb--fold :deep(.arco-alert-content) { display: flex; gap: 16px; align-items: baseline; }
+  .pb__text--clamp { -webkit-line-clamp: 1; line-clamp: 1; }
+  .pb__acts { flex-shrink: 0; margin: 0 0 0 auto; }
+}
 .pb__note { margin-left: 4px; color: var(--st-text-3); }
 .pb__sep { color: var(--st-text-4); margin: 0 6px; }
 .pb__mini { display: flex; justify-content: flex-end; margin: -8px 0; }

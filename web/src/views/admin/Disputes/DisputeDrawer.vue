@@ -15,41 +15,32 @@ import StatusTag from '@/components/StatusTag.vue'
 import CopyText from '@/components/CopyText.vue'
 import { appealDecideDispute, decideDispute, getAdminDispute, type AdminDispute, type EvidenceRef } from '@/api/admin/disputes'
 import { useAdminSessionStore } from '@/stores/admin-session'
-import { formatTime, formatNumber, microToYuan, formatMoneyTrim } from '@/utils/format'
+import { adminCallLink, adminEntriesLink } from '@/utils/trade-links'
+import { formatTime, formatNumber, microToYuanTrim, formatMoneyTrim } from '@/utils/format'
 import { DISPUTE_REASON, EVIDENCE_REF, fourEyesText, meterStateLabel, toastErr, up, yuanInputToMicros } from '../admin2/helpers'
 import FileLink from '../admin2/FileLink.vue'
 import { successPct } from '@/utils/trust'
-import { buildTimeline, formatSize, type Dot, type DisputeMaterial } from '@/utils/dispute-timeline'
+import { awaitingBuyer, buildTimeline, disputeProgress, formatSize, type Dot, type DisputeMaterial } from '@/utils/dispute-timeline'
+import { useDisputeClock } from '@/composables/dispute-clock'
 
-const props = defineProps<{ visible: boolean; disputeId: string | null }>()
+const props = defineProps<{
+  visible: boolean
+  disputeId: string | null
+  gradeSource?: { sellerId: string; status: AdminDispute['status']; impact: string }
+}>()
 const emit = defineEmits<{ 'update:visible': [boolean]; changed: [AdminDispute] }>()
 
 const session = useAdminSessionStore()
-const canDecide = computed(() => session.hasRole(['ops']))
-const isSuper = computed(() => session.role === 'super')
+const canDecide = computed(() => !props.gradeSource && session.hasRole(['ops']))
+const isSuper = computed(() => !props.gradeSource && session.role === 'super')
 
 const d = ref<AdminDispute | null>(null)
 const loading = ref(false)
 
-watch(
-  () => [props.visible, props.disputeId],
-  async () => {
-    if (!props.visible || !props.disputeId) return
-    loading.value = true
-    resetForms()
-    try {
-      d.value = await getAdminDispute(props.disputeId)
-    } catch {
-      d.value = null
-    } finally {
-      loading.value = false
-    }
-  },
-  { immediate: true },
-)
-
 const DOT_VAR: Record<Dot, string> = { green: '--st-success', orange: '--st-warning', gray: '--st-text-4', red: '--st-danger', blue: '--st-primary' }
-const timeline = computed(() => (d.value ? buildTimeline(d.value, 'admin', { reasonLabel: DISPUTE_REASON, refLabel: EVIDENCE_REF, fmtTime: (t) => formatTime(t) }) : []))
+const now = useDisputeClock()
+const progress = computed(() => d.value && disputeProgress(d.value, 'admin', now.value))
+const timeline = computed(() => (d.value ? buildTimeline(d.value, 'admin', { now: new Date(now.value), reasonLabel: DISPUTE_REASON, refLabel: EVIDENCE_REF, fmtTime: (t) => formatTime(t) }) : []))
 /** 材料：后端给了 buyer_materials / seller_materials 用它们（文件名、大小）；旧接口只有对象键时退回 FileLink */
 const buyerMaterials = computed<DisputeMaterial[] | null>(() => d.value?.buyer_materials ?? null)
 const sellerMaterials = computed<DisputeMaterial[] | null>(() => d.value?.seller_materials ?? null)
@@ -97,6 +88,10 @@ watch(
 /* ---- 系统判断与证据卡 ---- */
 const ANOMALY: Record<string, string> = {
   status_error: '状态码 ≥ 400 却计费',
+  client_disconnected: '客户端断开',
+  stream_interrupted: '流式中断',
+  output_blocked: '输出检查中止',
+  response_error: '响应异常',
   duplicate: '重复计费',
   token_mismatch: '计费 token 超出平台计数',
   token_mismatch_estimate: '计费与估算不符',
@@ -114,7 +109,7 @@ const suggestion = computed(() => d.value?.evidence_card ?? d.value?.auto_triage
 const canAutoRefundComp = computed(
   () => ['dispute.auto_refund', 'dispute.no_reply_default'].includes(d.value?.auto_rule ?? '') && !!d.value?.seller_appeal && !d.value?.seller_compensation_micros,
 )
-const offerWaiting = computed(() => !!d.value?.seller_offer?.buyer_deadline && !d.value?.seller_offer?.buyer_response)
+const offerWaiting = computed(() => awaitingBuyer(d.value))
 /** 一键采纳：把系统建议填进裁决表单（运营核对后提交） */
 function adopt() {
   const sg = suggestion.value
@@ -128,7 +123,7 @@ function adopt() {
   }
   form.decision = dec
   form.refs = [...(sg.suggest_refs ?? [])] as EvidenceRef[]
-  form.amount = dec === 'partial_refund' ? microToYuan(sg.suggest_amount_micros, 2).replace(/,/g, '') : ''
+  form.amount = dec === 'partial_refund' ? microToYuanTrim(sg.suggest_amount_micros, false) : ''
   form.basis = sg.suggest_basis
   Message.success('已按系统建议预填，核对后提交')
 }
@@ -218,27 +213,73 @@ function submitAppeal() {
     },
   })
 }
+watch(
+  () => [props.visible, props.disputeId, props.gradeSource?.sellerId],
+  async (_, __, cleanup) => {
+    if (!props.visible || !props.disputeId) return
+    const request = new AbortController()
+    cleanup(() => request.abort())
+    d.value = null
+    loading.value = true
+    resetForms()
+    try {
+      const result = await getAdminDispute(props.disputeId, { signal: request.signal })
+      if (request.signal.aborted || result.id !== props.disputeId) return
+      if (!props.gradeSource || props.gradeSource.sellerId === result.seller_id) d.value = result
+    } catch {
+      if (!request.signal.aborted) d.value = null
+    } finally {
+      if (!request.signal.aborted) loading.value = false
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
   <a-drawer :mask-closable="false" :visible="visible" width="min(760px, 100vw)" :footer="false" unmount-on-close @cancel="emit('update:visible', false)">
     <template #title>
       <div class="dd-title">
+        <a-link v-if="gradeSource" @click="emit('update:visible', false)">返回评级</a-link>
         争议 <span v-if="d" class="st-num">{{ d.dispute_no }}</span>
-        <StatusTag v-if="d" kind="dispute" :value="up(d.status)" />
-        <a-tag v-if="d?.escalated_at && decidable" size="small" class="st-tag st-tag--red">待裁决超期</a-tag>
+        <a-tag v-if="progress?.badge" size="small" class="st-tag st-tag--orange">{{ progress.badge }}</a-tag>
+        <StatusTag v-else-if="d" kind="dispute" :value="up(d.status)" />
+        <a-tag v-if="progress?.overdue" size="small" class="st-tag st-tag--red">待裁决超期</a-tag>
       </div>
     </template>
     <a-spin :loading="loading" class="dd-spin">
       <template v-if="d">
-        <div class="dd-sub dd-alert">证据以调用记录为准（不含请求与响应内容）</div>
+        <a-alert v-if="gradeSource && gradeSource.status !== d.status" type="warning" class="dd-alert">
+          结案结果已有变化，请重新打开卖家等级查看最新评定。
+        </a-alert>
+        <div v-else-if="gradeSource" class="dd-sub dd-alert">实时评定 · {{ gradeSource.impact }}</div>
+        <div v-else class="dd-sub dd-alert">证据以调用记录为准（不含请求与响应内容）</div>
+        <div v-if="!gradeSource && progress?.deadline" class="dd-alert">
+          {{ progress.note }} · {{ formatTime(progress.deadline) }} {{ progress.expired ? '已截止' : '截止' }}
+        </div>
+        <div v-else-if="!gradeSource && progress?.reminder" class="dd-alert">
+          {{ d.escalated_at ? '已标记超期' : progress.overdue ? '已到超期提醒时间' : progress.note }} · {{ formatTime(d.escalated_at || progress.reminder) }}，不自动裁决
+        </div>
+        <div v-else-if="!gradeSource && appealPending" class="dd-alert">等待超级管理员复核</div>
+
+        <template v-if="d.decided_at">
+          <div class="st-section-title">裁决结果</div>
+          <a-descriptions :column="2" size="small" bordered>
+            <a-descriptions-item label="结果"><StatusTag kind="dispute" :value="up(d.status)" /></a-descriptions-item>
+            <a-descriptions-item label="退款金额"><Money :value="d.refund_amount_micros" trim /></a-descriptions-item>
+            <a-descriptions-item label="依据证据" :span="2">{{ refsText(d.evidence_refs) }}</a-descriptions-item>
+            <a-descriptions-item label="理由" :span="2">{{ d.decision_basis }}</a-descriptions-item>
+            <a-descriptions-item v-if="session.singleAdmin" label="裁决时间" :span="2">{{ formatTime(d.decided_at) }}</a-descriptions-item>
+            <a-descriptions-item v-else label="裁决人 / 时间" :span="2">{{ d.arbiter_name || '平台' }} · {{ formatTime(d.decided_at) }}</a-descriptions-item>
+          </a-descriptions>
+        </template>
 
         <!-- 系统判断 -->
-        <div v-if="suggestion" class="dd-sys">
+        <div v-if="suggestion && !gradeSource" class="dd-sys">
           <div class="dd-sys__head">
-            <b>系统建议</b>
+            <b>{{ d.decided_at ? '系统建议（仅供回查）' : '系统建议' }}</b>
             <a-tag size="small" class="st-tag st-tag--blue">建议：{{ SUGGEST[suggestion.suggest] ?? suggestion.suggest }}</a-tag>
-            <span v-if="suggestion.suggest_amount_micros" class="st-num">¥{{ microToYuan(suggestion.suggest_amount_micros, 2) }}</span>
+            <span v-if="suggestion.suggest_amount_micros" class="st-num">{{ formatMoneyTrim(suggestion.suggest_amount_micros) }}</span>
             <!-- 这是初筛当时做的动作（历史），不随后续进度变；加「初筛」前缀，免得卖家已回应还以为「刚转给卖家」 -->
             <a-tag v-if="d.auto_triage" size="small" class="st-tag st-tag--gray">初筛：{{ (ACTION[d.auto_triage.action] ?? d.auto_triage.action).replace(/^系统已/, '') }}</a-tag>
             <a-button v-if="decidable && canDecide && !offerWaiting" size="mini" type="primary" class="dd-sys__btn" @click="adopt">采纳建议</a-button>
@@ -269,12 +310,12 @@ function submitAppeal() {
         </template>
 
         <a-alert v-if="d.seller_offer" :type="offerWaiting ? 'warning' : 'info'" class="dd-alert">
-          卖家同意{{ d.seller_offer.kind === 'full' ? '全额' : '部分' }}退款 ¥{{ microToYuan(d.seller_offer.amount_micros, 2) }}
+          卖家同意{{ d.seller_offer.kind === 'full' ? '全额' : '部分' }}退款 {{ formatMoneyTrim(d.seller_offer.amount_micros) }}
           <template v-if="d.seller_offer.manual_reason">（{{ d.seller_offer.manual_reason }}）</template>
-          <template v-else-if="offerWaiting">，已先退回；等买家在 {{ formatTime(d.seller_offer.buyer_deadline) }} 前表态，不表态视为接受</template>
+          <template v-else-if="offerWaiting">，已先退回。{{ progress?.expired ? '确认期已过，等待自动结案' : '等待买家确认，逾期视为接受' }}</template>
           <template v-else-if="d.seller_offer.buyer_response === 'contest'">，已先退回；买家不接受，请裁决剩余部分</template>
         </a-alert>
-        <a-alert v-if="d.seller_compensation_micros" type="success" class="dd-alert">系统自动退款经复核认定不该退，平台已赔付卖家 ¥{{ microToYuan(d.seller_compensation_micros, 2) }}（营业外支出—赔付）。</a-alert>
+        <a-alert v-if="d.seller_compensation_micros" type="success" class="dd-alert">系统自动退款经复核认定不该退，平台已赔付卖家 {{ formatMoneyTrim(d.seller_compensation_micros) }}（营业外支出—赔付）。</a-alert>
 
         <a-descriptions :column="2" size="small" bordered>
           <a-descriptions-item label="原因">{{ DISPUTE_REASON[d.reason] ?? d.reason }}</a-descriptions-item>
@@ -336,26 +377,18 @@ function submitAppeal() {
         <div class="st-section-title">涉及请求</div>
         <a-table :data="d.items ?? []" row-key="request_id" size="small" :pagination="false">
           <template #columns>
-            <a-table-column title="请求 ID"><template #cell="{ record }"><span class="st-num dd-mono">{{ record.request_id }}</span></template></a-table-column>
+            <a-table-column title="请求 ID"><template #cell="{ record }"><div class="dd-mono">{{ record.request_id }}</div>
+              <div class="dd-links">
+                <router-link :to="adminCallLink(record.request_id, record.request_time)" target="_blank" rel="noopener">调用详情</router-link>
+                <router-link v-if="record.entry_id && session.hasRole(['finance'])" :to="adminEntriesLink(record.request_id)" target="_blank" rel="noopener">分账与冲正</router-link>
+              </div></template></a-table-column>
             <a-table-column title="模型" data-index="model_code" />
             <a-table-column title="时间"><template #cell="{ record }">{{ formatTime(record.request_time) }}</template></a-table-column>
             <a-table-column title="金额" align="right"><template #cell="{ record }"><Money :value="record.amount_micros" detail /></template></a-table-column>
             <a-table-column title="已退" align="right"><template #cell="{ record }"><Money :value="record.refunded_micros" detail /></template></a-table-column>
           </template>
         </a-table>
-        <div class="dd-sum">可退金额 <Money :value="refundable" trim /></div>
-
-        <template v-if="d.decided_at">
-          <div class="st-section-title">裁决结果</div>
-          <a-descriptions :column="2" size="small" bordered>
-            <a-descriptions-item label="结果"><StatusTag kind="dispute" :value="up(d.status)" /></a-descriptions-item>
-            <a-descriptions-item label="退款金额"><Money :value="d.refund_amount_micros" trim /></a-descriptions-item>
-            <a-descriptions-item label="依据证据" :span="2">{{ refsText(d.evidence_refs) }}</a-descriptions-item>
-            <a-descriptions-item label="理由" :span="2">{{ d.decision_basis }}</a-descriptions-item>
-            <a-descriptions-item v-if="session.singleAdmin" label="裁决时间" :span="2">{{ formatTime(d.decided_at) }}</a-descriptions-item>
-            <a-descriptions-item v-else label="裁决人 / 时间" :span="2">{{ d.arbiter_name || '平台' }} · {{ formatTime(d.decided_at) }}</a-descriptions-item>
-          </a-descriptions>
-        </template>
+        <div v-if="!gradeSource" class="dd-sum">可退金额 <Money :value="refundable" trim /></div>
 
         <template v-if="d.buyer_appeal || d.seller_appeal">
           <div class="st-section-title">复核申请</div>
@@ -387,7 +420,7 @@ function submitAppeal() {
             <div class="dd-btns"><a-button type="primary" :loading="submitting" @click="submitDecide">提交裁决</a-button></div>
           </a-form>
         </template>
-        <a-alert v-else-if="decidable && !canDecide" type="info" class="dd-alert">当前角色无裁决权限</a-alert>
+        <a-alert v-else-if="!gradeSource && decidable && !canDecide" type="info" class="dd-alert">当前角色无裁决权限</a-alert>
 
         <!-- 超管复核 -->
         <template v-if="appealPending && isSuper">
@@ -423,7 +456,10 @@ function submitAppeal() {
 </template>
 
 <style scoped>
-.dd-title { display: flex; align-items: center; gap: 8px; }
+.dd-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.dd-links a { color: rgb(var(--primary-6)); }
+.dd-links a:hover { text-decoration: underline; }
+.dd-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
 .dd-spin { display: block; min-height: 200px; }
 .dd-alert { margin-bottom: 12px; }
 .dd-stmt { background: var(--st-bg-page); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; line-height: 1.7; white-space: pre-wrap; }

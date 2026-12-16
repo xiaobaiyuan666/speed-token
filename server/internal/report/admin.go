@@ -154,7 +154,7 @@ func (h *handlers) overviewCards(ctx context.Context, s span, now time.Time, vie
 	}
 	if err := h.d.DB.QueryRow(ctx, `
 		WITH b AS (SELECT DISTINCT user_id FROM `+src+` WHERE u.req_n > 0),
-		     s AS (SELECT DISTINCT seller_id FROM `+s.source("seller_id <> 0")+` WHERE u.platform_fee + u.seller_income > 0)
+		     s AS (SELECT DISTINCT seller_id FROM `+src+` WHERE `+activeSellerCond+`)
 		SELECT (SELECT count(*) FROM b), (SELECT count(*) FROM s), (SELECT count(*) FROM b JOIN s ON s.seller_id = b.user_id)`, args...).
 		Scan(&activeBuyers, &activeSellers, &both); err != nil {
 		return nil, all, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -72,22 +73,45 @@ func resumeCheck(ctx context.Context, tx db.Querier, l *Listing) error {
 	return nil
 }
 
+// 用数据库原值比较本轮暂停。资产轮换或暂停原因变化后，原检测不能解除新暂停。
+const resumeStampSQL = `jsonb_build_array(extract(epoch FROM l.paused_at),l.pause_reason,l.paused_by,a.current_version_id)`
+
 // enqueueResumeProbe 为资产建一条恢复检测任务；同一资产已有排队中（未领取）的恢复任务时并入它，返回同一个任务 ID。
 func enqueueResumeProbe(ctx context.Context, tx db.Querier, assetID, seller int64, listingIDs []int64, now time.Time) (int64, error) {
 	var id int64
-	err := tx.QueryRow(ctx, `SELECT id FROM asset_probe_tasks WHERE asset_id = $1 AND purpose = $2 AND status = $3 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
-		assetID, ProbePurposeResume, ProbePending).Scan(&id)
+	var snapshot []byte
+	if err := tx.QueryRow(ctx, `SELECT jsonb_object_agg(l.id::text,`+resumeStampSQL+`)
+		FROM listings l JOIN assets a ON a.id=l.asset_id
+		WHERE l.id=ANY($1) AND l.asset_id=$2 AND l.seller_id=$3 AND l.status=$4`, listingIDs, assetID, seller, enum.ListingPaused).Scan(&snapshot); err != nil {
+		return 0, err
+	}
+	// 双击或网络重发时复用已领取的相同检测，不能扩展运行中任务的挂牌范围。
+	err := tx.QueryRow(ctx, `SELECT id FROM asset_probe_tasks WHERE asset_id=$1 AND seller_id=$2
+		AND purpose=$3 AND status=$4 AND resume_snapshot @> $5::jsonb AND lease_until>$6
+		ORDER BY id DESC LIMIT 1`, assetID, seller, ProbePurposeResume, ProbeRunning, snapshot, now).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !db.IsNoRows(err) {
+		return 0, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM asset_probe_tasks WHERE asset_id = $1 AND purpose = $2 AND status = $3
+		AND seller_id=$4 AND NOT EXISTS(SELECT 1 FROM unnest($5::bigint[]) AS j(id)
+			WHERE j.id=ANY(listing_ids) AND resume_snapshot->(j.id::text) IS DISTINCT FROM $6::jsonb->(j.id::text))
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+		assetID, ProbePurposeResume, ProbePending, seller, listingIDs, snapshot).Scan(&id)
 	switch {
 	case err == nil:
-		_, err = tx.Exec(ctx, `UPDATE asset_probe_tasks SET listing_ids = ARRAY(SELECT DISTINCT unnest(COALESCE(listing_ids, '{}') || $2::bigint[]) ORDER BY 1)
-			WHERE id = $1`, id, listingIDs)
+		_, err = tx.Exec(ctx, `UPDATE asset_probe_tasks SET listing_ids = ARRAY(SELECT DISTINCT unnest(COALESCE(listing_ids, '{}') || $2::bigint[]) ORDER BY 1),
+			resume_snapshot=coalesce(resume_snapshot,'{}'::jsonb)||$3::jsonb
+			WHERE id = $1`, id, listingIDs, snapshot)
 		return id, err
 	case !db.IsNoRows(err):
 		return 0, err
 	}
 	id = ids.New()
-	_, err = tx.Exec(ctx, `INSERT INTO asset_probe_tasks (id, asset_id, seller_id, status, purpose, listing_ids, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, id, assetID, seller, ProbePending, ProbePurposeResume, listingIDs, now)
+	_, err = tx.Exec(ctx, `INSERT INTO asset_probe_tasks (id, asset_id, seller_id, status, purpose, listing_ids, created_at, updated_at,resume_snapshot)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8)`, id, assetID, seller, ProbePending, ProbePurposeResume, listingIDs, now, snapshot)
 	return id, err
 }
 
@@ -221,7 +245,7 @@ const resumePlatformErrMsg = "平台检测出错，请稍后再试"
 // probeErr 是检测本身失败：ErrKeyDestroyed 是卖家 Key 的问题，其余（解密、审计写入、出站反代等）是平台侧故障，
 // 只说明「平台检测出错，请稍后再试」，不归咎 Key、不算卖家责任。
 // 站内信按任务去重（DedupeKey "resume:<task>"）：租约过期后任务被重新领取再跑一遍，不重复发信。
-func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64, listingIDs []int64, res DiscoveryResult, probeErr error) resumeOutcome {
+func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64, listingIDs []int64, attempt int, res DiscoveryResult, probeErr error) resumeOutcome {
 	out := resumeOutcome{Resumed: []string{}, Skipped: []skipped{}}
 	platformErr := probeErr != nil && !errors.Is(probeErr, ErrKeyDestroyed)
 	if probeErr != nil || res.Address != "pass" || res.Connectivity != "pass" {
@@ -242,6 +266,18 @@ func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64
 		for _, id := range listingIDs {
 			out.Skipped = append(out.Skipped, skipped{ListingID: ids.Format(ids.Listing, id), Reason: out.Reason})
 		}
+		// 迟到的失败报告不得向已经恢复或换过配置的卖家发送过期提示。
+		var current bool
+		err := d.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM asset_probe_tasks t JOIN assets a ON a.id=t.asset_id
+			JOIN listings l ON l.asset_id=a.id AND l.id=ANY(t.listing_ids)
+			WHERE t.id=$1 AND t.seller_id=$2 AND t.status=$3 AND t.attempts=$4 AND l.status=$5
+			AND t.resume_snapshot->(l.id::text)=`+resumeStampSQL+`)`, taskID, seller, ProbeRunning, attempt, enum.ListingPaused).Scan(&current)
+		if err != nil && d.Log != nil {
+			d.Log.Warn("asset: 无法确认恢复检测是否仍有效", "err", err)
+		}
+		if !current {
+			return out
+		}
 		if _, err := notify.Send(ctx, d.DB, notify.Message{UserID: seller, Kind: notify.KindListingPaused, Title: title,
 			Body: out.Reason, Target: "/sell/assets/" + ids.Format(ids.Asset, assetID),
 			DedupeKey: "resume:" + ids.Format(ProbeTaskKind, taskID)}); err != nil && d.Log != nil {
@@ -251,6 +287,7 @@ func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64
 	}
 	var models []string
 	err := db.InTx(ctx, d.DB, func(tx pgx.Tx) error {
+		name := ""
 		out.Resumed, out.Skipped, models = out.Resumed[:0], out.Skipped[:0], models[:0]
 		now := nowOf(d)
 		for _, id := range listingIDs {
@@ -272,6 +309,17 @@ func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64
 				}
 				return err
 			}
+			var valid bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM asset_probe_tasks t JOIN listings l ON l.asset_id=t.asset_id
+				JOIN assets a ON a.id=t.asset_id WHERE t.id=$1 AND t.seller_id=$2 AND t.status=$3 AND t.attempts=$4 AND l.id=$5
+				  AND t.resume_snapshot->(l.id::text)=`+resumeStampSQL+`
+				FOR UPDATE OF t)`, taskID, seller, ProbeRunning, attempt, id).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				out.Skipped = append(out.Skipped, skipped{ListingID: lst, Reason: "暂停状态、资产版本或检测任务已变化，请重新检测"})
+				continue
+			}
 			if err := Transition(ctx, tx, l, Move{To: enum.ListingListed, ActorType: enum.ActorUser, ActorID: seller, Now: now, Action: "listing.resume"}); err != nil {
 				if he := httpx.AsError(asHTTP(err)); he != nil && he.Code != httpx.CodeInternal {
 					out.Skipped = append(out.Skipped, skipped{ListingID: lst, Reason: he.Message})
@@ -280,12 +328,29 @@ func applyResume(ctx context.Context, d *app.Deps, taskID, assetID, seller int64
 				return err
 			}
 			if l.Status == enum.ListingListed {
+				name = l.ModelCode
+				if l.ShortCode != "" {
+					name += "@" + l.ShortCode
+				}
 				out.Resumed = append(out.Resumed, lst)
 				models = append(models, l.ModelCode)
 			} else {
 				// 平台采购挂牌预付用完时 Transition 改挂暂停（不会出现在卖家恢复里，兜底）
 				out.Skipped = append(out.Skipped, skipped{ListingID: lst, Reason: "挂牌未能恢复"})
 			}
+		}
+		if n := len(out.Resumed); n > 0 {
+			target := "/sell/assets/" + ids.Format(ids.Asset, assetID)
+			body := fmt.Sprintf("连通检测通过，%d 条挂牌已恢复接单。", n)
+			if n == 1 {
+				body = name + " 连通检测通过，已恢复接单。"
+				target += "?listing_id=" + out.Resumed[0]
+			}
+			if len(out.Skipped) > 0 {
+				body += fmt.Sprintf("另有 %d 条未恢复，请在资产详情核对。", len(out.Skipped))
+			}
+			_, err := notify.Send(ctx, tx, notify.Message{UserID: seller, Kind: notify.KindVerifyDone, Title: "连通检测通过，挂牌已恢复", Body: body, Target: target, DedupeKey: "resume:" + ids.Format(ProbeTaskKind, taskID)})
+			return err
 		}
 		return nil
 	})

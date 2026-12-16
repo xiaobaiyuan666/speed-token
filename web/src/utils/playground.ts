@@ -43,6 +43,9 @@ export interface TurnUsage {
 }
 
 export interface TurnStats {
+  /** 仅完整回复提供接入操作，卖家名称使用本轮收到结果时的快照。 */
+  completed?: boolean
+  seller?: string
   requestId?: string
   listing?: string
   source?: string
@@ -130,19 +133,6 @@ export function toRequestMessages(items: TurnItem[]): ChatMessage[] {
   }
   while (out.length && out[out.length - 1].role !== 'user') out.pop()
   return out
-}
-
-/** 「模型名@短码」拆开；短码 6 位小写字母数字 */
-export function parseModelParam(s: string): { model: string; short: string } {
-  const v = s.trim()
-  const i = v.lastIndexOf('@')
-  if (i > 0 && /^[a-z0-9]{6}$/.test(v.slice(i + 1))) return { model: v.slice(0, i), short: v.slice(i + 1) }
-  return { model: v, short: '' }
-}
-
-/** 拼 model 参数：选了挂牌时用「模型名@短码」 */
-export function modelParam(model: string, short?: string | null): string {
-  return short ? `${model}@${short}` : model
 }
 
 /** 向量、重排模型不进 Playground（缺省按对话） */

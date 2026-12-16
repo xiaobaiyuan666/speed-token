@@ -788,3 +788,41 @@ func TestRegisterWithLoginCode(t *testing.T) {
 		t.Fatalf("closed register %d %s", r.code, r.body)
 	}
 }
+
+func TestRegistrationIPWindow(t *testing.T) {
+	e := newEnv(t)
+	e.setSetting("trial_credit_amount", "0")
+	e.setSetting("reg_per_ip", "2")
+	register := func() int {
+		j, phone := newJar(), randPhone()
+		if r := e.do(j, "POST", "/api/auth/code", map[string]any{"phone": phone, "purpose": "register"}, nil); r.code != 200 {
+			return r.code
+		}
+		return e.do(j, "POST", "/api/auth/register", map[string]any{"phone": phone, "code": "000000", "agreement_ids": []string{e.ua, e.pv}}, nil).code
+	}
+	results := make(chan int, 4)
+	for range 4 {
+		go func() { results <- register() }()
+	}
+	counts := map[int]int{}
+	for range 4 {
+		counts[<-results]++
+	}
+	if counts[201] != 2 || counts[429] != 2 {
+		t.Fatalf("并发注册 %v", counts)
+	}
+	var n int
+	if err := e.d.DB.QueryRow(e.ctx, `SELECT count(*) FROM engine_sync_tasks WHERE kind='user.create'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("创建账号任务 %d err=%v", n, err)
+	}
+	e.ip = "2001:db8:1::1"
+	if got := register(); got != 201 {
+		t.Fatalf("其他地址 %d", got)
+	}
+	e.setSetting("reg_per_ip", "0")
+	for range 2 {
+		if got := register(); got != 201 {
+			t.Fatalf("关闭上限 %d", got)
+		}
+	}
+}

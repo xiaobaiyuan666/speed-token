@@ -15,7 +15,7 @@ import PayoutTab from './Settlements/PayoutTab.vue'
 
 // 地址栏 ?tab= 进对应页签，页签里再读 ?sub=（结算申请子页签）、?status=（对账单、收款账户的状态筛选）；切页签时清掉这两个
 const TABS = ['requests', 'statements', 'entries', 'payouts'] as const
-const tab = useQueryTab(TABS, 'requests', { clear: ['sub', 'status', 'id'] })
+const tab = useQueryTab(TABS, 'requests', { clear: ['sub', 'status', 'id', 'request_id'] })
 const reqCount = ref(0)
 const payoutCount = ref(0)
 </script>

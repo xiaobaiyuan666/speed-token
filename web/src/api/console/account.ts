@@ -197,7 +197,7 @@ export interface NotifyItem {
   /** 站内信必发（site_locked） */
   site: boolean
   email: boolean
-  /** 当前没有短信通知渠道，恒为 false */
+  /** 该事件的短信订阅状态，渠道可用性由 sms_available 表示 */
   sms: boolean
   site_locked?: boolean
   sms_available?: boolean
@@ -234,7 +234,7 @@ export const getInvoiceKYCDefault = (opts?: RequestOptions) =>
 export const putInvoiceProfile = (body: Omit<InvoiceProfile, 'kyc_mismatch'>, opts?: RequestOptions) =>
   http.put<InvoiceProfile>('/console/account/invoice-profile', body, opts)
 export const getNotifySettings = (opts?: RequestOptions) => http.get<NotifySettings>('/console/account/notify-settings', opts)
-export const putNotifySettings = (body: { items: Pick<NotifyItem, 'event' | 'email'>[] }, opts?: RequestOptions) =>
+export const putNotifySettings = (body: { items: { event: string; email?: boolean; sms?: boolean }[] }, opts?: RequestOptions) =>
   http.put<NotifySettings>('/console/account/notify-settings', body, opts)
 
 /* ---------------- 对系统自动结论申请人工复核 ---------------- */

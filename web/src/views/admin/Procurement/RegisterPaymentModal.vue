@@ -2,7 +2,7 @@
 /**
  * 登记付款 / 到账（财务）：预付、结清应付、退还保证金是平台付给供应商；退还未用预付、收取保证金、追偿收款是供应商付回平台（第二步加后三类）。
  * 银行流水号、日期必填，凭证上传到 POST /api/admin/files（purpose=payout_voucher）后提交对象键。
- * 单管理员模式下登记即生效（不再有核对确认那一步）；多人模式单笔超过 5 万元（po_payment_review_threshold）的登记进「待复核」。
+ * 单管理员模式下登记即生效（不再有核对确认那一步）；多人模式单笔超过复核线（po_payment_review_threshold）的登记进「待复核」。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -13,7 +13,7 @@ import { useAdminSessionStore } from '@/stores/admin-session'
 import type { AdminUploadedFile } from '@/api/admin/files'
 import { fourEyesText, toastErr } from '../admin2/helpers'
 import AdminUpload from '../admin2/AdminUpload.vue'
-import { PAY_INCOMING, PAY_KIND2, PO_PAYMENT_REVIEW_THRESHOLD } from './labels'
+import { PAY_INCOMING, PAY_KIND2 } from './labels'
 
 const props = defineProps<{ visible: boolean; payment: POPayment | null; payout?: PayoutSnapshot | null }>()
 const emit = defineEmits<{ 'update:visible': [boolean]; done: [POPayment] }>()
@@ -23,8 +23,7 @@ const voucher = ref<AdminUploadedFile[]>([])
 const errors = reactive<Record<string, string>>({})
 const loading = ref(false)
 const session = useAdminSessionStore()
-const isRefund = computed(() => PAY_INCOMING.has(props.payment?.kind ?? ''))
-const needsReview = computed(() => !session.singleAdmin && (props.payment?.amount_micros ?? 0) > PO_PAYMENT_REVIEW_THRESHOLD)
+const isIncoming = computed(() => PAY_INCOMING.has(props.payment?.kind ?? ''))
 
 watch(
   () => props.visible,
@@ -51,7 +50,7 @@ async function onOk() {
       { silent: true },
     )
     emit('done', r)
-    if (r.status !== 'pending_review') Message.success(isRefund.value ? '已登记，到账已生效' : '已登记，付款已生效')
+    if (r.status !== 'pending_review') Message.success(isIncoming.value ? '已登记，到账已生效' : '已登记，付款已生效')
     else Message.success(fourEyesText('已登记，金额超过复核线，待另一名财务复核后生效', '已登记，金额超过复核线，复核通过后生效'))
     return true
   } catch (e) {
@@ -66,9 +65,9 @@ async function onOk() {
 <template>
   <a-modal :mask-closable="false"
     :visible="visible"
-    :title="isRefund ? '登记到账' : '登记付款'"
+    :title="isIncoming ? '登记到账' : '登记付款'"
     :width="560"
-    :ok-text="isRefund ? '确认已到账' : '确认已付款'"
+    :ok-text="isIncoming ? '确认已到账' : '确认已付款'"
     :ok-loading="loading"
     :on-before-ok="onOk"
     unmount-on-close
@@ -81,17 +80,18 @@ async function onOk() {
           <span class="st-num">{{ payment.po_no }}</span> · {{ PAY_KIND2[payment.kind] ?? payment.kind }} 第 {{ payment.batch_no }} 批
         </a-descriptions-item>
         <a-descriptions-item label="金额"><Money :value="payment.amount_micros" /></a-descriptions-item>
-        <a-descriptions-item v-if="!isRefund && payout" label="收款账户">
+        <a-descriptions-item v-if="isIncoming" label="资金方向">供应商 → 平台</a-descriptions-item>
+        <a-descriptions-item v-else-if="payout" label="收款账户">
           {{ payout.holder_name }} · {{ payout.bank_name }} ****{{ payout.account_no_tail }}
           <div class="rp-hint">请在网银按账号尾号核对收款账户。</div>
         </a-descriptions-item>
       </a-descriptions>
-      <a-alert v-if="needsReview" type="warning" class="rp-desc">{{ fourEyesText('单笔超过 ¥50,000 须经其他财务人员复核后生效。', '') }}</a-alert>
+      <a-alert v-if="!session.singleAdmin" class="rp-desc">单笔超过复核线须经其他财务人员复核后生效。</a-alert>
       <a-form layout="vertical" :model="form">
         <a-form-item label="银行流水号" required :validate-status="errors.bank_ref ? 'error' : undefined" :help="errors.bank_ref || undefined">
           <a-input v-model="form.bank_ref" :max-length="128" />
         </a-form-item>
-        <a-form-item :label="isRefund ? '到账日期' : '付款日期'" required :validate-status="errors.paid_on ? 'error' : undefined" :help="errors.paid_on || undefined">
+        <a-form-item :label="isIncoming ? '到账日期' : '付款日期'" required :validate-status="errors.paid_on ? 'error' : undefined" :help="errors.paid_on || undefined">
           <a-date-picker v-model="form.paid_on" value-format="YYYY-MM-DD" style="width: 100%" />
         </a-form-item>
         <a-form-item label="银行回单" required :validate-status="errors.voucher ? 'error' : undefined" :help="errors.voucher || undefined">

@@ -39,7 +39,7 @@ type AutoSummary struct {
 // PausedNeedHumanSQL 是「暂停待复核」的条件（listings 别名 l）：计量、对账暂停一律人工；指纹、附加量暂停只有系统判了例外
 // （listing_auto_retests.human_reason 非空）才进人工。report 的待办用同一条件（直接拼 SQL，不依赖本包）。
 const PausedNeedHumanSQL = `l.status = 6 AND (l.pause_reason IN ('metering', 'reconcile')
-	OR (l.pause_reason IN ('fingerprint', 'overhead') AND EXISTS (SELECT 1 FROM listing_auto_retests t WHERE t.listing_id = l.id AND t.human_reason IS NOT NULL)))`
+	OR (l.pause_reason IN ('fingerprint', 'overhead') AND EXISTS (SELECT 1 FROM listing_auto_retests t WHERE t.listing_id = l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason AND (t.human_reason IS NOT NULL OR t.next_at IS NULL))))`
 
 // GET /api/admin/reviews/auto-summary
 func autoSummary(d *app.Deps) http.Handler {
@@ -338,9 +338,11 @@ func pausedReviews(d *app.Deps) http.Handler {
 func PausedReviews(ctx context.Context, q db.Querier, now time.Time, limit int) ([]PausedReviewDTO, error) {
 	rows, err := q.Query(ctx, `SELECT l.id, l.short_code, a.name, l.model_code, l.seller_id, `+market.AdminSellerNameSQL("l.seller_id")+`,
 		l.pause_reason, l.pause_note, COALESCE(l.paused_at, l.status_changed_at), l.overhead_baseline_tokens, l.overhead_in_tokens, l.overhead_last_tokens, l.overhead_measured_at,
-		(SELECT t.human_reason FROM listing_auto_retests t WHERE t.listing_id = l.id)
+		(SELECT COALESCE(t.human_reason,CASE WHEN t.next_at IS NULL AND t.pause_reason IN ('fingerprint','overhead')
+			THEN '系统已停止自动重测，需复核' END) FROM listing_auto_retests t
+			WHERE t.listing_id=l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason)
 		FROM listings l JOIN assets a ON a.id = l.asset_id WHERE l.status = $1 AND l.pause_reason = ANY($2)
-		ORDER BY COALESCE(l.paused_at, l.status_changed_at) LIMIT $3`, enum.ListingPaused, ReviewPauseReasons, limit)
+		ORDER BY (`+PausedNeedHumanSQL+`) DESC, COALESCE(l.paused_at, l.status_changed_at),l.id LIMIT $3`, enum.ListingPaused, ReviewPauseReasons, limit)
 	if err != nil {
 		return nil, err
 	}

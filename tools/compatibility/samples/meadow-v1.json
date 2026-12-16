@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "provider": "meadow-demo",
+  "model": "stone-chat",
+  "protocol": "chat_completions",
+  "version": "v1",
+  "date": "2026-12-01",
+  "stream": {
+    "format": "sse",
+    "delta": "incremental",
+    "end": "done"
+  },
+  "tools": {
+    "calls": "parallel",
+    "arguments": "json_fragments",
+    "result": "accepted"
+  },
+  "usage": {
+    "placement": "last_event",
+    "fields": "prompt_completion",
+    "cache": "included",
+    "total": "matches"
+  },
+  "errors": {
+    "invalid_status": 400,
+    "limit_status": 429,
+    "limit_shape": "error.code",
+    "retry_after": "seconds",
+    "stream_failure": "error_event"
+  }
+}

@@ -135,3 +135,27 @@ export function modelOptions(all: readonly string[], current: string | null | un
   for (const m of [...all, current ?? '']) if (m && !out.includes(m)) out.push(m)
   return out
 }
+
+/** 分母为零时没有复购比例。拒绝把旧版接口缺失的统计当成零。 */
+export function repeatText(counts?: { paid: number; repeat: number }) {
+  if (!counts?.paid || counts.repeat < 0 || counts.repeat > counts.paid) return '—'
+  return pctOf(Math.round(counts.repeat * 1_000_000 / counts.paid))
+}
+
+interface AnalyticsOffer {
+  listing_id: string
+  asset_id?: string
+  status: string
+  model_code: string
+  asset_name: string
+  short_code: string
+}
+
+/** 详情只让当前在售挂牌进入比价。使用接口返回的资产 ID，地址栏仅定位挂牌。 */
+export function analyticsOffer(row?: AnalyticsOffer) {
+  if (!row || row.status !== 'listed' || !row.short_code) return null
+  return {
+    id: row.listing_id, short: row.short_code, model: row.model_code,
+    name: row.asset_name, asset: row.asset_id, price: null,
+  }
+}

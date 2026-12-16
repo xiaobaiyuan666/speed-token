@@ -354,3 +354,75 @@ func TestHTTPCreateAndList(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
+
+// 两笔同秒、同模型、同价的成交，只对其中一笔裁决部分退款。
+func TestSellerDisputeTradeLink(t *testing.T) {
+	e := setup(t)
+	_, uid, rid := e.Deal(e.seller, e.buyer, 10_000_000, settletest.BJ(2026, 10, 30, 10))
+	e.Exec(`UPDATE usage_records SET base_request_id=$1, litellm_call_id=$2 WHERE id=$3`, rid, rid+".2", uid)
+	e.Post()
+	if _, err := e.d.Create(e.Ctx, e.buyer, CreateInput{RequestIDs: []string{rid, rid + ".2"}, Reason: enum.DisputeOvercharge}); code(err) != "invalid_request" {
+		t.Fatalf("retry alias should not duplicate the dispute item: %v", err)
+	}
+	d, err := e.d.Create(e.Ctx, e.buyer, CreateInput{RequestIDs: []string{rid}, Reason: enum.DisputeOvercharge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(v Viewer, user int64, want int) DTO {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/disputes/"+d.ID, nil)
+		req.SetPathValue("id", d.ID)
+		req = req.WithContext(auth.WithUser(e.Ctx, &auth.Session{SubjectID: user}))
+		rec := httptest.NewRecorder()
+		httpx.Handle(e.d.handleGet(v)).ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("get %d: %s", rec.Code, rec.Body)
+		}
+		var res DTO
+		if want == 200 {
+			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Items) != 1 || res.Items[0].RequestID != rid {
+				t.Fatalf("wrong call %+v", res.Items)
+			}
+		}
+		return res
+	}
+	get(AsSeller, e.other, 404)
+	if get(AsBuyer, e.buyer, 200).Items[0].SellerTrade != nil {
+		t.Fatal("buyer received seller breakdown")
+	}
+	sale := get(AsSeller, e.seller, 200)
+	tr := sale.Items[0].SellerTrade
+	if tr == nil || tr.UsageID != ids.Format(ids.UsageRecord, uid) || int16(tr.Holds)&enum.HoldDispute == 0 || tr.Income != 9_200_000 || tr.Fee != 800_000 || tr.Reversals != 0 || sale.BuyerID != nil || sale.Items[0].EntryID != nil {
+		t.Fatalf("bad seller trade %+v", tr)
+	}
+	if _, err = e.d.Decide(e.Ctx, 5, e.did(d), DecideInput{Decision: "forward", Basis: "核对计费"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.d.Reply(e.Ctx, e.seller, e.did(d), "已核对", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.d.Decide(e.Ctx, 5, e.did(d), DecideInput{Decision: "partial_refund", Basis: "核对成交", EvidenceRefs: []string{"metering_diff"}, RefundAmount: 2_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := get(AsSeller, e.seller, 200).Items[0]
+	tr = item.SellerTrade
+	if item.RefundedMicros != 2_000_000 || tr == nil || tr.Reversals != -1_840_000 || tr.Holds != 0 {
+		t.Fatalf("refund=%d, trade=%+v", item.RefundedMicros, tr)
+	}
+	if e.Int64(`SELECT count(*) FROM settlement_entries WHERE reverses_entry_id=$1`, e.e1) != 0 {
+		t.Fatal("other call reversed")
+	}
+	e.Invariants()
+}
+
+func TestDisputeYuan(t *testing.T) {
+	for micros, want := range map[int64]string{0: "0.00", 1: "0.000001", 4160: "0.00416", 20000: "0.02", 72000: "0.072", 1234567: "1.234567"} {
+		if got := disputeYuan(micros); got != want {
+			t.Errorf("disputeYuan(%d) = %q, want %q", micros, got, want)
+		}
+	}
+}

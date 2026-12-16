@@ -46,6 +46,13 @@ test('/sell/grade?tab=appeals 算「争议与申诉 › 质量申诉」，不带
   assert.deepEqual(titles, ['收到的争议', '认定程序', '质量申诉', '人工复核申请'])
 })
 
+test('成交明细沿用原查询参数并高亮成交与结算，验真仍在质量与等级', () => {
+  const query = { tab: 'logs', from: '2026-12-01', to: '2026-12-15', listing_id: 'lst_1' }
+  assert.equal(sellerMenuOf('/sell/quality', undefined, query), '/sell/statements')
+  assert.equal(sectionOf('/sell/quality', false, query)?.tab.title, '成交明细')
+  assert.equal(sellerMenuOf('/sell/quality', undefined, { tab: 'verify' }), '/sell/quality')
+})
+
 test('卖家资料一栏不再有平台采购', () => {
   const profile = SELLER_SECTIONS.find((s) => s.menu === '/sell/profile')!
   assert.ok(!profile.tabs.some((t) => t.title === '平台采购'))

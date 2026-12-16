@@ -23,12 +23,11 @@ const workbench = useWorkbenchStore()
 
 const isSeller = computed(() => props.workspace === 'seller')
 const activeNav = computed(() => {
-  if (route.path === '/hall' && route.query.view === 'market') return 'market'
   if (route.path === '/pricing') return '/pricing' // 实时价格
   return route.path.startsWith('/hall') ? '/hall' : ''
 })
 /**
- * 工作台切换与「买家端」标签：从没开通过卖出、又不在 /sell 下的用户不显示。
+ * 工作台切换：从没开通过卖出、又不在 /sell 下的用户不显示。
  * 当前工作台是卖家中心时（含从 /sell 进共用页：消息中心、404）照旧显示，保证能切回买家端。
  */
 const showSwitch = computed(() => isSeller.value || showWorkbenchSwitch(session.account, route.path))
@@ -36,7 +35,7 @@ const bellCount = computed(() => (isSeller.value ? session.sellUnread : session.
 const bellLabel = computed(() => (isSeller.value ? '消息中心（卖出类未读）' : '消息中心'))
 const kycNone = computed(() => session.kycLevel === 0)
 const sellerTodos = useSellerTodosStore()
-const showSellTodo = computed(() => isSeller.value && !props.guest && session.sellAccess)
+const showSellTodo = computed(() => isSeller.value && !props.guest && session.sellAccess && sellTodoList.value.length > 0)
 const sellTodoList = computed(() => sellerTodos.data?.todos ?? [])
 const sellTodoUrgent = computed(() => sellTodoList.value.some((t) => t.level === 'danger' || (t.days_left !== undefined && t.days_left <= 3)))
 const sellTodoOpen = ref(false)
@@ -72,6 +71,7 @@ function goMessages() {
 }
 async function onUserMenu(key: string | number | Record<string, unknown> | undefined) {
   if (key === 'account') router.push('/account')
+  if (key === 'invite') router.push('/invite')
   if (key === 'seller-profile') router.push('/sell/profile')
   if (key === 'ws-buyer') switchTo('buyer')
   if (key === 'ws-seller') switchTo('seller')
@@ -92,12 +92,10 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
       <button v-if="mobile && !guest" type="button" class="st-topbar__menu" aria-label="打开菜单" @click="emit('open-menu')"><IconMenu /></button>
       <div class="st-topbar__brand">
         <BrandLogo />
-        <span v-if="!guest && showSwitch" class="st-ws-tag" :class="isSeller ? 'is-seller' : 'is-buyer'">{{ WORKSPACE_LABEL[workspace] }}</span>
       </div>
       <nav v-if="!(mobile && !guest)" class="st-topbar__nav">
-        <router-link :to="{ path: '/hall', query: { view: 'simple' } }" :class="{ active: activeNav === '/hall' }">模型</router-link>
+        <router-link to="/hall" :class="{ active: activeNav === '/hall' }">模型市场</router-link>
         <router-link to="/pricing" :class="{ active: activeNav === '/pricing' }">实时价格</router-link>
-        <router-link :to="{ path: '/hall', query: { view: 'market' } }" :class="{ active: activeNav === 'market' }">市场</router-link>
         <!-- 触屏没有悬停，点击也能打开 -->
         <a-dropdown :trigger="['hover', 'click']" position="bl" @select="onHelp">
           <button type="button" class="st-topbar__help" :class="{ active: helpActive }" aria-haspopup="menu">帮助<IconDown class="st-topbar__help-icon" /></button>
@@ -113,7 +111,7 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
 
     <div v-if="guest" class="st-topbar__right">
       <a-button type="text" class="st-topbar__text-btn" @click="router.push({ path: '/login', query: { redirect: route.fullPath } })">登录</a-button>
-      <a-button type="primary" @click="router.push('/register')">注册</a-button>
+      <a-button type="primary" @click="router.push(route.path === '/hall' ? { path: '/register', query: { redirect: route.fullPath } } : '/register')">注册</a-button>
     </div>
 
     <div v-else class="st-topbar__right">
@@ -144,20 +142,21 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
       </div>
       <div v-else class="st-balance" :class="{ 'is-debt': session.inArrears }">
         <template v-if="session.inArrears">已欠费<span class="st-balance__detail">，充值后恢复调用</span></template>
-        <template v-else><span class="st-balance__detail">{{ money.label }} </span><Money :value="session.balance" /></template>
+        <router-link v-else class="st-balance__wallet" to="/wallet" title="查看钱包">
+          <span class="st-balance__detail">{{ money.label }} </span><Money :value="session.balance" />
+        </router-link>
         <!-- 退款等待在途结算时暂停调用。 -->
         <a-tooltip v-if="refundSettling" content="退款等待在途结算，期间 Key 暂停调用、余额暂不可用" position="bottom">
           <span class="st-balance__refund">退款中</span>
         </a-tooltip>
-        <button type="button" class="st-balance__recharge" @click="goRecharge">充值</button>
+        <button v-if="session.inArrears" type="button" class="st-balance__recharge" @click="goRecharge">充值</button>
       </div>
       <a-trigger v-if="showSellTodo" v-model:popup-visible="sellTodoOpen" trigger="click" position="br" :popup-translate="[0, 8]">
         <button type="button" class="st-sell-todo" :aria-label="`待办 ${sellTodoList.length}`">
-          待办<span v-if="sellTodoList.length" class="st-sell-todo__n" :class="{ 'is-urgent': sellTodoUrgent }">{{ sellTodoList.length }}</span>
+          待办<span class="st-sell-todo__n" :class="{ 'is-urgent': sellTodoUrgent }">{{ sellTodoList.length }}</span>
         </button>
         <template #content>
           <div class="st-sell-todo__pop">
-            <div v-if="!sellTodoList.length" class="st-sell-todo__empty">暂无待办</div>
             <a v-for="t in sellTodoList" :key="t.type" class="st-sell-todo__item" :class="{ 'is-urgent': t.level === 'danger' }" @click="openSellTodo(t.target)">
               {{ sellerTodoText(t) }}
             </a>
@@ -173,12 +172,12 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
         </a-badge>
       </a-tooltip>
       <a-dropdown trigger="click" position="br" @select="onUserMenu">
-        <div class="st-user">
+        <button type="button" class="st-user" aria-label="账号菜单" aria-haspopup="menu">
           <a-avatar :size="mobile ? 29 : 35" :image-url="session.account?.avatar_url ?? undefined">{{ session.nickname.slice(0, 1) }}</a-avatar>
           <span class="st-user__name">{{ session.nickname }}</span>
           <span class="st-user__kyc" :class="{ 'is-none': kycNone }">{{ session.kycMark }}</span>
           <IconDown />
-        </div>
+        </button>
         <template #content>
           <template v-if="mobile">
             <div class="st-user__pop-head">{{ session.nickname }} · {{ session.kycMark }}</div>
@@ -190,6 +189,7 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
           <!-- 从没开通过卖出的买家：卖出入口放这里，进 /sell 开通引导 -->
           <a-doption v-if="!showSwitch" value="open-sell">开通卖家中心</a-doption>
           <a-doption value="account">账号</a-doption>
+          <a-doption v-if="!isSeller" value="invite">邀请好友</a-doption>
           <!-- 手机宽度顶栏不显示导航：帮助入口放头像菜单 -->
           <template v-if="mobile">
             <a-doption value="help-billing">计费细则</a-doption>
@@ -208,13 +208,12 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
 .st-sell-todo__n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-primary); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
 .st-sell-todo__n.is-urgent { background: var(--st-danger, #f53f3f); }
 .st-sell-todo__pop { width: min(340px, calc(100vw - 24px)); max-height: 70vh; overflow-y: auto; padding: 8px 0; background: var(--st-bg-card); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .12); }
-.st-sell-todo__empty { padding: 16px; text-align: center; color: var(--st-text-3); font-size: 13px; }
 .st-sell-todo__item { display: block; padding: 8px 16px; color: var(--st-text-1); font-size: 13px; cursor: pointer; }
 .st-sell-todo__item:hover { background: var(--st-bg-page); }
 .st-sell-todo__item.is-urgent { color: var(--st-danger, #f53f3f); }
 .st-sell-todo__all { display: block; padding: 8px 16px 4px; border-top: 1px solid var(--st-table-line); font-size: 12px; color: var(--st-primary); cursor: pointer; }
 .st-topbar__brand { display: flex; align-items: center; gap: 10px; }
-.st-ws-tag.is-seller { border-color: var(--st-primary-fill); background: var(--st-primary-fill); }
+button.st-user { border: 0; padding: 0; background: none; color: inherit; font: inherit; }
 .st-topbar__nav { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .st-topbar__nav::-webkit-scrollbar { display: none; }
 .st-topbar__nav a, .st-topbar__help {
@@ -268,6 +267,8 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
   font-size: 13px;
   color: var(--st-topbar-text);
 }
+.st-balance__wallet { display: inline-flex; gap: 5px; align-items: center; color: inherit; text-decoration: none; line-height: 28px; }
+.st-balance__wallet:hover { text-decoration: underline; }
 .st-balance.is-debt { background: var(--st-danger); }
 .st-balance__recharge { color: #93c9ff; background: none; cursor: pointer; border: none; padding: 0; font: inherit; text-decoration: none; }
 .st-balance__recharge:hover { text-decoration: underline; }
@@ -276,7 +277,7 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
 .st-user__kyc.is-none { background: rgba(255, 255, 255, .12); color: var(--st-topbar-text-2); }
 /* 平板仍展示导航和工作台切换，避免卖家余额和待办挤掉左侧入口。 */
 @media (max-width: 1199px) {
-  .st-ws-tag, .st-user__name, .st-balance__detail { display: none; }
+  .st-user__name, .st-balance__detail { display: none; }
   .st-topbar__nav a, .st-topbar__help { padding: 0 7px; font-size: 13px; }
   .st-user__kyc { display: none; }
 }

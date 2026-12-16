@@ -2,12 +2,43 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestResponseIDs(t *testing.T) {
+	for _, prefix := range []string{"chatcmpl-mock-", "msg_mock_", "resp_mock_", "emb-mock-", "rerank-mock-"} {
+		id := respID(nil, prefix)
+		if !strings.HasPrefix(id, prefix) || len(id) < len(prefix)+20 || respID(nil, prefix) == id {
+			t.Fatalf("expected independent response IDs with prefix %s", prefix)
+		}
+		if fixed := respID(flags("mock+fixedid"), prefix); fixed != prefix+"fixed-0001" {
+			t.Fatalf("fixed-ID drill changed: %s", fixed)
+		}
+	}
+}
+
+func TestTenMinuteMarker(t *testing.T) {
+	// 只读第一片即断开，避免单测等待 10 分钟。首片按字符切分，普通流仍按原长度切分。
+	for _, tc := range []struct{ prefix, want string }{
+		{"ST-DRILL-600S ", pieces(answer, 1)[0]},
+		{"", pieces(answer, 6)[0]},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(
+			`{"model":"mock-gpt-4o","stream":true,"messages":[{"role":"user","content":"`+tc.prefix+`演练"}]}`))
+		cancel()
+		w := httptest.NewRecorder()
+		chat(w, req.WithContext(ctx))
+		if !strings.Contains(w.Body.String(), `"content":"`+tc.want+`"`) || strings.Contains(w.Body.String(), "[DONE]") {
+			t.Fatalf("prefix %q: %s", tc.prefix, w.Body)
+		}
+	}
+}
 
 func TestRecall(t *testing.T) {
 	filler := strings.Repeat("The archive contains routine notes about weather, shipping schedules, inventory counts and meeting times. ", 200)

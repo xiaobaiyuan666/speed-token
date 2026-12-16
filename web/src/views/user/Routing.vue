@@ -4,9 +4,9 @@
  * 开头一句「默认智能路由，什么都不用设」；「只用官方直连挂牌」留在最上面（与中转隐私披露配套）；
  * 指定挂牌、自定义路由说明、只用自营、附加提示词、开发者用法收进「高级」折叠。只用自营或允许附加提示词已打开（非默认）、或地址带 ?adv=1（错误改法链接）时自动展开。
  * 接口：GET/PUT /api/console/buy/routing（部分更新：route_source any / official_only；self_only；allow_overhead）。
- * 「路由偏好」卡片（排除卖家、单价上限、排序、只用不留存 / 不训练；账号级，Key 级在「自定义路由」抽屉里逐项覆盖），草稿编辑、点保存才提交。
+ * 「路由偏好」卡片（卖家名单、单价上限、排序、只用不留存 / 不训练；账号级，Key 级在「自定义路由」抽屉里逐项覆盖），草稿编辑、点保存才提交。
  * 改版：页面名「路由配置」；上面三张路由方式卡片（智能均衡 / 低价优先 / 稳定优先，点选即保存）
- * 与「折扣上限」卡片（按厂商「最高 N 折」，编辑后保存）；其余全部收进默认收起的「高级设置」（只用官方直连、排除卖家、单价上限、
+ * 与「折扣上限」卡片（按厂商「最高 N 折」，编辑后保存）；其余全部收进默认收起的「高级设置」（只用官方直连、卖家名单、单价上限、
  * 按指标排序、数据政策、自营、附加提示词、指定挂牌说明），收起时标题右侧一行摘要列出非默认项。
  * 排序是 ttft / throughput（高级设置中的排序）时三张卡片都不高亮，卡片下方一句说明。
  */
@@ -319,7 +319,7 @@ function beforeChange(next: string | number | boolean): Promise<boolean> {
         <a-collapse-item key="adv">
           <template #header>
             <span class="rt__adv-title">高级设置</span>
-            <span class="rt__adv-sub">只用官方直连、排除卖家、单价上限、数据政策、自营、附加提示词</span>
+            <span class="rt__adv-sub">只用官方直连、卖家名单、单价上限、数据政策、自营、附加提示词</span>
           </template>
           <template #extra>
             <span v-if="advSummary" class="rt__adv-on">{{ advSummary }}</span>

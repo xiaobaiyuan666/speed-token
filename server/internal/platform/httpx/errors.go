@@ -55,6 +55,7 @@ const (
 	CodePasswordChangeRequired Code = "password_change_required"
 	CodeNotFound               Code = "not_found"            // 404 资源或路径不存在
 	CodeMethodNotAllowed       Code = "method_not_allowed"   // 405
+	CodeQuoteChanged           Code = "quote_changed"        // 409 指定挂牌当前的价格版本已不匹配
 	CodeConflict               Code = "conflict"             // 409 状态冲突（如有进行中的结算申请时停用收款账户）
 	CodeIdempotencyConflict    Code = "idempotency_conflict" // 409 同一 Idempotency-Key 的请求体不同
 	CodeTooManyRequests        Code = "too_many_requests"    // 429 控制台接口限频（如验证码发送过于频繁）
@@ -73,7 +74,7 @@ var defaultStatus = map[Code]int{
 	CodeNoOfficialListing: 503, CodeNoNativeListing: 503, CodeNoCleanListing: 503, CodeNoAvailableChannel: 503,
 	CodeKYCRequired: 403, CodeSellerAgreementRequired: 403, CodeIndividualSettlementDisabled: 403, CodeOverheadNotMeasured: 409,
 	CodeSensitiveConsentRequired: 403, CodeUnauthorized: 401, CodeForbidden: 403, CodeCSRFFailed: 403, CodeNotFound: 404, CodeMethodNotAllowed: 405,
-	CodeConflict: 409, CodeIdempotencyConflict: 409, CodeTooManyRequests: 429, CodeInternal: 500,
+	CodeQuoteChanged: 409, CodeConflict: 409, CodeIdempotencyConflict: 409, CodeTooManyRequests: 429, CodeInternal: 500,
 	CodeNotImplemented: 501, CodeUnavailable: 503, CodeIPNotAllowed: 403, CodePasswordChangeRequired: 403,
 	CodeContentBlocked: 400, CodeContentCheckUnavailable: 503, CodeSMSUnavailable: 503,
 }

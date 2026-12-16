@@ -14,6 +14,7 @@
 package report
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -29,10 +30,30 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 
 	r.Console("GET /api/console/hall/overview", httpx.Handle(h.overview))
 	r.Console("GET /api/console/buy/usage", httpx.Handle(h.buyUsage))
+	r.Console("GET /api/console/buy/usage/compare", httpx.Handle(h.buyUsageCompare))
+	r.Console("GET /api/console/buy/usage/alternatives", httpx.Handle(h.buyAlternatives))
+	registerBuyerQuotes(r, h)
+	r.Public("GET /api/market/models/{code}/delivery", httpx.Handle(h.quoteDelivery))
+	r.Console("GET /api/console/sell/listings/{id}/delivery", httpx.Handle(h.sellerListingDelivery))
+	r.Console("GET /api/console/sell/listings/{id}/retry-origins", httpx.Handle(h.sellerRetryOrigins))
 	r.Console("GET /api/console/sell/quality", httpx.Handle(h.sellQuality))
+	r.Console("GET /api/console/sell/returns", httpx.Handle(h.sellerReturns))
 	r.Console("GET /api/console/sell/revenue", httpx.Handle(h.sellRevenue))
 
 	r.Admin("GET /api/admin/overview", app.AnyStaff, httpx.Handle(h.adminOverview))
+	r.Admin("GET /api/admin/market-supply", app.Operator, httpx.Handle(h.adminMarketSupply))
+	r.Admin("GET /api/admin/market-supply/watch-outcomes", app.Operator, httpx.Handle(h.adminWatchOutcomes))
+	r.Admin("GET /api/admin/market-supply/demands", app.Operator, httpx.Handle(h.adminDemandMatches))
+	r.Admin("GET /api/admin/market-supply/returns", app.Operator, httpx.Handle(h.adminMarketReturns))
+	r.Admin("GET /api/admin/market-supply/listing-delivery", app.Operator, httpx.Handle(h.adminListingDelivery))
+	r.Admin("GET /api/admin/market-supply/retry-origins", app.Operator, httpx.Handle(h.adminRetryOrigins))
+	r.Admin("GET /api/admin/market-supply/delivery", app.Operator, httpx.Handle(h.adminMarketDelivery))
+	r.Admin("GET /api/admin/overview/sellers", app.AnyStaff, httpx.Handle(h.adminTradeSellers))
+	r.Admin("GET /api/admin/overview/trades", app.Finance, httpx.Handle(h.adminTradeCalls))
+	r.Admin("GET /api/admin/overview/market-cash", app.Finance, httpx.Handle(h.adminMarketCash))
+	r.Admin("GET /api/admin/overview/purchase-costs", app.Finance, httpx.Handle(h.adminPurchaseCosts))
+	r.Admin("GET /api/admin/gift-flow", app.Finance, httpx.Handle(h.adminGiftFlow))
+	r.Admin("GET /api/admin/gift-flow/review", app.Finance, httpx.Handle(h.adminGiftReview))
 	r.Admin("GET /api/admin/funnel", app.AnyStaff, httpx.Handle(h.adminFunnel)) // 转化漏斗
 	r.Admin("GET /api/admin/todos", app.AnyStaff, httpx.Handle(h.adminTodosOnly))
 	r.Admin("GET /api/admin/todos/approvals", app.AnyStaff, httpx.Handle(h.adminApprovals))
@@ -53,6 +74,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 func Jobs(d *app.Deps) []app.Job {
 	ru := &Rollup{DB: d.DB, Clock: d.Clock}
 	return []app.Job{
+		{Name: "report.repeat_alerts", Proc: app.ProcWorker, Every: 5 * time.Minute, Run: func(ctx context.Context) error { return RunRepeatAlerts(ctx, d) }, Doc: "按个人订阅发送复购报价缺货、恢复或调价站内信"},
 		{Name: "report.hourly", Proc: app.ProcWorker, Every: 5 * time.Minute, Run: ru.Hourly, Doc: "usage_records → usage_hourly（重算最近 3 小时）"},
 		{Name: "report.daily", Proc: app.ProcWorker, Every: time.Hour, Run: ru.Daily, Doc: "usage_hourly → usage_daily（北京时间自然日；先重算最近 26 小时的小时桶）"},
 		{Name: "report.staff_notify", Proc: app.ProcWorker, Every: time.Minute, Run: (&staffNotifier{h: &handlers{d: d}}).Run,

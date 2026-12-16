@@ -126,7 +126,9 @@ type ListingDTO struct {
 	DataPolicyUpdatedAt   *time.Time         `json:"data_policy_updated_at"`
 	ListedAt              *time.Time         `json:"listed_at"`
 	// AutoRetest：暂停中挂牌的系统自动重测进度（卖家「我的卖出」写明下一次重测、预算停测、下架时间）；未暂停为 null
-	AutoRetest *verification.AutoRetestStatus `json:"auto_retest"`
+	AutoRetest     *verification.AutoRetestStatus `json:"auto_retest"`
+	RecoveryTask   *recoveryTask                  `json:"recovery_task,omitempty"`
+	RecoveryResult *recoveryResult                `json:"recovery_result,omitempty"`
 	// 能力声明与核实结果（capabilities）；目录模型类型（model_kind，收尾：向量、重排挂牌显示类型标签、输出价「不计费」）
 	capsDTO
 	StatusChangedAt time.Time `json:"status_changed_at"`
@@ -352,6 +354,11 @@ func loadAssetDetail(ctx context.Context, d *app.Deps, assetID, sellerID int64, 
 	dtos, err := buildListingDTOs(ctx, d, ls, names) // 批量组装
 	if err != nil {
 		return nil, err
+	}
+	if !admin && sellerID != 0 {
+		if err := fillRecovery(ctx, d, ls, dtos, sellerID); err != nil {
+			return nil, err
+		}
 	}
 	o.Listings = append([]ListingDTO{}, dtos...)
 	return &o, nil

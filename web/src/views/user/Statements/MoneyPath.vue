@@ -1,9 +1,6 @@
 <script setup lang="ts">
 /**
- * 「收入进度」：卖家的钱按「成交 → 待结算 → 可用 → 已到账」一条线讲清楚，
- * 代替原来并列的 5 张卡（待结算 / 可用 / 结算处理中 / 累计已结算 / 累计转入余额）。数字一个不少：
- *   待结算（观察期内，含验真补偿）；可用；已到账 = 累计已结算 + 累计转入余额，分开写；
- *   结算处理中（已申请、平台审核或付款中）挂在「已到账」下面一小行，有才显示。
+ * 收入进度按成交、待结算、可用、去向展示。转入平台余额与结算到银行分别累计。
  * 标签一律用正式术语，通俗解释放在下方小字和 <Term> 悬停里。
  * full：收入页用（按钮在本组件里，emit 出去由页面打开弹窗）；compact：卖家概览卡片用（只放待结算、可用和按钮）。
  * 个人卖家（individual）：只给「转入余额」，并说明改企业实名可结算到银行。
@@ -21,7 +18,7 @@ export interface PathBalances {
   probe_pending_micros?: number
 }
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     balances: PathBalances | null
     holdDays: number | null
@@ -37,9 +34,7 @@ const props = withDefaults(
   }>(),
   { individual: false, transferBlocked: '', requestBlocked: '', compact: false, activeRequestNo: '', activeRequestCount: 0, selfOperated: false },
 )
-const emit = defineEmits<{ transfer: []; request: []; requests: [] }>()
-
-const got = () => (props.balances ? props.balances.settled_micros + props.balances.transferred_micros : null)
+const emit = defineEmits<{ transfer: []; request: []; requests: []; transfers: [] }>()
 </script>
 
 <template>
@@ -81,10 +76,17 @@ const got = () => (props.balances ? props.balances.settled_micros + props.balanc
     <template v-if="!compact">
       <icon-arrow-right class="mp__arrow" />
       <div class="mp__step">
-        <div class="mp__label">已到账</div>
-        <div class="mp__value"><Money :value="got()" /></div>
+        <div class="mp__label">累计去向</div>
+        <div v-if="(!individual && !selfOperated) || balances?.settled_micros" class="mp__destination">
+          <a-link @click="emit('requests')">结算到银行</a-link>
+          <Money :value="balances?.settled_micros ?? null" />
+        </div>
+        <div class="mp__destination">
+          <a-link @click="emit('transfers')">转入平台余额</a-link>
+          <Money :value="balances?.transferred_micros ?? null" />
+        </div>
         <div class="mp__hint">
-          结算到银行 <Money :value="balances?.settled_micros ?? null" /> · <Term k="转入余额" /> <Money :value="balances?.transferred_micros ?? null" />
+          转入余额后仅限站内消费，不可再结算。
           <template v-if="(balances?.requested_micros ?? 0) > 0 || activeRequestCount > 0">
             <br /><a-link class="mp__link" @click="emit('requests')"
               ><Term k="结算处理中" /> <Money :value="balances?.requested_micros ?? 0" /><template v-if="activeRequestNo">
@@ -99,6 +101,8 @@ const got = () => (props.balances ? props.balances.settled_micros + props.balanc
 </template>
 
 <style scoped>
+.mp__destination { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
+.mp__destination :deep(.arco-link) { padding: 0; font-size: 13px; }
 .mp { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
 .mp__step {
   flex: 1 1 180px; min-width: 0; padding: 12px 14px; border: 1px solid var(--st-table-line); border-radius: var(--st-radius-card);

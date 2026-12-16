@@ -550,7 +550,8 @@ func shortCode(ctx context.Context, q db.Querier) (string, error) {
 
 // PUT /api/console/sell/assets/{id}/listings：第二步。勾选模型、填四项挂牌价、声明限速；服务端校验价格上下限。
 // 也用于给已有资产添加模型：新增行从 DRAFT 开始，已有的在审、在售挂牌不受影响（请求里带上它们且不改动即可，改动返回 409）。
-// 草稿（从未提交过）的挂牌不在请求里的视为取消勾选，删除；已驳回、已下架的行被带上即「修改」，回到草稿。
+// PUT 全量保存时，未勾选的初始草稿会删除。PATCH 从市场机会局部保存，保留其他草稿。
+// 使用独立方法，避免旧服务忽略增量参数后意外按全量保存。
 func putListings(d *app.Deps) http.Handler {
 	return httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		ctx := r.Context()
@@ -573,7 +574,7 @@ func putListings(d *app.Deps) http.Handler {
 		defRPM := settingInt(ctx, d.Settings, settings.DefaultListingRPM, 60)
 		defTPM := settingInt(ctx, d.Settings, settings.DefaultListingTPM, 200_000)
 		err = db.InTx(ctx, d.DB, func(tx pgx.Tx) error {
-			return putListingsTx(ctx, tx, aid, uid, req.Listings, defRPM, defTPM, now)
+			return saveListingsTx(ctx, tx, aid, uid, req.Listings, defRPM, defTPM, now, r.Method == http.MethodPatch)
 		})
 		if err != nil {
 			return err
@@ -587,8 +588,12 @@ func putListings(d *app.Deps) http.Handler {
 	})
 }
 
-// putListingsTx 是第二步的事务体（PUT /assets/{id}/listings 与导入上游平台的提交共用；规则见 putListings）。
+// 上游平台导入保持全量保存。
 func putListingsTx(ctx context.Context, tx pgx.Tx, aid, uid int64, rows []listingRow, defRPM, defTPM int64, now time.Time) error {
+	return saveListingsTx(ctx, tx, aid, uid, rows, defRPM, defTPM, now, false)
+}
+
+func saveListingsTx(ctx context.Context, tx pgx.Tx, aid, uid int64, rows []listingRow, defRPM, defTPM int64, now time.Time, preserveDrafts bool) error {
 	a, err := GetAsset(ctx, tx, aid, true)
 	if err != nil || a.SellerID != uid {
 		return httpx.NotFound("资产不存在")
@@ -734,7 +739,16 @@ func putListingsTx(ctx context.Context, tx pgx.Tx, aid, uid int64, rows []listin
 			}
 		}
 	}
-	// 从未提交过的草稿挂牌不在请求里 → 取消勾选，删除
+	if !preserveDrafts {
+		if err := discardUncheckedDrafts(ctx, tx, aid, seen); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE assets SET updated_at = $2 WHERE id = $1`, aid, now)
+	return err
+}
+
+func discardUncheckedDrafts(ctx context.Context, tx pgx.Tx, aid int64, seen map[string]bool) error {
 	drafts, err := tx.Query(ctx, `SELECT l.id, l.model_code FROM listings l WHERE l.asset_id = $1 AND l.status = $2
 		AND NOT EXISTS (SELECT 1 FROM listing_reviews rv WHERE rv.listing_id = l.id)`, aid, enum.ListingDraft)
 	if err != nil {
@@ -770,8 +784,7 @@ func putListingsTx(ctx context.Context, tx pgx.Tx, aid, uid int64, rows []listin
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE assets SET updated_at = $2 WHERE id = $1`, aid, now)
-	return err
+	return nil
 }
 
 // ---- 第三步：提交并开始自动验真 ----

@@ -293,6 +293,9 @@ func (s *Service) livenessOne(ctx context.Context, listingID int64) error {
 	if err != nil {
 		return err
 	}
+	if l.Status != enum.ListingListed {
+		return nil
+	}
 	// 探活在 okPrompt 与 V17 的短提示词之间轮换（按挂牌与时间段错开），每次的「上游 − 平台计数」记进 overhead_observed，
 	// 由 overhead_stats 汇总进附加量分布（只更新 min / 中位数，上限仍由验真按「明显变大」规则管）
 	prompt := livenessPrompt(listingID + s.now().Unix()/max(s.params(ctx).LivenessMinutes*60, 60))
@@ -322,7 +325,7 @@ func (s *Service) livenessOne(ctx context.Context, listingID int64) error {
 	if embedKind(l.ModelKind) {
 		observed = nil // 向量、重排没有提示词，不进附加量分布
 	}
-	if err := insertProbeCall(ctx, s.DB, probeCall{ListingID: l.ID, SellerID: l.SellerID, Purpose: PurposeLiveness, Check: CheckLiveness,
+	if err := insertProbeCall(ctx, s.DB, probeCall{LivenessEpoch: &l.StatusChangedAt, ListingID: l.ID, SellerID: l.SellerID, Purpose: PurposeLiveness, Check: CheckLiveness,
 		ViaEngine: true, Res: res, PriceID: l.PriceID, Cost: cost, Settle: true, OverheadTokens: adj, OverheadObserved: observed}); err != nil {
 		return err
 	}
@@ -335,8 +338,10 @@ func (s *Service) livenessOne(ctx context.Context, listingID int64) error {
 	} else {
 		var fails int
 		if err := s.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT success) FROM (
-			SELECT success FROM verification_probe_calls WHERE listing_id = $1 AND purpose = $2 ORDER BY created_at DESC LIMIT 3) t
-			HAVING count(*) = 3`, l.ID, PurposeLiveness).Scan(&fails); err != nil && !db.IsNoRows(err) {
+			SELECT success FROM verification_probe_calls WHERE listing_id = $1 AND purpose = $2
+			AND (liveness_epoch=$3 OR (liveness_epoch IS NULL AND created_at >= $3))
+			ORDER BY created_at DESC,id DESC LIMIT 3) t
+			HAVING count(*) = 3`, l.ID, PurposeLiveness, l.StatusChangedAt).Scan(&fails); err != nil && !db.IsNoRows(err) {
 			return err
 		}
 		if fails == 3 {
@@ -348,6 +353,13 @@ func (s *Service) livenessOne(ctx context.Context, listingID int64) error {
 	}
 	paused := false
 	err = db.InTx(ctx, s.DB, func(tx pgx.Tx) error {
+		// 旧探活的用量照常入账，但不能跨过暂停、恢复或换凭据后再次停用挂牌。
+		var current bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM listings l JOIN assets a ON a.id=l.asset_id
+			WHERE l.id=$1 AND l.status=$2 AND l.status_changed_at=$3 AND a.current_version_id IS NOT DISTINCT FROM $4::bigint FOR UPDATE OF l)`,
+			l.ID, enum.ListingListed, l.StatusChangedAt, l.AssetVersionID).Scan(&current); err != nil || !current {
+			return err
+		}
 		h := currentHooks()
 		ok, err := h.PauseListing(ctx, tx, l.ID, reason)
 		if err != nil || !ok {
@@ -359,7 +371,7 @@ func (s *Service) livenessOne(ctx context.Context, listingID int64) error {
 			return err
 		}
 		return h.Notify(ctx, tx, Notice{UserID: l.SellerID, Event: "listing_paused", Title: "挂牌已被系统暂停",
-			Body: "挂牌 " + l.PublicID() + " 连通性检查失败（" + ReasonText(res.Reason) + "），已暂停接单。修复后请申请重新验真。"})
+			Body: "挂牌 " + l.PublicID() + " 连通性检查失败（" + ReasonText(res.Reason) + "），已暂停接单。请在「我的挂牌」查看恢复方式和进度。"})
 	})
 	if err == nil && paused {
 		s.refreshMarket(ctx, l.ModelCode)

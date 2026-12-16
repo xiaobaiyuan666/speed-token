@@ -34,7 +34,7 @@ import (
 //	OPEN / SELLER_REPLY / ARBITRATING →（买家撤回）WITHDRAWN
 //
 // 发起时对应结算明细打 dispute 暂挂（与观察期届满同一把行锁）；终态解除暂挂，退款类终态经 settlement 生成冲正（reversal_reason = 争议）
-// 并按原支付来源退回买家。超时不自动判任何一方胜：回应期届满只进入待裁决；裁决超期只升级提醒。
+// 并按原支付来源退回买家。回应期届满先进入待裁决，符合 NoReplyDefault 的按证据退款。裁决超期只升级提醒。
 // 裁决后 dispute_appeal_workdays 个工作日内买卖双方各可申请一次超管复核；超管每笔只复核一次，复核只能维持或提高退款（已退的不追回）。
 
 const (
@@ -85,16 +85,17 @@ func AddWorkdays(t time.Time, n int) time.Time {
 
 // Item 是争议包含的一个请求。
 type Item struct {
-	RequestID      string     `json:"request_id"`
-	EntryID        *string    `json:"entry_id,omitempty"`
-	ListingID      *string    `json:"listing_id"`
-	ListingShort   *string    `json:"listing_short_code"`
-	ModelCode      string     `json:"model_code"`
-	AmountMicros   int64      `json:"amount_micros"`
-	RefundedMicros int64      `json:"refunded_micros"`
-	RequestTime    time.Time  `json:"request_time"`
-	EndedAt        *time.Time `json:"ended_at"`
-	Active         bool       `json:"active"`
+	SellerTrade    *SellerTrade `json:"seller_trade,omitempty"`
+	RequestID      string       `json:"request_id"`
+	EntryID        *string      `json:"entry_id,omitempty"`
+	ListingID      *string      `json:"listing_id"`
+	ListingShort   *string      `json:"listing_short_code"`
+	ModelCode      string       `json:"model_code"`
+	AmountMicros   int64        `json:"amount_micros"`
+	RefundedMicros int64        `json:"refunded_micros"`
+	RequestTime    time.Time    `json:"request_time"`
+	EndedAt        *time.Time   `json:"ended_at"`
+	Active         bool         `json:"active"`
 }
 
 // Supplement 是买家的一次补充材料（POST /buy/disputes/{id}/evidence）。
@@ -126,6 +127,7 @@ type DTO struct {
 	SellerReply        *string            `json:"seller_reply"`
 	SellerEvidenceKeys []string           `json:"seller_evidence_keys"`
 	SellerReplyDue     *time.Time         `json:"seller_reply_deadline"`
+	DecisionReminder   *time.Time         `json:"decision_reminder_at,omitempty"` // 只给管理端，超期提醒时间，不是承诺结案时间
 	PlatformEvidence   json.RawMessage    `json:"platform_evidence"`
 	Status             enum.DisputeStatus `json:"status"`
 	DecisionBasis      *string            `json:"decision_basis"`
@@ -243,8 +245,15 @@ func (s *Service) dto(ctx context.Context, q db.Querier, d *row, v Viewer) (*DTO
 		x := ids.Format(ids.Dispute, *d.ResubmitOf)
 		out.ResubmitOf = &x
 	}
-	if v == AsAdmin && len(d.AutoTriage) > 0 {
-		out.AutoTriage = d.AutoTriage
+	if v == AsAdmin {
+		if len(d.AutoTriage) > 0 {
+			out.AutoTriage = d.AutoTriage
+		}
+		// 与 ReplyDeadline 同口径，从提交时间起算。卖家部分退款等买家表态时无需平台裁决。
+		if d.Status == enum.DisputeOpen || (d.Status == enum.DisputeArbitrating && !out.SellerOffer.waitingBuyer()) {
+			at := AddWorkdays(d.CreatedAt, int(s.setting(ctx, keyDecideDays, 5)))
+			out.DecisionReminder = &at
+		}
 	}
 	if len(out.PlatformEvidence) == 0 {
 		out.PlatformEvidence = json.RawMessage(`{}`)
@@ -297,7 +306,7 @@ func (s *Service) dto(ctx context.Context, q db.Querier, d *row, v Viewer) (*DTO
 	if out.Events, err = s.events(ctx, q, d.ID, v); err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT ur.litellm_call_id, i.entry_id, ur.listing_id, ur.model_code, i.amount, i.refunded_amount, ur.request_time,
+	rows, err := q.Query(ctx, `SELECT COALESCE(NULLIF(ur.base_request_id,''), ur.litellm_call_id), i.entry_id, ur.listing_id, ur.model_code, i.amount, i.refunded_amount, ur.request_time,
 		ur.ended_at, i.active, (SELECT l.short_code FROM listings l WHERE l.id = ur.listing_id) FROM dispute_items i JOIN usage_records ur ON ur.id = i.usage_record_id WHERE i.dispute_id = $1 ORDER BY i.id`, d.ID)
 	if err != nil {
 		return nil, err
@@ -400,6 +409,9 @@ func (s *Service) Create(ctx context.Context, buyerID int64, in CreateInput) (*D
 	}
 	seen := map[string]bool{}
 	for _, r := range in.RequestIDs {
+		if strings.TrimSpace(r) == "" {
+			return nil, httpx.BadRequest("请求号不能为空")
+		}
 		if seen[r] {
 			return nil, httpx.BadRequest("request_ids 重复")
 		}
@@ -437,6 +449,7 @@ func (s *Service) Create(ctx context.Context, buyerID int64, in CreateInput) (*D
 		}
 		var items []usage
 		var sellerID int64
+		matched := make(map[int64]bool)
 		for _, rid := range in.RequestIDs {
 			var u usage
 			var inT, outT, cr, cw int64
@@ -445,12 +458,14 @@ func (s *Service) Create(ctx context.Context, buyerID int64, in CreateInput) (*D
 			var ohTokens int64
 			var dur, ttft *int32
 			var stream, disc bool
+			var errorCode string
 			err := tx.QueryRow(ctx, `SELECT id, user_id, seller_id, buyer_cost, billing_state, ended_at, in_tokens, out_tokens, cache_read_tokens,
 				cache_write_tokens, usage_source, upstream_in_tokens, upstream_out_tokens, meter_in, meter_out, meter_state, status_code,
-				duration_ms, ttft_ms, is_stream, client_disconnected, overhead_tokens, overhead_bearer
-				FROM usage_records WHERE litellm_call_id = $1 ORDER BY request_time DESC LIMIT 1`, rid).
+				duration_ms, ttft_ms, is_stream, client_disconnected, coalesce(error_code,''), overhead_tokens, overhead_bearer, COALESCE(NULLIF(base_request_id,''), litellm_call_id)
+				FROM usage_records WHERE user_id = $2 AND (base_request_id = $1 OR litellm_call_id = $1) AND billing_state <> $3
+				ORDER BY (billing_state = $4) DESC, request_time DESC, id DESC LIMIT 1`, rid, buyerID, enum.BillingPlatformPaid, enum.BillingCharged).
 				Scan(&u.id, &u.user, &u.seller, &u.cost, &u.billing, &u.ended, &inT, &outT, &cr, &cw, &usrc, &upIn, &upOut, &mIn, &mOut, &mstate,
-					&status, &dur, &ttft, &stream, &disc, &ohTokens, &ohBearer)
+					&status, &dur, &ttft, &stream, &disc, &errorCode, &ohTokens, &ohBearer, &u.requestID)
 			if db.IsNoRows(err) || (err == nil && u.user != buyerID) {
 				return httpx.NotFound("请求不存在：" + rid)
 			}
@@ -463,7 +478,7 @@ func (s *Service) Create(ctx context.Context, buyerID int64, in CreateInput) (*D
 			if u.seller == nil || *u.seller == buyerID {
 				return httpx.Conflict("该请求不能发起争议：" + rid)
 			}
-			if u.ended == nil || (now.Sub(*u.ended) > window && !resubmit[rid]) {
+			if u.ended == nil || u.ended.After(now) || (!now.Before(u.ended.Add(window)) && !resubmit[rid]) {
 				return httpx.Conflict("超过争议期限：" + rid)
 			}
 			if sellerID == 0 {
@@ -478,10 +493,17 @@ func (s *Service) Create(ctx context.Context, buyerID int64, in CreateInput) (*D
 			if err != nil {
 				return err
 			}
-			u.requestID = rid
-			u.evidence = map[string]any{"request_id": rid, "in_tokens": inT, "out_tokens": outT, "cache_read_tokens": cr, "cache_write_tokens": cw,
+			// 原请求号和重试号可能指向同一笔已计费记录。
+			if matched[u.id] {
+				return httpx.BadRequest("request_ids 重复")
+			}
+			matched[u.id] = true
+			u.evidence = map[string]any{"request_id": u.requestID, "in_tokens": inT, "out_tokens": outT, "cache_read_tokens": cr, "cache_write_tokens": cw,
 				"upstream_in_tokens": upIn, "upstream_out_tokens": upOut, "meter_in": mIn, "meter_out": mOut, "status_code": status,
 				"duration_ms": dur, "ttft_ms": ttft, "is_stream": stream, "client_disconnected": disc, "buyer_cost_micros": u.cost}
+			if signal, _ := (usageMeta{status: status, stream: stream, clientDisconnected: disc, errorCode: errorCode}).deliverySignal(); signal != "" {
+				u.evidence["delivery_signal"] = signal
+			}
 			if usrc != nil {
 				u.evidence["usage_source"] = enum.UsageSource(*usrc).Code()
 			}
@@ -587,6 +609,9 @@ func (s *Service) Withdraw(ctx context.Context, buyerID, id int64) (*DTO, error)
 		}
 		if terminal(d.Status) {
 			return "", httpx.Conflict("争议已结束，不能撤回")
+		}
+		if o := parseOffer(d.SellerOffer); d.Status == enum.DisputeArbitrating && o.waitingBuyer() && s.Clock.Now().After(*o.BuyerDeadline) {
+			return "", httpx.Conflict("部分退款确认期已过，请刷新查看结案进度")
 		}
 		if _, err := tx.Exec(ctx, `UPDATE disputes SET status = $2, buyer_withdrawn_at = $3 WHERE id = $1`, d.ID, enum.DisputeWithdrawn, s.Clock.Now()); err != nil {
 			return "", err
@@ -882,6 +907,12 @@ func (s *Service) applyDecision(ctx context.Context, tx pgx.Tx, d *row, decision
 		}
 		return enum.DisputeRejected, &zero, nil
 	}
+	return s.applyRefund(ctx, tx, d, decision, amount, nil)
+}
+
+// 人工议定部分退款沿用按剩余金额分摊。依据初筛自动退款时只冲正已证明项，
+// 每一项都受原始证明金额和当前剩余可冲正额双重限制。
+func (s *Service) applyRefund(ctx context.Context, tx pgx.Tx, d *row, decision string, amount int64, targets map[int64]int64) (int16, *int64, error) {
 	rows, err := tx.Query(ctx, `SELECT id, entry_id, refunded_amount FROM dispute_items WHERE dispute_id = $1 AND entry_id IS NOT NULL ORDER BY id`, d.ID)
 	if err != nil {
 		return 0, nil, err
@@ -896,6 +927,9 @@ func (s *Service) applyDecision(ctx context.Context, tx pgx.Tx, d *row, decision
 		items = append(items, it)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
 	var total int64
 	for i := range items {
 		if items[i].remaining, err = settlement.RemainingReversible(ctx, tx, items[i].entry); err != nil {
@@ -905,7 +939,23 @@ func (s *Service) applyDecision(ctx context.Context, tx pgx.Tx, d *row, decision
 	}
 	alloc := make([]int64, len(items))
 	status := enum.DisputeFullRefund
-	if decision == "full_refund" {
+	if targets != nil {
+		var planned int64
+		found := 0
+		for i, it := range items {
+			if cap, ok := targets[it.id]; ok {
+				found++
+				alloc[i] = min(it.remaining, cap)
+				planned += alloc[i]
+			}
+		}
+		if found != len(targets) || planned <= 0 || planned > amount {
+			return 0, nil, fmt.Errorf("自动退款明细与证明金额不符")
+		}
+		if planned < total {
+			status = enum.DisputePartialRefund
+		}
+	} else if decision == "full_refund" {
 		for i := range items {
 			alloc[i] = items[i].remaining
 		}
@@ -930,7 +980,7 @@ func (s *Service) applyDecision(ctx context.Context, tx pgx.Tx, d *row, decision
 		}
 		rev, err := s.CreateReversal(ctx, tx, settlement.ReversalInput{EntryID: it.entry, Amount: amt, Reason: enum.ReverseDispute,
 			RefundBuyer: true, Remark: "争议退款 " + d.No})
-		if errors.Is(err, settlement.ErrAlreadyReversed) {
+		if targets == nil && errors.Is(err, settlement.ErrAlreadyReversed) {
 			continue
 		}
 		if err != nil {

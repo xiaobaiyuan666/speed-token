@@ -21,7 +21,8 @@ import { Message, Modal } from '@arco-design/web-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SourceTag from '@/components/SourceTag.vue'
-import Money from '@/components/Money.vue'
+import ListingEstimate from './SellEntry/ListingEstimate.vue'
+import { useMarketTrial } from './SellEntry/useMarketTrial'
 import Term from '@/components/Term.vue'
 import { isApiError } from '@/api/errors'
 import { getSellHint, type SellHint } from '@/api/console/hall'
@@ -35,6 +36,7 @@ import {
   getProbeResult,
   getVerificationProgress,
   putAssetListings,
+  patchAssetListings,
   startProbe,
   submitAsset,
   type ListingDraftRow,
@@ -43,10 +45,11 @@ import {
 } from '@/api/console/sell-quick'
 import type { OverheadBearer, Protocol, ProxyInput, ProxyScheme, ProxyView, SourceTag as SourceTagCode } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
-import { formatNumber, formatPpm } from '@/utils/format'
+import { formatNumber } from '@/utils/format'
 import { OVERHEAD_BEARER_HELP } from '@/utils/overhead'
 import { checkProxyForm, dropsSavedAuth, emptyProxyForm, PROXY_DROP_AUTH_CONFIRM, proxyText, sameAsSaved, toProxyInput, type ProxyForm } from '@/utils/proxy'
 import ProxyFields from './AssetDetail/ProxyFields.vue'
+import { focusOpportunity } from './SellerOverview/opportunities'
 import DataPolicyFields from '@/components/DataPolicyFields.vue'
 import CapsFields from '@/components/CapsFields.vue'
 import { CAPS_HELP, capsToForm, checkCapsForm, declCount, emptyCapsForm, formToDecl, sameDecl, type CapsForm } from '@/utils/caps'
@@ -65,6 +68,13 @@ const router = useRouter()
 const session = useSessionStore()
 const editId = computed(() => (route.params.id ? String(route.params.id) : ''))
 const isEdit = computed(() => !!editId.value)
+// 保存方式与本次载入的表单绑定，防止编辑过程中查询参数变化导致全量覆盖。
+const fromOpportunity = isEdit.value && route.query.source === 'opportunity'
+const trial = useMarketTrial()
+function importPlatform() {
+  const saved = trial.value
+  router.push({ path: '/sell/platforms/import', query: saved ? { model: saved.model, trial: saved.id } : {} })
+}
 
 const DRAFT_KEY = 'st-sell-new-draft'
 const URL_RE = import.meta.env.DEV ? /^https?:\/\/[^\s/]+/i : /^https:\/\/[^\s/]+/i // 开发环境的假上游走 http（后端 ST_DEV_UPSTREAM_HOSTS 白名单）
@@ -493,6 +503,7 @@ const modelOptions = ref<{ value: string; label: string; name: string }[]>([])
 const modelSearch = reactive<Record<string, string>>({})
 /** ?model= 只在第一次进第 2 步时预选（之后卖家删掉那一行不再加回来） */
 let modelPreselected = false
+const opportunityMissing = ref(false)
 const pct = ref(70)
 const advOpen = ref<string[]>([])
 const displayNote = ref('')
@@ -735,7 +746,10 @@ async function enterStep2() {
       const slots = (elig.value?.listing_limit ?? 5) - (elig.value?.listed_count ?? 0)
       if (fresh.length && fresh.length <= slots) for (const r of fresh) Object.assign(r, { checked: true, autoChecked: true })
     }
-    if (want && !modelPreselected) {
+    if (fromOpportunity) {
+      const listing = typeof route.query.listing_id === 'string' ? route.query.listing_id : undefined
+      opportunityMissing.value = !focusOpportunity(list, want, listing)
+    } else if (want && !modelPreselected) {
       modelPreselected = true
       preselectModel(list, want)
     }
@@ -857,6 +871,10 @@ function toggleAll(v: boolean | (string | number | boolean)[]) {
   for (const r of selectable.value) r.checked = !!v
 }
 
+function invalidCachePrice(r: Row) {
+  return !r.noCache && [r.cr, r.cw].some(price => !!price && !PRICE_PATTERN.test(price))
+}
+
 function rowErrors(r: Row): string[] {
   if (!r.checked || r.locked) return []
   const errs: string[] = []
@@ -867,7 +885,7 @@ function rowErrors(r: Row): string[] {
   const c = rowCheck(r)
   if (c.error) errs.push(c.error)
   if (embedRow(r) && r.bearer === 'buyer') errs.push('向量、重排模型没有附加提示词，只能选纯净计费')
-  if (!r.noCache && ((r.cr && !PRICE_PATTERN.test(r.cr)) || (r.cw && !PRICE_PATTERN.test(r.cw)))) errs.push('缓存价最多 4 位小数')
+  if (invalidCachePrice(r)) errs.push('缓存价最多 4 位小数')
   if (!(r.rpm >= 1) || !(r.tpm >= 1)) errs.push('每分钟请求数（RPM）、每分钟 token 数（TPM）必须是正整数')
   const pe = checkPolicyForm(policyOf(r))
   if (pe) errs.push(`数据政策：${pe}`)
@@ -886,15 +904,25 @@ const editableChecked = computed(() => rows.value.filter((r) => r.checked && !r.
 const lockedRows = computed(() => rows.value.filter((r) => r.locked))
 const allErrors = computed(() => editableChecked.value.flatMap((r) => rowErrors(r).map((e) => `${r.model_code || r.upstream_model || '新行'}：${e}`)))
 const noteError = computed(() => checkDisplayNote(displayNote.value))
-const feePpm = computed(() => {
-  for (const r of editableChecked.value) {
-    const h = hintOf(r.model_code)
-    if (h?.fee_rate_ppm !== null && h?.fee_rate_ppm !== undefined) return h.fee_rate_ppm
+const estimatedOffers = computed(() => editableChecked.value.map((r) => {
+  const caps = r.caps && formToDecl(r.caps)
+  const inputOnly = embedRow(r)
+  return {
+    key: JSON.stringify([r.key, r.model_code, r.upstream_model]),
+    name: r.model_code || r.upstream_model || '待定模型',
+    model: r.model_code,
+    input: yuanToMpm(r.in),
+    output: inputOnly ? 0 : yuanToMpm(r.out),
+    cacheRead: r.noCache ? null : yuanToMpm(r.cr),
+    cacheWrite: r.noCache ? null : yuanToMpm(r.cw),
+    context: caps?.context_length,
+    maxOutput: caps?.max_output,
+    invalidPrice: !!rowCheck(r).error || invalidCachePrice(r),
+    inputOnly,
+    buyerOverhead: r.bearer === 'buyer',
+    fee: hintOf(r.model_code)?.fee_rate_ppm ?? elig.value?.service_fee_ppm ?? null,
   }
-  for (const v of Object.values(hints)) if (typeof v === 'object' && v.fee_rate_ppm !== null) return v.fee_rate_ppm
-  return null
-})
-const feeMicros = computed(() => (feePpm.value === null ? null : Math.round((100_000_000 * feePpm.value) / 1_000_000)))
+}))
 const canSubmit = computed(() => canSell.value && !frozen.value && editableChecked.value.length > 0 && !allErrors.value.length && !noteError.value && !saving.value)
 const submitBlock = computed(() => {
   if (!editableChecked.value.length) return '请至少勾选一个模型'
@@ -959,7 +987,8 @@ async function saveCaps(detail: AssetDetail): Promise<void> {
 }
 
 async function saveRows(): Promise<AssetDetail> {
-  const detail = await putAssetListings(assetId.value, payloadRows(), { silent: true })
+  const save = fromOpportunity ? patchAssetListings : putAssetListings
+  const detail = await save(assetId.value, payloadRows(), { silent: true })
   await saveCaps(detail)
   if ((displayNote.value.trim() || '') !== (detail.summary ?? '')) {
     return await patchAsset(assetId.value, { summary: displayNote.value.trim() }, { silent: true })
@@ -1013,7 +1042,7 @@ function confirmSubmit() {
     title: `提交验真：将生成 ${items.length} 个挂牌`,
     content: items
         .map((r) => `${r.model_code}（${r.upstream_model}）：输入 ¥${r.in}${embedRow(r) ? '（只按输入计费）' : ` / 输出 ¥${r.out}`} 每百万 token${rowCheck(r).warn ? '，低于限价下限将转人工审核' : ''}`)
-        .join('\n') + `\n\n提交即表示你按《卖家服务协议》保证：${WARRANTY_TEXT}`,
+        .join('\n') + `\n\n验真与抽检产生的上游费用由你承担。提交即表示你按《卖家服务协议》保证：${WARRANTY_TEXT}`,
     okText: '提交验真',
     modalClass: 'na-confirm',
     onBeforeOk: async () => doSubmit(),
@@ -1024,10 +1053,15 @@ const submittedIds = ref<string[]>([])
 async function doSubmit(): Promise<boolean> {
   saving.value = true
   try {
+    const codes = new Set(editableChecked.value.map((r) => r.model_code))
     const detail = await saveRows()
     asset.value = detail
-    const codes = new Set(editableChecked.value.map((r) => r.model_code))
     const ids = detail.listings.filter((l) => l.status === 'draft' && codes.has(l.model_code)).map((l) => l.id)
+    // 空数组的服务端语义是提交全部草稿，目标发生变化时必须停止。
+    if (!ids.length || ids.length !== codes.size) {
+      Message.warning('所选挂牌状态已变化，请刷新后重新确认')
+      return false
+    }
     const r = await submitAsset(assetId.value, { accept_terms: true, terms_version: elig.value?.agreement_version ?? undefined, listing_ids: ids }, { silent: true })
     submittedIds.value = r.listings.map((x) => x.listing_id)
     submitted.value = true
@@ -1209,7 +1243,8 @@ function cancel() {
 }
 
 const headerDesc = computed(() =>
-  isEdit.value ? '修改草稿或被驳回的挂牌后重新提交验真；已上架资产在这里添加模型。' : '填写接口信息、选择模型并定价，提交后自动验真。',
+  fromOpportunity ? '仅保存勾选的模型，其他草稿将保留。' :
+    isEdit.value ? '修改草稿或被驳回的挂牌后重新提交验真；已上架资产在这里添加模型。' : '填写接口信息、选择模型并定价，提交后自动验真。',
 )
 </script>
 
@@ -1257,11 +1292,17 @@ const headerDesc = computed(() =>
         <!-- ============ 第 1 步 ============ -->
         <div v-if="step === 1" class="na__body st-m-stack">
           <div class="na__form">
+            <a-alert v-if="!isEdit && trial" type="info" class="na__mb">
+              {{ trial.model }} · 已保留 {{ trial.usage.calls }} 次调用的市场试算量，定价时可比较收入和在售报价。
+            </a-alert>
+            <a-alert v-else-if="!isEdit && route.query.trial" type="info" class="na__mb">
+              本页无法恢复这组试算量，可在定价时重新填写。
+            </a-alert>
             <!-- 上游中转平台有多个分组时走导入向导 -->
             <!-- 两条上架路写清区别，导入入口不再只是一行小字 -->
             <a-alert v-if="!isEdit" type="info" class="na__mb na__import-link">
               这里上架单个接口（一个接口地址加一个 Key）。上游是分了多个分组的中转站时，建议改用「导入上游平台」：一次导入多个分组，按上游倍率同步成本，可跟随上游成本自动改价。
-              <template #action><a-button size="mini" @click="router.push('/sell/platforms/import')">导入上游平台</a-button></template>
+              <template #action><a-button size="mini" @click="importPlatform">导入上游平台</a-button></template>
             </a-alert>
             <a-alert v-if="step1Locked" type="info" class="na__mb">该资产已有审核中或在售的挂牌，接入配置不在这里改：请到资产详情使用「更换 Key」「修改配置」。</a-alert>
             <a-form :model="form" layout="horizontal" :label-col-props="{ span: 4 }" :wrapper-col-props="{ span: 20 }" :disabled="frozen || step1Locked">
@@ -1295,7 +1336,7 @@ const headerDesc = computed(() =>
                 </div>
                 <template #extra>检测、验真和买家调用都经这个代理访问上游。更换需要重新填写账号密码。</template>
               </a-form-item>
-              <ProxyFields v-else v-model="proxyForm" :none-label="savedProxy ? '不再使用' : '不使用'">
+              <ProxyFields v-else :model-value="proxyForm" @update:model-value="Object.assign(proxyForm, $event)" :none-label="savedProxy ? '不再使用' : '不使用'">
                 <template #extra>
                   可选。直挂官方 Key、或上游只允许境外 / 指定 IP 访问时，填你自己的代理；不填则经平台出口访问上游。
                   <a-link v-if="savedProxy" @click="cancelProxyEdit">取消更换</a-link>
@@ -1381,8 +1422,9 @@ const headerDesc = computed(() =>
         </div>
 
         <!-- ============ 第 2 步 ============ -->
-        <div v-else-if="step === 2" class="na__body st-m-stack">
+        <div v-else-if="step === 2" class="na__body na__pricing st-m-stack">
           <div class="na__form na__form--wide">
+            <a-alert v-if="opportunityMissing" class="na__mb" type="warning">未找到可编辑的目标模型，已取消预选。请核对最新检测结果和挂牌状态。</a-alert>
             <div class="na__bar">
               <span class="na__unit">选择要卖的模型（单位：¥ / 百万 token，最多 4 位小数）</span>
               <a-space wrap>
@@ -1398,10 +1440,10 @@ const headerDesc = computed(() =>
               <span class="na__count">已选 {{ editableChecked.length }} 个</span>
             </div>
 
-            <table class="na__table">
+            <table class="na__table na__quotes">
               <thead>
                 <tr>
-                  <th style="width: 32px"><a-checkbox :model-value="allChecked" :indeterminate="someChecked" aria-label="全选" @change="toggleAll" /></th>
+                  <th style="width: 32px"><a-checkbox :model-value="allChecked" :indeterminate="someChecked" aria-label="全选" @change="toggleAll" /><span class="na__select-all">全选模型</span></th>
                   <th style="min-width: 140px">上游模型名</th>
                   <th style="width: 180px">平台模型</th>
                   <th style="width: 110px">输入价</th>
@@ -1413,9 +1455,9 @@ const headerDesc = computed(() =>
                 <template v-for="r in rows" :key="r.key">
                   <tr :class="{ 'is-locked': r.locked, 'is-off': !r.checked && !r.locked }">
                     <td>
-                      <a-checkbox v-if="!r.locked" v-model="r.checked" :disabled="!!blockReason(r) && !r.checked" />
+                      <a-checkbox v-if="!r.locked" v-model="r.checked" :aria-label="'选择 ' + (r.model_code || r.upstream_model)" :disabled="!!blockReason(r) && !r.checked" />
                     </td>
-                    <td>
+                    <td data-label="上游模型名">
                       <a-input v-if="r.manual || !r.upstream_model || r.status === 'draft' || r.status === 'rejected'" v-model="r.upstream_model" size="small" placeholder="上游接口上的模型名" :disabled="r.locked" @blur="onUpstreamBlur(r)" />
                       <span v-else class="st-num">{{ r.upstream_model }}</span>
                       <div v-if="r.status" class="na__row-status">
@@ -1423,7 +1465,7 @@ const headerDesc = computed(() =>
                         <span v-if="r.locked" class="na__muted">{{ r.status === 'listed' || r.status === 'paused' ? '改价、改配置请到资产详情' : '审核中，不随本次提交' }}</span>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="平台模型">
                       <a-select
                         :model-value="r.model_code || undefined"
                         size="small"
@@ -1449,13 +1491,13 @@ const headerDesc = computed(() =>
                         目录里没有？<a-link class="na__mini-link" :disabled="!r.upstream_model.trim()" @click="askCatalog(r)">申请加入目录</a-link>
                       </div>
                     </td>
-                    <td>
-                      <a-input v-model="r.in" size="small" placeholder="0.00" :disabled="r.locked" :error="r.checked && !!rowCheck(r).error" @input="r.prefilled = undefined" />
+                    <td data-label="输入价">
+                      <a-input v-model="r.in" size="small" aria-label="输入价" placeholder="0.00" :disabled="r.locked" :error="r.checked && !!rowCheck(r).error" @input="r.prefilled = undefined" />
                     </td>
-                    <td>
+                    <td data-label="输出价">
                       <div class="na__price-cell">
                         <span v-if="embedRow(r)" class="na__muted">不计费</span>
-                        <a-input v-else v-model="r.out" size="small" placeholder="0.00" :disabled="r.locked" :error="r.checked && !!rowCheck(r).error" @input="r.prefilled = undefined" />
+                        <a-input v-else v-model="r.out" size="small" aria-label="输出价" placeholder="0.00" :disabled="r.locked" :error="r.checked && !!rowCheck(r).error" @input="r.prefilled = undefined" />
                         <a-tooltip v-if="hintOf(r.model_code)" position="left">
                           <template #content>
                             <div>在售最低（输入 / 输出）：<template v-if="hintOf(r.model_code)!.market_min">{{ mpmToYuan(hintOf(r.model_code)!.market_min!.price_in_micros_per_m) }} / {{ mpmToYuan(hintOf(r.model_code)!.market_min!.price_out_micros_per_m) }}</template><template v-else>暂无</template></div>
@@ -1598,13 +1640,7 @@ const headerDesc = computed(() =>
               </template>
             </div>
 
-            <div class="na__income">
-              收入试算：买家每消费 <Money :value="100_000_000" /> → 平台服务费 {{ formatPpm(feePpm) }}（<Money :value="feeMicros" />）→ 你的应结金额
-              <Money :value="feeMicros === null ? null : 100_000_000 - feeMicros" class="na__income-v" />
-              <div class="na__muted">
-                买家看到并支付的就是你的挂牌价：纯净计费的挂牌按买家自己的 token 计费（附加提示词由平台扣除、不计入收入）；附加提示词由买家承担的挂牌，附加部分按挂牌输入价计入。平台服务费逐笔计算，费率以请求开始时为准。
-              </div>
-            </div>
+            <ListingEstimate :offers="estimatedOffers" />
 
             <div class="na__warranty na__muted">
               点「提交验真」即按你开通卖出时签署的《卖家服务协议》{{ elig?.agreement_version ?? '' }}作出保证：{{ WARRANTY_TEXT }}
@@ -1643,6 +1679,7 @@ const headerDesc = computed(() =>
             <div class="na__vcard-head">
               <span class="na__vcard-title">验真进度 · {{ c.model_code }}</span>
               <StatusTag kind="listing" :value="up(c.status)" />
+              <router-link :to="{ path: `/sell/assets/${assetId}`, query: { listing_id: c.listing_id } }">查看此挂牌</router-link>
             </div>
             <template v-if="c.report">
               <div class="na__progress">
@@ -1664,7 +1701,7 @@ const headerDesc = computed(() =>
             </a-alert>
           </div>
           <div class="na__done-bar">
-            <a-button type="primary" @click="router.push('/sell/listings')">查看我的挂牌</a-button>
+            <a-button type="primary" @click="router.push({ path: `/sell/assets/${assetId}`, query: { listing_id: submittedIds.length === 1 ? submittedIds[0] : undefined } })">查看该资产的挂牌</a-button>
             <a-button @click="continueNew">继续上架</a-button>
             <span v-if="!allDone && cards.length" class="na__muted"><icon-loading /> 验真进行中</span>
           </div>
@@ -1706,7 +1743,9 @@ const headerDesc = computed(() =>
 .na__body { display: flex; gap: 24px; align-items: flex-start; }
 .na__body--col { flex-direction: column; align-items: stretch; }
 .na__form { width: 760px; max-width: 100%; flex: 0 1 760px; }
-.na__form--wide { flex: 1 1 760px; width: auto; min-width: 0; }
+.na__pricing { flex-wrap: wrap; }
+.na__form--wide { flex: 1 1 700px; width: auto; min-width: 0; container-type: inline-size; }
+.na__pricing .na__side { flex-grow: 1; }
 .na__side { width: 300px; flex: 0 0 300px; background: var(--st-bg-page); border-radius: 6px; padding: 14px 16px; font-size: 12px; color: var(--st-text-2); }
 .na__side h4 { margin: 0 0 8px; font-size: 13px; color: var(--st-text-1); }
 .na__side ul { margin: 0; padding-left: 16px; line-height: 1.8; }
@@ -1761,16 +1800,32 @@ const headerDesc = computed(() =>
 .na__overhead--inner { margin: 12px 0; }
 .na__policy-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; font-size: 13px; }
 .na__policy-copy { font-size: 12px; }
-.na__income { margin-top: 14px; padding: 12px 14px; background: var(--st-bg-page); border-radius: 6px; font-size: 13px; }
-.na__income-v { font-weight: 600; color: var(--st-success); }
 .na__warranty { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--st-border-input); border-radius: 6px; }
 .na__foot { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--st-table-line); padding-top: 16px; margin-top: 20px; }
 .na__vcard { border: 1px solid var(--st-table-line); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-.na__vcard-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.na__vcard-head { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .na__vcard-title { font-weight: 600; }
 .na__progress { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .na__outcome { margin-top: 10px; }
-.na__done-bar { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+.na__done-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+.na__select-all { display: none; }
+@container (max-width: 690px) {
+  .na__quotes, .na__quotes thead, .na__quotes tbody { display: block; }
+  .na__quotes th:first-child { width: 100% !important; }
+  .na__quotes th:not(:first-child), .na__quotes .na__msg-row td:first-child { display: none; }
+  .na__select-all { display: inline; margin-left: 6px; }
+  .na__quotes tr { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 30px; border-bottom: 1px solid var(--st-table-line); }
+  .na__quotes td { border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .na__quotes td[data-label]::before { content: attr(data-label); display: block; color: var(--st-text-3); margin-bottom: 4px; }
+  .na__quotes th:first-child, .na__quotes .na__msg-row td { grid-column: 1 / -1; }
+  .na__quotes tr:not(.na__msg-row) td:nth-child(2) { grid-column: 2 / 4; }
+  .na__quotes td:nth-child(3) { grid-column: 1 / -1; }
+  .na__quotes td:nth-child(4) { grid-column: 1 / 3; }
+  .na__quotes td:nth-child(5) { grid-column: 3 / -1; }
+  .na__quotes td:nth-child(6) { grid-area: 1 / 4; }
+  .na__quotes .na__ref-line { white-space: normal; }
+  .na__table--adv { display: block; overflow-x: auto; max-width: 100%; }
+}
 .c-ok { color: var(--st-success); }
 .c-bad { color: var(--st-danger); }
 .c-warn { color: var(--st-warning); }

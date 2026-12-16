@@ -39,9 +39,9 @@ type SellerHandling struct {
 	ListingID string     `json:"listing_id,omitempty"` // 只有一个时，给「立即重测」用
 }
 
-// autoRetestReasons 是方案会自动重测的四类系统暂停（连不上、地址异常、7 天无成功请求、低成功率）；
+// 自动重测还包括满足自动复核条件的指纹和附加量暂停。
 // upstream_auth（Key 失效或欠费）不自动重测，要卖家换 Key。
-var autoRetestReasons = []string{enum.PauseUnavailable, enum.PauseAddress, enum.PauseIdle, enum.PauseLowSuccess}
+var autoRetestReasons = []string{enum.PauseUnavailable, enum.PauseAddress, enum.PauseIdle, enum.PauseLowSuccess, enum.PauseFingerprint, enum.PauseOverhead}
 
 // NextAutoRetest 按固定的退避策略（暂停后 30 分钟、2 小时、6 小时、24 小时各一次，之后每天一次）算下一次自动重测的时间。
 func NextAutoRetest(pausedAt, now time.Time) time.Time {
@@ -342,7 +342,7 @@ func (h *handlers) sellerHandling(ctx context.Context, uid int64, now time.Time,
 		// 优先用任务实际排的 next_at（listing_auto_retests）；任务还没对齐到这一轮暂停时按退避推算；
 		// 已有跟踪行但 next_at 为空（反复出现转人工、需换 Key 等）表示系统不会再自动重测，不显示。
 		rows, err := q.Query(ctx, `SELECT l.id, COALESCE(l.paused_at, l.status_changed_at), r.listing_id IS NOT NULL, r.next_at
-			FROM listings l LEFT JOIN listing_auto_retests r ON r.listing_id = l.id
+			FROM listings l LEFT JOIN listing_auto_retests r ON r.listing_id = l.id AND r.paused_at=l.paused_at AND r.pause_reason=l.pause_reason
 			WHERE l.seller_id = $1 AND l.status = $2 AND l.paused_by = $3 AND l.pause_reason = ANY ($4)`,
 			uid, enum.ListingPaused, enum.PausedBySystem, autoRetestReasons)
 		if err != nil {

@@ -138,7 +138,19 @@ var codeRe = regexp.MustCompile(`^[0-9]{4,8}$`)
 
 // SendCode 发送一条验证码短信。phone 必须是 auth.NormalizePhone 之后的 11 位号码。
 // 每次调用最多向阿里云发一次请求；失败返回 *SendError。
-func (s *Sender) SendCode(ctx context.Context, phone, code string, purpose auth.CodePurpose) (err error) {
+func (s *Sender) SendCode(ctx context.Context, phone, code string, purpose auth.CodePurpose) error {
+	return s.send(ctx, phone, code, purpose, "")
+}
+
+// SendNotice 仅使用单独审核的无变量通知模板。不能把业务消息或登录验证码当作模板内容发送。
+func (s *Sender) SendNotice(ctx context.Context, phone, template string) error {
+	if err := s.cfg.CheckNoticeTemplate(template); err != nil {
+		return err
+	}
+	return s.send(ctx, phone, "", "notice", template)
+}
+
+func (s *Sender) send(ctx context.Context, phone, code string, purpose auth.CodePurpose, noticeTemplate string) (err error) {
 	start := time.Now()
 	outID := newOutID()
 	masked := auth.MaskPhone(phone)
@@ -160,21 +172,27 @@ func (s *Sender) SendCode(ctx context.Context, phone, code string, purpose auth.
 	if n, nerr := auth.NormalizePhone(phone); nerr != nil || n != phone {
 		return &SendError{Kind: ErrInvalidPhone, Code: "local.phone", OutID: outID, Message: "手机号不是 11 位国内号码"}
 	}
-	if !codeRe.MatchString(code) {
+	if noticeTemplate == "" && !codeRe.MatchString(code) {
 		s.log.Error("短信验证码格式不对（调用方 bug）", "purpose", purpose, "phone", masked, "out_id", outID)
 		return &SendError{Kind: ErrConfig, Code: "local.code", OutID: outID, Message: "验证码必须是 4~8 位数字"}
 	}
-	if !knownPurpose(purpose) {
+	if noticeTemplate == "" && !knownPurpose(purpose) {
 		s.log.Error("短信用途未知（调用方 bug）", "purpose", purpose, "out_id", outID)
 		return &SendError{Kind: ErrConfig, Code: "local.purpose", OutID: outID, Message: "未知用途"}
 	}
-	param, _ := json.Marshal(map[string]string{"code": code})
+	var param *string
+	template := noticeTemplate
+	if template == "" {
+		raw, _ := json.Marshal(map[string]string{"code": code})
+		param = dara.String(string(raw))
+		template = s.cfg.templateFor(purpose)
+	}
 
 	req := &dysms.SendSmsRequest{
 		PhoneNumbers:  dara.String(phone),
 		SignName:      dara.String(s.cfg.SignName),
-		TemplateCode:  dara.String(s.cfg.templateFor(purpose)),
-		TemplateParam: dara.String(string(param)),
+		TemplateCode:  dara.String(template),
+		TemplateParam: param,
 		OutId:         dara.String(outID),
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)

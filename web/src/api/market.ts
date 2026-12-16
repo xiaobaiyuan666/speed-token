@@ -6,7 +6,7 @@
 import { http, requestRaw, p, type RequestOptions } from './http'
 import type { ModelKind } from '@/utils/model-kind'
 import type { CapsPromise, CapsView } from '@/utils/caps'
-import type { GradeBadge } from './trust'
+import type { GradeBadge, SellerRecord } from './trust'
 import type { DataPolicy, ID, ISOTime, ListingDataPolicy, Micro, MicroPerMTok, Origin, OverheadBearer, Protocol, SourceTag, VerifyStatus } from './types'
 
 /** 综合单价权重：综合单价 = (in × 输入价 + out × 输出价) ÷ (in + out)（配置项 composite_price_weights） */
@@ -36,6 +36,7 @@ export interface TickerRow {
   ref_price_in_micros_per_m: MicroPerMTok
   ref_price_out_micros_per_m: MicroPerMTok
   listing_count: number
+  seller_count?: number
   official_count: number
   relay_count: number
   /** 样本不足为 null */
@@ -98,7 +99,11 @@ export interface Ticker {
   items: TickerRow[]
 }
 
+export type MarketCatalogRow = Pick<TickerRow, 'model_code' | 'display_name' | 'vendor' | 'origin'>
+
 export interface MarketFilters {
+  /** 已开放详情的模型，含暂无在售行情的模型。 */
+  catalog?: MarketCatalogRow[]
   vendors: { vendor: string; model_count: number }[]
   source_tags: SourceTag[]
   origins: Origin[]
@@ -201,12 +206,16 @@ export interface QuoteOverhead {
 
 /** 附加提示词字段见 QuoteOverhead（旧缓存可能缺省，按 seller 处理） */
 export interface QuoteRow extends Partial<QuoteOverhead>, QuoteDataPolicy {
+  /** 生效价版本。指定报价时可交给网关复核。 */
+  price_id?: ID
   listing_id: ID
   short_code: string
   /** 指定挂牌时 model 的写法：模型名@短码 */
   model_param: string
   /** 资产名 */
   asset_name: string
+  /** 公开店铺标识，旧缓存可能缺省。 */
+  seller_ref?: string
   /** 卖家展示名（基本资料的展示名，未设置时为资产名）；旧缓存可能缺省 */
   seller_display_name?: string
   /** 「卖家 · 分组」的卖家名：卖家昵称 → 上游平台名 → 资产名；旧缓存可能缺省 */
@@ -273,6 +282,7 @@ export interface QuoteRow extends Partial<QuoteOverhead>, QuoteDataPolicy {
   probe_success_rate_7d_ppm?: number | null
   probe_ttft_p50_7d_ms?: number | null
   probe_n_7d?: number
+  probe_ttft_n_7d?: number
   tput_n_24h?: number
   tput_n_7d?: number
   /** 近 24 小时可用性色条：24 格（1 小时一格，时间升序，最后一格是当前小时） */
@@ -407,7 +417,17 @@ export interface ListingMetricsQuery {
   listings?: string[]
 }
 
+/** 挂牌历史按最近 30 个北京日统计，只返回有买家请求的日期。 */
+export interface OfferHistory {
+  from: string
+  as_of: ISOTime
+  min_samples: number
+  days: { day: string; requests: number; limited: number; success_rate_ppm: number | null }[]
+  prices: { covered_seconds: number; complete: boolean; up: number; down: number; mixed: number; cache_changes: number }
+}
+
 export interface PublicListingDetail extends Partial<QuoteOverhead>, QuoteDataPolicy {
+  history?: OfferHistory
   listing_id: ID
   short_code: string
   model_code: string
@@ -416,6 +436,7 @@ export interface PublicListingDetail extends Partial<QuoteOverhead>, QuoteDataPo
   status: string
   pause_reason: string | null
   /** 「卖家 · 分组」：同报价表 */
+  seller_ref?: string
   seller_display_name?: string
   seller_name?: string
   group_name?: string | null
@@ -468,6 +489,7 @@ export interface PublicListingDetail extends Partial<QuoteOverhead>, QuoteDataPo
   uptime_24h?: UptimeSlot[]
   /** 卖家等级；trust_report_url 是报告接口地址，前端页面用 /trust/{short_code} */
   seller_grade?: GradeBadge
+  seller_record?: SellerRecord | null
   trust_report_url?: string
 }
 

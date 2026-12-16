@@ -22,6 +22,7 @@ func TSTypes() tsgen.File {
 			tsgen.Of[EntryDTO]("SettlementEntry"),
 			tsgen.Of[EntryAction]("EntryAction"),
 			tsgen.Of[PayoutAccount]("AdminPayoutAccount"),
+			tsgen.Of[PayoutHistoryItem]("PayoutHistoryItem"),
 			tsgen.Of[GeneratePreview]("GeneratePreview"),
 			tsgen.Of[PreviewSeller]("GeneratePreviewSeller"),
 		},

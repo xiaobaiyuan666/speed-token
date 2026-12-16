@@ -39,7 +39,7 @@ type RoutingDTO struct {
 	ModelsWithoutSelf []ModelBriefDT `json:"models_without_self"`
 	// 顶部橙色提示：充值余额低于 min_balance、只剩赠送余额
 	GiftOnly bool `json:"gift_only"`
-	// 路由偏好补齐（账号级；null 项 = 没设，用默认）：排除卖家、单价上限、排序、只用不留存 / 不训练。Key 级见 /buy/keys/{id}/route-prefs
+	// 路由偏好补齐（账号级；null 项 = 没设，用默认）：卖家名单、单价上限、排序、只用不留存 / 不训练。Key 级见 /buy/keys/{id}/route-prefs
 	Prefs apikey.RoutePrefsDTO `json:"prefs"`
 	// 「折扣上限」的厂商行：当前有在售挂牌（不含本人、拦截名单）的模型所属厂商（模型目录 vendor 原值），
 	// 模型多的在前；ref_models 是其中有官方参考价（受折扣上限约束）的模型数。
@@ -109,6 +109,10 @@ func (g *Gateway) routingView(ctx context.Context, userID int64) (RoutingDTO, er
 	out := RoutingDTO{RouteSource: enum.RouteSource(rs), AllowOverhead: ao, SelfOnly: so, ModelsWithoutOfficial: []ModelBriefDT{}, ModelsWithoutClean: []ModelBriefDT{},
 		ModelsWithoutSelf: []ModelBriefDT{}}
 	sn, err := g.snaps.Get(ctx)
+	if err != nil {
+		return RoutingDTO{}, err
+	}
+	sn, err = sn.quoted(ctx, g.db, g.now())
 	if err != nil {
 		return RoutingDTO{}, err
 	}
@@ -202,7 +206,7 @@ func (g *Gateway) putRouting(w http.ResponseWriter, r *http.Request) error {
 		return httpx.E(httpx.CodeUnauthorized, "请先登录")
 	}
 	var req routingReq
-	if err := httpx.ReadJSON(w, r, &req, 4<<10); err != nil {
+	if err := httpx.ReadJSON(w, r, &req, 16<<10); err != nil {
 		return err
 	}
 	if req.RouteSource == nil && req.AllowOverhead == nil && req.SelfOnly == nil && !req.PrefsInput.Any() {
@@ -216,31 +220,31 @@ func (g *Gateway) putRouting(w http.ResponseWriter, r *http.Request) error {
 		v := int16(*req.RouteSource)
 		rs = &v
 	}
-	// 部分更新：没有行时缺的字段取默认值；已有行时只改传了的字段
-	if _, err := g.db.Exec(r.Context(), `INSERT INTO routing_prefs (user_id, route_source, allow_overhead, self_only)
+	// 基础字段和偏好在同一事务里更新，避免名单校验失败时已经写入其他设置。
+	err := db.InTx(r.Context(), g.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO routing_prefs (user_id, route_source, allow_overhead, self_only)
 		VALUES ($1, COALESCE($2::smallint, $4::smallint), COALESCE($3::boolean, false), COALESCE($5::boolean, false))
 		ON CONFLICT (user_id) DO UPDATE SET route_source = COALESCE($2::smallint, routing_prefs.route_source),
 		       allow_overhead = COALESCE($3::boolean, routing_prefs.allow_overhead),
 		       self_only = COALESCE($5::boolean, routing_prefs.self_only), updated_at = now()`,
-		uid, rs, req.AllowOverhead, enum.RouteAny, req.SelfOnly); err != nil {
-		return err
-	}
-	if req.PrefsInput.Any() {
-		// 路由偏好补齐（行锁内读改写，防两个标签页同时保存互相覆盖）
-		err := db.InTx(r.Context(), g.db, func(tx pgx.Tx) error {
-			var raw []byte
-			if err := tx.QueryRow(r.Context(), `SELECT route_prefs FROM routing_prefs WHERE user_id = $1 FOR UPDATE`, uid).Scan(&raw); err != nil {
-				return err
-			}
-			next, err := apikey.ApplyPrefsInput(r.Context(), tx, uid, apikey.ParseRoutePrefs(raw), req.PrefsInput)
-			if err != nil {
-				return err
-			}
-			return apikey.SaveAccountRoutePrefs(r.Context(), tx, uid, next)
-		})
+			uid, rs, req.AllowOverhead, enum.RouteAny, req.SelfOnly); err != nil {
+			return err
+		}
+		if !req.PrefsInput.Any() {
+			return nil
+		}
+		var raw []byte
+		if err := tx.QueryRow(r.Context(), `SELECT route_prefs FROM routing_prefs WHERE user_id = $1 FOR UPDATE`, uid).Scan(&raw); err != nil {
+			return err
+		}
+		next, err := apikey.ApplyPrefsInput(r.Context(), tx, uid, apikey.ParseRoutePrefs(raw), req.PrefsInput)
 		if err != nil {
 			return err
 		}
+		return apikey.SaveAccountRoutePrefs(r.Context(), tx, uid, next)
+	})
+	if err != nil {
+		return err
 	}
 	v, err := g.routingView(r.Context(), uid)
 	if err != nil {
@@ -251,7 +255,7 @@ func (g *Gateway) putRouting(w http.ResponseWriter, r *http.Request) error {
 }
 
 // getRoutingSellers 是 GET /api/console/buy/routing/sellers：最近 30 天用过的卖家（按资产所有者合并），
-// 「排除卖家」从这里或模型详情报价表挑。不返回卖家 ID，ref 是那个卖家的一个挂牌短码。
+// 卖家名单从这里或模型详情报价表挑。不返回卖家 ID，ref 是那个卖家的一个挂牌短码。
 func (g *Gateway) getRoutingSellers(w http.ResponseWriter, r *http.Request) error {
 	uid, ok := auth.UserID(r.Context())
 	if !ok {

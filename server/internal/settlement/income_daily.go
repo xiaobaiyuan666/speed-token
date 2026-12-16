@@ -257,3 +257,78 @@ func (s *Service) handleIncomeDaily(w http.ResponseWriter, r *http.Request) erro
 	httpx.OK(w, out)
 	return nil
 }
+
+// handleIncomeEntries 返回一张对账单或日汇总一行的分录，包含冲正和没有关联挂牌的调整。
+// 归属日及分组键须与 IncomeDaily 一致。省略挂牌或模型表示该列为 NULL，不能扩大到全天。
+func (s *Service) handleIncomeEntries(w http.ResponseWriter, r *http.Request) error {
+	seller, err := userOf(r)
+	if err != nil {
+		return err
+	}
+	p, err := httpx.ParsePage(r)
+	if err != nil {
+		return err
+	}
+	f := &where{}
+	f.add("e.seller_id = ?", seller)
+	if q := r.URL.Query(); q.Has("statement_id") {
+		if q.Has("day") || q.Has("listing_id") || q.Has("model_code") {
+			return httpx.BadRequest("按对账单查询时不能指定归属日、挂牌或模型")
+		}
+		id, err := ParseOptionalID(r, "statement_id", ids.Statement)
+		if err != nil || id == 0 {
+			return httpx.BadRequest("对账单 ID 格式错误")
+		}
+		f.add("st.id = ?", id)
+	} else {
+		day, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get("day"), clock.Shanghai)
+		if err != nil {
+			return httpx.BadRequest("day 用 YYYY-MM-DD")
+		}
+		listing, err := ParseOptionalID(r, "listing_id", ids.Listing)
+		if err != nil {
+			return err
+		}
+		f.add("COALESCE(e.settle_at, e.created_at) >= ?", day.UTC())
+		f.add("COALESCE(e.settle_at, e.created_at) < ?", day.AddDate(0, 0, 1).UTC())
+		if listing != 0 {
+			f.add("ur.listing_id = ?", listing)
+		} else {
+			f.conds = append(f.conds, "ur.listing_id IS NULL")
+		}
+		if model := r.URL.Query().Get("model_code"); model != "" {
+			f.add("ur.model_code = ?", model)
+		} else {
+			f.conds = append(f.conds, "ur.model_code IS NULL")
+		}
+	}
+	const source = ` FROM settlement_entries e
+		LEFT JOIN settlement_entries o ON o.id = e.reverses_entry_id AND o.seller_id = e.seller_id
+		LEFT JOIN usage_records ur ON ur.id = COALESCE(e.usage_record_id, o.usage_record_id)
+		LEFT JOIN statements st ON st.id = e.statement_id AND st.seller_id = e.seller_id`
+	ctx := r.Context()
+	var total int64
+	if err := s.DB.QueryRow(ctx, "SELECT count(*)"+source+f.sql(), f.args...).Scan(&total); err != nil {
+		return err
+	}
+	limit, args := f.page(p)
+	rows, err := s.DB.Query(ctx, "SELECT "+entryListCols+source+f.sql()+
+		" ORDER BY COALESCE(e.settle_at, e.created_at) DESC, e.id DESC"+limit, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var entries []EntryDTO
+	for rows.Next() {
+		entry, err := scanEntryDTO(rows, false)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	httpx.OK(w, httpx.NewList(entries, total, p))
+	return nil
+}

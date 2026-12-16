@@ -14,7 +14,7 @@ func TestMergePrefsKeyOverridesAccount(t *testing.T) {
 	str := func(s string) *string { return &s }
 	yes := true
 	no := false
-	acctEx := []ExcludedSeller{{SellerID: 1, Via: "aaaaaa"}, {SellerID: 2, Via: "bbbbbb"}}
+	acctEx := []RouteSeller{{SellerID: 1, Via: "aaaaaa"}, {SellerID: 2, Via: "bbbbbb"}}
 	acct := &RoutePrefs{ExcludeSellers: &acctEx, MaxPriceIn: i64(5), Sort: str(SortPrice), NoRetention: &yes,
 		ModelCaps: &map[string]PriceCap{"m": {In: 1, Out: 2}}}
 
@@ -29,7 +29,7 @@ func TestMergePrefsKeyOverridesAccount(t *testing.T) {
 		t.Fatalf("global cap: %d %d", in, out)
 	}
 	// Key 级出现的项（含 0、false、空数组）覆盖账号级；没出现的沿用
-	empty := []ExcludedSeller{}
+	empty := []RouteSeller{}
 	key := &RoutePrefs{ExcludeSellers: &empty, MaxPriceIn: i64(0), NoRetention: &no}
 	e = MergePrefs(acct, key)
 	if len(e.ExcludeSellers) != 0 || e.MaxIn != 0 || e.NoRetention || e.Sort != SortPrice {
@@ -61,7 +61,7 @@ func TestKeyRoutePrefsAPI(t *testing.T) {
 	path := "/api/console/buy/keys/" + kid + "/route-prefs"
 
 	v := decode[KeyPrefsDTO](t, f.call("GET", path, nil, ck, "").Body)
-	if v.Key.Sort != nil || v.Effective.Sort == nil || *v.Effective.Sort != SortBalanced || len(v.Effective.ExcludeSellers) != 0 {
+	if v.Key.AllowSellers != nil || v.Effective.AllowSellers != nil || v.Key.Sort != nil || v.Effective.Sort == nil || *v.Effective.Sort != SortBalanced || len(v.Effective.ExcludeSellers) != 0 {
 		t.Fatalf("empty: %+v", v)
 	}
 	if r := f.call("PUT", path, map[string]any{}, ck, csrf); r.Status != 400 {
@@ -72,6 +72,10 @@ func TestKeyRoutePrefsAPI(t *testing.T) {
 		{"max_price_in_micros_per_m": -1},
 		{"exclude_sellers": []string{"zzzzzz"}},
 		{"exclude_sellers": []string{own.Short}},
+		{"allow_sellers": []string{own.Short}},
+		{"allow_sellers": []string{"zzzzzz"}},
+		{"allow_sellers": []string{" "}},
+		{"allow_sellers": "invalid"},
 		{"model_caps": []map[string]any{{"model_code": "nope", "in_micros_per_m": 1}}},
 		{"no_training": "yes"},
 		{"vendor_caps": map[string]int64{"nope": 500000}},
@@ -94,6 +98,13 @@ func TestKeyRoutePrefsAPI(t *testing.T) {
 	}
 	if strings.Contains(r.Body, "seller_id") {
 		t.Fatalf("seller id must not leak: %s", r.Body)
+	}
+	// 放行名单用挂牌短码或公开 ID 指定卖家，返回时只展示第一条引用。
+	r = f.call("PUT", path, map[string]any{"allow_sellers": []string{a2.Ext, a.Short}}, ck, csrf)
+	v = decode[KeyPrefsDTO](t, r.Body)
+	if r.Status != 200 || strings.Contains(r.Body, "seller_id") || len(v.Key.AllowSellers) != 1 ||
+		v.Key.AllowSellers[0].Ref != a2.Short || len(v.Effective.AllowSellers) != 1 {
+		t.Fatalf("allow: %d %s", r.Status, r.Body)
 	}
 	// Key 列表的路由摘要标出这把 Key 单独设了路由偏好（路由配置页据此数「设了单独路由的 Key」）
 	keyPrefsInList := func() bool {
@@ -121,8 +132,17 @@ func TestKeyRoutePrefsAPI(t *testing.T) {
 	}
 	// 部分更新：null 改回沿用账号级，其他项不动
 	v = decode[KeyPrefsDTO](t, f.call("PUT", path, map[string]any{"sort": nil}, ck, csrf).Body)
-	if v.Key.Sort != nil || *v.Effective.Sort != "price" || len(v.Key.ExcludeSellers) != 1 {
+	if v.Key.Sort != nil || *v.Effective.Sort != "price" || len(v.Key.ExcludeSellers) != 1 || len(v.Key.AllowSellers) != 1 {
 		t.Fatalf("partial: %+v", v)
+	}
+	// 空数组会关闭智能路由，null 才恢复继承。
+	v = decode[KeyPrefsDTO](t, f.call("PUT", path, map[string]any{"allow_sellers": []string{}}, ck, csrf).Body)
+	if v.Key.AllowSellers == nil || len(v.Key.AllowSellers) != 0 || v.Effective.AllowSellers == nil || len(v.Effective.AllowSellers) != 0 {
+		t.Fatalf("empty allow: %+v", v)
+	}
+	v = decode[KeyPrefsDTO](t, f.call("PUT", path, map[string]any{"allow_sellers": nil}, ck, csrf).Body)
+	if v.Key.AllowSellers != nil || v.Effective.AllowSellers != nil {
+		t.Fatalf("unset allow: %+v", v)
 	}
 	// reset
 	v = decode[KeyPrefsDTO](t, f.call("PUT", path, map[string]any{"reset": true}, ck, csrf).Body)

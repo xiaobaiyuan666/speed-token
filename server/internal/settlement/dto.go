@@ -201,7 +201,7 @@ type EntryDTO struct {
 	SellerName           *string              `json:"seller_name,omitempty"`          // 只给管理端列表：企业名称 / 脱敏姓名 / 展示名 / 脱敏手机号
 	ListingShortCode     *string              `json:"listing_short_code,omitempty"`   // 只给管理端
 	BuyerID              *string              `json:"buyer_id,omitempty"`
-	RequestID            *string              `json:"request_id"`      // 买家请求 ID（litellm_call_id），只给管理端；卖家侧为 null
+	RequestID            *string              `json:"request_id"`      // 买家请求 ID（重试时取原请求号），只给管理端；卖家侧为 null
 	UsageRecordID        *string              `json:"usage_record_id"` // 用量记录 ID（use_…），与卖家侧 GET /sell/logs 的 id 同口径
 	ListingID            *string              `json:"listing_id"`
 	ModelCode            *string              `json:"model_code"`
@@ -225,11 +225,11 @@ type EntryDTO struct {
 	CreatedAt            time.Time            `json:"created_at"`
 }
 
-const entryListCols = `e.id, e.type, e.status, e.hold_flags, e.seller_id, e.buyer_id, ur.litellm_call_id, ur.listing_id, ur.model_code,
+const entryListCols = `e.id, e.type, e.status, e.hold_flags, e.seller_id, e.buyer_id, COALESCE(ur.base_request_id, ur.litellm_call_id), ur.listing_id, ur.model_code,
 	e.gross_amount, e.platform_fee, e.seller_income, ur.fee_rate_ppm, ur.paid_by_cash_refundable, ur.paid_by_cash_transferred, ur.paid_by_gift,
 	e.reverses_entry_id, e.reversal_seq, e.reversal_reason, e.statement_id, st.statement_no, e.release_at, e.released_at, e.settle_at,
 	e.posted_batch_id IS NOT NULL, (SELECT action FROM settlement_entry_actions a WHERE a.entry_id = e.id AND a.status = 1), e.created_at,
-	e.usage_record_id, COALESCE((SELECT sp.is_self_operated FROM seller_profiles sp WHERE sp.user_id = e.seller_id), false),
+	COALESCE(e.usage_record_id, ur.id), COALESCE((SELECT sp.is_self_operated FROM seller_profiles sp WHERE sp.user_id = e.seller_id), false),
 	(SELECT l.short_code FROM listings l WHERE l.id = ur.listing_id)`
 
 const entryListFrom = ` FROM settlement_entries e LEFT JOIN usage_records ur ON ur.id = e.usage_record_id

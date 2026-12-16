@@ -18,6 +18,7 @@ import (
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/stepup"
 )
 
 // accountDTO 是 GET /api/console/account（「基本资料」、前端会话探测）的响应。
@@ -191,6 +192,11 @@ func (h *handlers) patchAccount(w http.ResponseWriter, r *http.Request) error {
 		if err := tx.QueryRow(ctx, `SELECT nickname, email, password_hash FROM users WHERE id = $1 FOR UPDATE`, uid).
 			Scan(&oldNick, &oldEmail, &pw); err != nil {
 			return err
+		}
+		if req.Email != nil && ((oldEmail == nil && email != nil) || (oldEmail != nil && *oldEmail != email)) {
+			if err := stepup.Verify(r, h.d, tx, auth.PurposeNotifyEmail); err != nil {
+				return err
+			}
 		}
 		if req.Nickname != nil || req.Email != nil {
 			if _, err := tx.Exec(ctx, `UPDATE users SET

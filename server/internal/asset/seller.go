@@ -18,7 +18,6 @@ import (
 	"speedtoken/server/internal/platform/ids"
 	"speedtoken/server/internal/platform/outbox"
 	"speedtoken/server/internal/pricing"
-	"speedtoken/server/internal/verification"
 )
 
 // 我的卖出：挂牌与资产。
@@ -121,6 +120,13 @@ func listListings(ctx context.Context, d *app.Deps, r *http.Request, sellerID in
 		args = append(args, id)
 		where = append(where, "l.seller_id = $1")
 	}
+	if sellerID == 0 {
+		ownership, err := ListingOwnershipSQL(r.URL.Query().Get("ownership"))
+		if err != nil {
+			return httpx.List[ListingDTO]{}, err
+		}
+		where = append(where, ownership)
+	}
 	more, args, err := listingFilter(r, args)
 	if err != nil {
 		return httpx.List[ListingDTO]{}, err
@@ -131,8 +137,13 @@ func listListings(ctx context.Context, d *app.Deps, r *http.Request, sellerID in
 		return httpx.List[ListingDTO]{}, err
 	}
 	args = append(args, p.PageSize, p.Offset())
+	order := "l.asset_id DESC, l.model_code, l.id"
+	if sellerID != 0 && r.URL.Query().Get("status") == "paused" {
+		// 先展示最早暂停的挂牌，时间相同时按 ID 稳定翻页。
+		order = "l.paused_at ASC NULLS LAST, l.id"
+	}
 	rows, err := d.DB.Query(ctx, `SELECT `+ListingCols+`, a.name FROM listings l JOIN assets a ON a.id = l.asset_id WHERE `+cond+
-		` ORDER BY l.asset_id DESC, l.model_code LIMIT $`+itoa(len(args)-1)+` OFFSET $`+itoa(len(args)), args...)
+		` ORDER BY `+order+` LIMIT $`+itoa(len(args)-1)+` OFFSET $`+itoa(len(args)), args...)
 	if err != nil {
 		return httpx.List[ListingDTO]{}, err
 	}
@@ -167,22 +178,24 @@ func listListings(ctx context.Context, d *app.Deps, r *http.Request, sellerID in
 	if err != nil {
 		return httpx.List[ListingDTO]{}, err
 	}
-	var items []ListingDTO
-	for i, x := range got {
-		dto := dtos[i]
-		if x.l.Status == enum.ListingPaused {
-			if dto.AutoRetest, err = verification.AutoRetestOf(ctx, d.DB, d.Settings, x.l.ID, nowOf(d)); err != nil {
-				return httpx.List[ListingDTO]{}, err
-			}
-		}
-		items = append(items, dto)
+	if err := fillRecovery(ctx, d, ls, dtos, sellerID); err != nil {
+		return httpx.List[ListingDTO]{}, err
 	}
-	return httpx.NewList(items, total, p), nil
+	return httpx.NewList(dtos, total, p), nil
 }
 
 // GET /api/console/sell/listings
 func myListings(d *app.Deps) http.Handler {
 	return httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		if r.URL.Query().Has("recovery") {
+			out, err := recentRecoveries(r.Context(), d, r, uidOf(r.Context()))
+			if err != nil {
+				return err
+			}
+			w.Header().Set("Cache-Control", "private, no-store")
+			httpx.OK(w, out)
+			return nil
+		}
 		out, err := listListings(r.Context(), d, r, uidOf(r.Context()))
 		if err != nil {
 			return err

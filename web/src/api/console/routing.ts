@@ -2,7 +2,7 @@
  * 路由偏好（/api/console/buy/routing）：route_source、allow_overhead（只做账号级）、self_only（只做账号级）。
  * PUT 是部分更新：只传要改的字段（一项都不传返回 400），不会冲掉其他项。
  * 字段以后端 server/internal/gateway/routing.go 的 RoutingDTO 为准。快速买入面板也调用 putRouting。
- * 路由偏好补齐：排除卖家、单价上限（全局 / 按模型）、排序、只用不留存 / 不训练；账号级在 prefs 里，Key 级走 /buy/keys/{id}/route-prefs（逐项覆盖账号级）。
+ * 路由偏好：放行和排除卖家、单价上限（全局 / 按模型）、排序、只用不留存 / 不训练；账号级在 prefs 里，Key 级走 /buy/keys/{id}/route-prefs（逐项覆盖账号级）。
  * 路由配置简化：排序新增 stable（稳定优先）；折扣上限 vendor_caps（厂商 → 比例 ppm）；GET 返回 vendors（有在售挂牌的厂商行）。
  */
 import { http, type RequestOptions } from '../http'
@@ -73,6 +73,8 @@ export interface ModelPriceCap {
 
 /** 一份路由偏好；null 项 = 没设（账号级用默认，Key 级沿用账号级） */
 export interface RoutePrefsView {
+  /** null 沿用上级，空数组表示开启限制且没有可选卖家 */
+  allow_sellers: SellerRef[] | null
   exclude_sellers: SellerRef[] | null
   max_price_in_micros_per_m: number | null
   max_price_out_micros_per_m: number | null
@@ -84,8 +86,9 @@ export interface RoutePrefsView {
   vendor_caps?: VendorCaps | null
 }
 
-/** 部分更新：不出现 = 不改；null = 清除。exclude_sellers 传挂牌短码 */
+/** 部分更新：不出现 = 不改；null = 清除。两份名单都传挂牌短码 */
 export interface RoutePrefsPatch {
+  allow_sellers?: string[] | null
   exclude_sellers?: string[] | null
   max_price_in_micros_per_m?: number | null
   max_price_out_micros_per_m?: number | null
@@ -114,7 +117,7 @@ export interface KeyRoutePrefsView {
 
 export const getRouting = (opts?: RequestOptions) => http.get<RoutingView>('/console/buy/routing', opts)
 export const putRouting = (body: Partial<RoutingPref> & RoutePrefsPatch, opts?: RequestOptions) => http.put<RoutingView>('/console/buy/routing', body, opts)
-/** 最近 30 天用过的卖家（「排除卖家」从这里挑） */
+/** 最近 30 天用过的卖家（两份名单的候选项） */
 export const getRoutingSellers = (opts?: RequestOptions) => http.get<{ items: RecentSeller[] }>('/console/buy/routing/sellers', opts)
 export const getKeyRoutePrefs = (id: string, opts?: RequestOptions) =>
   http.get<KeyRoutePrefsView>(`/console/buy/keys/${encodeURIComponent(id)}/route-prefs`, opts)

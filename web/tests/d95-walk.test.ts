@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { recoveryGuide } from '../src/utils/todo-view.ts'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p: string) => readFileSync(join(repo, p), 'utf8')
@@ -46,12 +47,23 @@ test('余额预警保存提示按是否绑定邮箱说；找回密码成功后�
   assert.match(read('src/views/public/ForgotPassword.vue'), /<div v-if="!done" class="st-authf__foot"><button type="button" @click="goLogin">返回登录<\/button><\/div>/)
 })
 
-test('卖家暂停说明：提交后显示「已提交说明，等平台复核」、可改；支持附件', () => {
-  const s = read('src/views/user/MyListings.vue')
-  assert.match(s, /提交说明，等平台复核/)
-  assert.match(s, /note_at \? '修改说明' : '补充说明'/)
-  assert.match(s, /file_keys: noteModal\.files\.map\(\(f\) => f\.key\)/)
-  assert.match(s, /<EvidenceUpload v-model="noteModal\.files" :max="5" \/>/)
+test('卖家暂停说明提交后显示等待平台复核，支持修改和附件', () => {
+  const listing = { status: 'paused', pause_reason: 'metering' } as const
+  const submitted = recoveryGuide({ ...listing, auto_retest: {
+    enabled: true, attempts: 0, next_at: null, last_at: null, budget_stopped_today: false, repeated: false,
+    delist_at: null, needs_new_key: false, review_needed: true, note_at: '2026-12-15T10:30:00Z',
+  } })
+  assert.equal(recoveryGuide(listing).label, '提交说明')
+  assert.equal(submitted.text, '说明已提交，等待平台复核')
+  assert.equal(submitted.action, 'explain')
+  assert.equal(submitted.label, '修改说明')
+  for (const page of ['MyListings.vue', 'AssetDetail.vue']) {
+    assert.match(read('src/views/user/' + page), /<PauseNoteModal v-model="noteTarget" @done="load" \/>/)
+  }
+  const modal = read('src/views/user/AssetDetail/PauseNoteModal.vue')
+  assert.match(modal, /addPauseNote\(l\.id, \{ note, file_keys: files\.value\.map\(f => f\.key\)/)
+  assert.match(modal, /<EvidenceUpload v-model="files" :max="5" \/>/)
+  assert.match(modal, /覆盖这次暂停的原说明和附件/)
   assert.match(read('src/api/console/sell-listings.ts'), /note_at\?: ISOTime \| null/)
 })
 

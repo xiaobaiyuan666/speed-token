@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 卖家资料（/sell/profile）：原账号页的「开通卖出」「收款账户」移到这里。
- * 页签（?tab=status / payout / invoice）：
+ * 页签（?tab=status / store / payout / invoice）：
+ * - 我的店铺：已开通的卖家可设置公开店铺推荐的挂牌，冻结时只读。
  * - 开通状态与协议：复用 Account/KycTab（mode="seller"）——实名状态、开通卖出两步（实名、签《卖家服务协议》）、服务费率；
  *   ?action=sign-seller-agreement 打开签署框（旧链接 /account?action=sign-seller-agreement 由路由重定向过来）。
  * - 收款账户：复用 Account/PayoutTab（GET/POST /sell/payout-accounts…）。
@@ -22,10 +23,12 @@ import { useSessionStore } from '@/stores/session'
 import { copyToClipboard } from '@/utils/clipboard'
 import KycTab from './Account/KycTab.vue'
 import PayoutTab from './Account/PayoutTab.vue'
+import SellerStore from './SellerStore.vue'
 import { isSelfOperated, SELF_OP_HINT, SELF_OP_NA } from '@/utils/self-operated'
 
 const TABS = [
   { key: 'status', title: '开通状态与协议' },
+  { key: 'store', title: '我的店铺' },
   { key: 'payout', title: '收款账户' },
   { key: 'invoice', title: '卖家开票信息' },
 ] as const
@@ -35,11 +38,15 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 
-const tab = computed<TabKey>(() => (TABS.find((t) => t.key === route.query.tab)?.key ?? 'status') as TabKey)
+const tab = computed<TabKey>(() => {
+  if (route.query.tab === 'store' && !session.sellAccess) return 'status'
+  return TABS.find((t) => t.key === route.query.tab)?.key ?? 'status'
+})
 const tabTitle = computed(() => TABS.find((t) => t.key === tab.value)?.title ?? '')
 /** 平台自营：收款账户页签不显示（当前就在该页签时仍显示，免得高亮落空） */
 const selfOp = computed(() => isSelfOperated(session.account))
-const shownTabs = computed(() => TABS.filter((t) => !(selfOp.value && t.key === 'payout' && tab.value !== 'payout')))
+const shownTabs = computed(() => TABS.filter(t => (t.key !== 'store' || session.sellAccess) &&
+  !(selfOp.value && t.key === 'payout' && tab.value !== 'payout')))
 
 function goTab(k: string | number) {
   // PayoutTab 的「去实名」发的是 'kyc'：本页对应「开通状态与协议」
@@ -108,7 +115,7 @@ function onChanged() {
 
 <template>
   <div class="st-page">
-    <PageHeader :breadcrumb="['卖家中心', '卖家资料', tabTitle]" description="卖出能力与《卖家服务协议》、结算用的收款账户、向平台开票的要求。">
+    <PageHeader :breadcrumb="['卖家中心', '卖家资料', tabTitle]" :description="tab === 'store' ? '' : '卖出能力与《卖家服务协议》、结算用的收款账户、向平台开票的要求。'">
       <template #title-extra>
         <StatusTag
           v-if="session.account"
@@ -123,6 +130,7 @@ function onChanged() {
     </a-tabs>
 
     <KycTab v-if="tab === 'status'" mode="seller" @changed="onChanged" />
+    <SellerStore v-else-if="tab === 'store'" />
     <a-result v-else-if="tab === 'payout' && selfOp" status="info" :title="SELF_OP_NA" :subtitle="SELF_OP_HINT.payout" class="st-card" />
     <PayoutTab v-else-if="tab === 'payout'" @go-tab="goTab" />
     <div v-else-if="personalInvoice" class="st-card sp-invoice">

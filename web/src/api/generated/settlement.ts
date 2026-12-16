@@ -280,8 +280,20 @@ export interface AdminPayoutAccount {
   kyc_type?: KYCType
   name_matches?: boolean
   channel_outcome: string | null
+  channel_source: string | null
   channel_note: string | null
   channel_checked_at: ISOTime | null
+}
+
+/** Go：settlement.PayoutHistoryItem */
+export interface PayoutHistoryItem {
+  occurred_at: ISOTime
+  event: string
+  method: string
+  channel_source: string
+  channel_outcome: string
+  timed_out: boolean
+  reason: string
 }
 
 /** Go：settlement.GeneratePreview */

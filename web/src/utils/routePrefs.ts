@@ -15,7 +15,7 @@ export function hasOwnRoute(k: {
   return k.route_source === 'official_only' || (k.custom_route_models?.length ?? 0) > 0
 }
 
-export const EXCLUDE_SELLERS_MAX = 50
+export const ROUTE_SELLERS_MAX = 50
 export const MODEL_CAPS_MAX = 50
 export const FALLBACK_MODELS_MAX = 2
 
@@ -104,6 +104,7 @@ export function vendorRows(vendors: VendorRow[] | null | undefined, caps: Vendor
 
 export function emptyPrefs(): RoutePrefsView {
   return {
+    allow_sellers: null,
     exclude_sellers: null,
     max_price_in_micros_per_m: null,
     max_price_out_micros_per_m: null,
@@ -146,11 +147,17 @@ export function capText(inMicros: number | null | undefined, outMicros: number |
   return parts.join(' · ')
 }
 
+function sellerSummary(p?: RoutePrefsView | null): string[] {
+  const on: string[] = []
+  if (p?.allow_sellers != null) on.push(p.allow_sellers.length ? `只选 ${p.allow_sellers.length} 个卖家` : '放行名单为空')
+  if (p?.exclude_sellers?.length) on.push(`排除 ${p.exclude_sellers.length} 个卖家`)
+  return on
+}
+
 /** 偏好摘要（「排除 2 个卖家 · 价格优先 · 只用不留存」）；全是默认返回空串 */
 export function prefsSummary(p: RoutePrefsView | null | undefined): string {
   if (!p) return ''
-  const on: string[] = []
-  if (p.exclude_sellers?.length) on.push(`排除 ${p.exclude_sellers.length} 个卖家`)
+  const on = sellerSummary(p)
   const cap = capText(p.max_price_in_micros_per_m, p.max_price_out_micros_per_m)
   if (cap) on.push(`单价上限 ${cap}`)
   if (p.model_caps?.length) on.push(`${p.model_caps.length} 个模型单独限价`)
@@ -186,7 +193,7 @@ export function advancedSummary(v: AdvancedState | null | undefined): string {
   const on: string[] = []
   const p = v?.prefs
   if (v?.route_source === 'official_only') on.push('只用官方直连')
-  if (p?.exclude_sellers?.length) on.push(`排除 ${p.exclude_sellers.length} 个卖家`)
+  on.push(...sellerSummary(p))
   const cap = capText(p?.max_price_in_micros_per_m, p?.max_price_out_micros_per_m)
   if (cap) on.push(`单价上限 ${cap}`)
   if (p?.model_caps?.length) on.push(`${p.model_caps.length} 个模型单独限价`)
@@ -210,8 +217,9 @@ export function prefSource(key: RoutePrefsView | null | undefined, account: Rout
 /** 编辑态 → 部分更新请求体：只带改了的项（与 base 不同的）；没有改动返回 null */
 export function prefsPatch(base: RoutePrefsView, next: RoutePrefsView): RoutePrefsPatch | null {
   const out: RoutePrefsPatch = {}
-  const refs = (v: SellerRef[] | null) => (v === null ? null : v.map((s) => s.ref))
+  const refs = (v: SellerRef[] | null | undefined) => v?.map((s) => s.ref) ?? null
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  if (!same(refs(base.allow_sellers), refs(next.allow_sellers))) out.allow_sellers = refs(next.allow_sellers)
   if (!same(refs(base.exclude_sellers), refs(next.exclude_sellers))) out.exclude_sellers = refs(next.exclude_sellers)
   if (base.max_price_in_micros_per_m !== next.max_price_in_micros_per_m) out.max_price_in_micros_per_m = next.max_price_in_micros_per_m
   if (base.max_price_out_micros_per_m !== next.max_price_out_micros_per_m) out.max_price_out_micros_per_m = next.max_price_out_micros_per_m
@@ -225,11 +233,11 @@ export function prefsPatch(base: RoutePrefsView, next: RoutePrefsView): RoutePre
   return Object.keys(out).length ? out : null
 }
 
-/** 加一个排除的卖家（按 ref 去重；同一卖家的不同挂牌由后端按所有者合并；超上限返回错误文案） */
-export function addExcluded(list: SellerRef[] | null, s: SellerRef): { list: SellerRef[]; error: string } {
+/** 往放行或排除名单添加卖家（按 ref 去重；同一卖家的不同挂牌由后端按所有者合并；超上限返回错误文案） */
+export function addSellerRef(list: SellerRef[] | null, s: SellerRef): { list: SellerRef[]; error: string } {
   const cur = list ?? []
   if (cur.some((x) => x.ref === s.ref)) return { list: cur, error: '' }
-  if (cur.length >= EXCLUDE_SELLERS_MAX) return { list: cur, error: `排除的卖家最多 ${EXCLUDE_SELLERS_MAX} 个` }
+  if (cur.length >= ROUTE_SELLERS_MAX) return { list: cur, error: `每份名单最多 ${ROUTE_SELLERS_MAX} 个` }
   return { list: [...cur, s], error: '' }
 }
 

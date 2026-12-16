@@ -103,6 +103,12 @@ export const V1_ERRORS: ErrorDoc[] = [
     help: '/start',
   },
   {
+    code: 'quote_changed',
+    status: 409,
+    when: '指定挂牌的生效价与 X-ST-Expected-Price 不符，本次未转发、未扣费',
+    fix: '刷新报价，确认价格后再使用新的价格版本',
+  },
+  {
     code: 'request_too_large',
     status: 413,
     when: '请求体超过平台上限（默认 4 MB）',

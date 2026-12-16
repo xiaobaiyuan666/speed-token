@@ -24,6 +24,7 @@ export interface SellerBrief {
   real_name: string | null
   kyc_type: KycTypeCode
   seller_since: ISOTime | null
+  self_operated: boolean | null
 }
 
 export interface ListingPrice {
@@ -276,6 +277,7 @@ export interface ReviewQuery extends PageQuery {
   status?: ReviewStatusCode | 'all'
   type?: ReviewTypeCode
   model?: string
+  ownership?: 'self' | 'third'
   source?: SourceTag
   risk_tag?: string
   /** 卖方 / 资产名 / 域名 / 手机号 */
@@ -416,6 +418,7 @@ export interface AdminListingQuery extends PageQuery {
   /** live 在售、reviewing 审核中、attention 需关注、draft 草稿、all */
   tab?: 'all' | 'live' | 'reviewing' | 'attention' | 'draft'
   model?: string
+  ownership?: 'self' | 'third'
   source?: SourceTag
   seller_id?: ID
   pause_reason?: string

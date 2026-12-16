@@ -85,6 +85,7 @@ export interface AdminDispute {
   items: DisputeItem[] | null
   /** 待裁决超期（只标红，不自动判） */
   escalated_at: ISOTime | null
+  decision_reminder_at?: ISOTime
   withdrawn_at: ISOTime | null
   created_at: ISOTime
   updated_at: ISOTime
@@ -113,7 +114,7 @@ export interface DisputeTriageItem {
   listing_id: ID | null
   amount_micros: Micro
   count_method: 'tokenizer' | 'ratio' | 'unknown'
-  /** status_error / duplicate / token_mismatch / token_mismatch_estimate */
+  /** 响应、流式中断、断开、输出拦截、重复扣费和计量偏差等核对项 */
   anomalies: string[]
   proven: boolean
   detail: string
@@ -169,6 +170,7 @@ export interface AdminDisputeQuery extends PageQuery {
   /** true：升级过的（含已结案）；active：升级过且还没结案（超管待办落点） */
   escalated?: 'true' | 'active'
   appeal_pending?: 'true'
+  queue?: 'decide' | 'confirm'
 }
 
 /**

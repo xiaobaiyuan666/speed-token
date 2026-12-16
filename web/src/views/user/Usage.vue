@@ -30,10 +30,14 @@ import { BILLING_OPTIONS, billingTag, errMsg, loadModelOptions } from './Usage/u
 import { clientIdHintText, lookupMismatchText } from './Usage/lookup-mismatch'
 import { COL_KEY, OPTIONAL_COLS, readHiddenCols } from './Usage/columns'
 import LogDetailDrawer from './Usage/LogDetailDrawer.vue'
+import ChargeChecks from './Usage/ChargeChecks.vue'
+import { disputeDraft, responseIssue } from './Usage/chargeCheck'
+import type { ChargeCheck } from '@/api/console/usage'
+import BatchCompare from './Usage/BatchCompare.vue'
 import UsageChart from './Usage/UsageChart.vue'
 import TagBreakdown from './Usage/TagBreakdown.vue'
 import { UNTAGGED, idQuery, tagOptions as buildTagOptions, tagQuery, type IdKind } from './Usage/tags'
-import CreateDisputeModal, { type DisputeTarget } from './Disputes/CreateDisputeModal.vue'
+import CreateDisputeModal, { type DisputeTarget, type DisputeReceipt } from './Disputes/CreateDisputeModal.vue'
 import { downloadFile } from '@/utils/download'
 import ProjectBreakdown from './Usage/ProjectBreakdown.vue' // 按项目汇总
 import { listProjects } from '@/api/console/projects'
@@ -349,6 +353,11 @@ onMounted(() => {
   if (typeof q.request_id === 'string') {
     filters.requestId = q.request_id
     filters.range = '7d'
+    if (typeof q.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.date) && dayjs(q.date).format('YYYY-MM-DD') === q.date) {
+      filters.range = 'custom'
+      filters.custom = [q.date, q.date]
+    }
+    if ((q.detail === '1' || q.detail === 'recent') && q.request_id) openById(q.request_id)
   }
   // ?client_request_id=（我的追踪号）、?tag=（untagged=1 只看没打标签的）
   if (typeof q.client_request_id === 'string') {
@@ -395,10 +404,12 @@ const rangeText = computed(() => {
 
 const drawerVisible = ref(false)
 const drawerId = ref<string | null>(null)
+const checking = ref<ChargeCheck>()
 function openDetail(r: CallLog) {
   openById(r.request_id)
 }
-function openById(id: string) {
+function openById(id: string, check?: ChargeCheck) {
+  checking.value = check
   drawerId.value = id
   drawerVisible.value = true
 }
@@ -417,16 +428,20 @@ function pickTag(v: string) {
 const selectable = (r: CallLog) => (r.can_dispute ?? (r.billing_state.startsWith('charged') && r.cost_micros > 0)) && !!r.listing_id
 const tableRows = computed(() => rows.value.map((r) => ({ ...r, disabled: !selectable(r) })))
 const selected = ref<string[]>([])
-const selectedRows = computed(() => rows.value.filter((r) => selected.value.includes(r.request_id)))
+const selectedRows = computed(() => rows.value.filter((r) => selectable(r) && selected.value.includes(r.request_id)))
 
 const disputeVisible = ref(false)
 const disputeTargets = ref<DisputeTarget[]>([])
+const draft = ref<ReturnType<typeof disputeDraft>>()
 function disputeFromDrawer(d: CallLogDetail) {
+  draft.value = disputeDraft(d, checking.value)
   disputeTargets.value = [{ request_id: d.request_id, model_code: d.model_code, seller_name: d.seller_name, seller_id: d.seller_id, cost_micros: d.cost_micros }]
   disputeVisible.value = true
 }
 /** 属于多个卖家时不再拦，弹窗里按卖家自动分组、各建一笔 */
 function disputeSelected() {
+  if (!selectedRows.value.length) return
+  draft.value = undefined
   disputeTargets.value = selectedRows.value.map((r) => ({
     request_id: r.request_id,
     model_code: r.model_code,
@@ -436,7 +451,10 @@ function disputeSelected() {
   }))
   disputeVisible.value = true
 }
-function onDisputed() {
+const receipts = ref<DisputeReceipt[]>([])
+function onDisputed(created: DisputeReceipt[]) {
+  receipts.value.push(...created)
+  void load()
   drawerVisible.value = false
   selected.value = []
 }
@@ -446,9 +464,19 @@ function onDisputed() {
   <div class="st-page">
     <PageHeader description="查看每次调用的模型、挂牌、Token 用量与费用，可对扣费发起争议。">
       <template #extra>
+        <BatchCompare :model="applied.model" />
+        <ChargeChecks @review="openById($event.request_id, $event)" />
         <router-link to="/buy/disputes"><a-button>争议记录</a-button></router-link>
       </template>
     </PageHeader>
+
+    <a-alert v-if="receipts.length" class="us__receipts" type="success" closable @close="receipts = []">
+      <template #title>已提交 {{ receipts.length }} 笔争议</template>
+      <div v-for="r in receipts" :key="r.id" class="us__receipt">
+        <span>{{ r.seller }} · {{ r.count }} 条请求</span>
+        <router-link :to="{ path: '/buy/disputes', query: { id: r.id } }" target="_blank" rel="noopener">跟踪 {{ r.no }} ↗</router-link>
+      </div>
+    </a-alert>
 
     <div class="us__stats st-m-cols-2">
       <div v-for="c in statCards" :key="c.label" class="st-stat-card us__stat">
@@ -685,10 +713,11 @@ function onDisputed() {
           </a-table-column>
           <a-table-column title="状态" :width="100">
             <template #cell="{ record }">
-              <!-- 内容安全拦截（输入命中不计费；输出中途命中按实际用量计费、success 为真，所以先判它） -->
+              <!-- 内容安全中断优先单独说明，计费状态仍按实际账单展示。 -->
               <a-tooltip v-if="isContentBlocked(record.error_code)" :content="CONTENT_BLOCKED_HINT">
                 <a-tag size="small" class="st-tag st-tag--orange">{{ CONTENT_BLOCKED_LABEL }}</a-tag>
               </a-tooltip>
+              <a-tag v-else-if="responseIssue(record)" size="small" class="st-tag st-tag--orange">{{ responseIssue(record) }} {{ record.status_code }}</a-tag>
               <a-tag v-else-if="record.success" size="small" class="st-tag st-tag--green">成功</a-tag>
               <a-tooltip v-else :content="record.fix ? `${record.error_code}：${record.fix}` : (record.error_code ?? '')" :disabled="!record.error_code">
                 <a-tag size="small" class="st-tag st-tag--red">{{ record.billing_state === 'blocked' ? '已拦截' : '失败' }} {{ record.status_code ?? '' }}</a-tag>
@@ -708,12 +737,19 @@ function onDisputed() {
       </a-table>
     </div>
 
-    <LogDetailDrawer v-model:visible="drawerVisible" :request-id="drawerId" @dispute="disputeFromDrawer" />
-    <CreateDisputeModal v-model:visible="disputeVisible" :targets="disputeTargets" @created="onDisputed" />
+    <LogDetailDrawer v-model:visible="drawerVisible" :request-id="drawerId"
+      :check="checking"
+      :recent="route.query.detail === 'recent' && route.query.request_id === drawerId"
+      @posted="load" @dispute="disputeFromDrawer" />
+    <CreateDisputeModal v-model:visible="disputeVisible" :targets="disputeTargets"
+      :initial-reason="draft?.reason" :initial-statement="draft?.statement" @created="onDisputed" />
   </div>
 </template>
 
 <style scoped>
+.us__receipts { margin-bottom: 16px; }
+.us__receipt { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-top: 6px; }
+.us__receipt a { color: rgb(var(--primary-6)); text-decoration: underline; }
 .us__stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
 .us__filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
 .us__more { font-size: 13px; }

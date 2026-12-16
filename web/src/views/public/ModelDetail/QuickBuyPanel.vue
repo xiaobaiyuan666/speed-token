@@ -1,17 +1,8 @@
 <script setup lang="ts">
-/**
- * 右侧「接入这个模型」面板（原「快速买入」面板）：
- * ① API Key → ② 接入地址 + 模型名 + 调用示例 + 试调 → ③ 余额 / 充值 → ④ 常驻一行：中转披露短句 +「只用官方直连挂牌」开关
- * → ⑤「高级」折叠：路由方式（智能路由 / 指定挂牌）、该挂牌失败时、开发者用法。
- * 登录后读 GET /api/console/hall/quick-buy?model=&listing=&fallback=；一键创建 POST /api/console/hall/quick-buy/key；
- * 「只用官方直连挂牌」默认只改当前 Key，改账号级 PUT /api/console/buy/routing 要先确认；
- * 充值走钱包同一个 RechargeModal（entry=quick_buy；限额按 /recharge-limits，首充上限内截预设金额）。
- * 游客看到披露短句和「高级」里的路由部分，主按钮换成「登录后接入」。
- * 还没有 Key、余额也不够时，① 里合成一个主按钮「充值并创建 Key」：先充值，到账后自动建 Key 并显示带明文的示例；
- *       建好后可「立即试调」。响应头等技术细节收进「高级 · 开发者用法」。
- * 对外：range-change 把按账号设置（只用官方直连、附加提示词偏好、当前 Key）算好的智能路由区间交给页面价格卡。
- */
+/** 接入示例和 Key 测试使用页面同一份选择。指定报价策略的改选仅适用于带回退请求头的示例。 */
 import { PER_REQUEST_NOTE } from '@/utils/legal'
+import SupplyPreview from '@/components/SupplyPreview.vue'
+import { exampleCallType, repeatKeyFor } from '@/components/supplyPreview'
 import Term from '@/components/Term.vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { computed, ref, watch } from 'vue'
@@ -33,19 +24,24 @@ import {
 import { putRouting } from '@/api/console/routing'
 import { updateKey } from '@/api/console/keys'
 import { overheadSpan, perRequestText } from '@/utils/overhead'
-import { supplierLine, type PriceRange, type QuoteRow } from '@/api/market'
+import type { PriceRange, QuoteRow } from '@/api/market'
 import { sellerGroupLabel } from '@/utils/seller-group' // 「卖家 · 分组」
 import { isApiError } from '@/api/errors'
 import { useSessionStore } from '@/stores/session'
 import RechargeModal from '@/views/user/Wallet/RechargeModal.vue'
 import KeyTryButton from '@/components/KeyTryButton.vue'
+import { SORT_SUFFIXES, supplyModelName, withPriority, type SupplyChoice } from './supply'
 import type { EmptyCause, PanelRangeState } from './priceRange'
 import { pinConflict, pinConflictText } from './pinConflict'
+import { panelIssue } from './record'
 import { exampleKeyOf, langFits, RESPONSES_NOTE, type ExampleLang } from '@/utils/apiExamples'
 import { embedExampleKey, isEmbedLike, kindBillingNote, kindEndpoints } from '@/utils/model-kind'
 
 const props = defineProps<{
   modelCode: string
+  kind?: string | null
+  choice: SupplyChoice
+  issue: string
   quotes: QuoteRow[]
   /** 游客用：报价表接口给的智能路由区间 */
   guestRange: PriceRange | null
@@ -53,32 +49,34 @@ const props = defineProps<{
   privacyText: string
 }>()
 
-const emit = defineEmits<{ 'pinned-change': [shortCode: string | null]; 'range-change': [state: PanelRangeState] }>()
+const emit = defineEmits<{ 'try-online': []; browse: []; self: []; platform: []; refresh: []; status: [loading: boolean, error: string]; 'range-change': [state: PanelRangeState] }>()
 
 const route = useRoute()
 const router = useRouter()
 /** 直达实名页签，实名通过后自动回到本页（KycTab 读 redirect） */
 function goKyc() {
-  void router.push({ path: '/account', query: { tab: 'kyc', redirect: route.fullPath } })
+  void router.push({ path: '/account', query: { tab: 'kyc', redirect: returnToModel() } })
 }
 const session = useSessionStore()
 
 /* ------------------------------------------------------------ ① 路由方式 */
 
-const mode = ref<'smart' | 'pinned'>('smart')
-const pinned = ref<string | undefined>()
-const fallback = ref<'error' | 'smart'>('error')
-const pinnedByBuy = ref(false)
+const pinned = computed(() => props.choice.kind === 'pin' ? props.choice.listing : undefined)
+const priority = computed(() => props.choice.kind === 'platform' ? props.choice.priority : '')
+const priorityLabel = computed(() => SORT_SUFFIXES.find((v) => v.suffix === priority.value)?.label || '沿用默认')
+const fallback = ref<'error' | 'smart' | 'guard'>('error')
+// 换账号、改选或原报价失效后，上一条报价的改选授权不延续。
+watch([pinned, () => props.issue, () => session.account?.id], () => { fallback.value = 'error' })
 
 const buyable = computed(() => props.quotes.filter((q) => !q.mine && q.can_buy))
 // 只剩「附加提示词由买家承担」的挂牌：默认智能路由不选（登录后由 panel.no_clean_warning 提示；未登录时在这里说明原因）
 const onlyOverhead = computed(() => buyable.value.length > 0 && buyable.value.every((q) => q.overhead_bearer === 'buyer'))
 const pinnedQuote = computed(() => props.quotes.find((q) => q.short_code === pinned.value) ?? null)
+const guardedPrice = computed(() => fallback.value === 'guard' ? pinnedQuote.value?.price_id : undefined)
 
-watch([mode, pinned], () => emit('pinned-change', mode.value === 'pinned' ? (pinned.value ?? null) : null))
-watch(mode, (m) => {
-  if (m === 'pinned' && !pinned.value) pinned.value = buyable.value[0]?.short_code
-  if (m === 'smart') pinnedByBuy.value = false
+const pinnedLabel = computed(() => {
+  const q = pinnedQuote.value
+  return q ? sellerGroupLabel(q) : ''
 })
 
 /* ------------------------------------------------------------ 面板数据 */
@@ -91,38 +89,47 @@ const loadError = ref('')
 let seq = 0
 
 async function load() {
-  if (!props.loggedIn) {
+  const my = ++seq
+  if (!props.loggedIn || props.issue) {
     panel.value = null
+    loading.value = false
+    loadError.value = ''
+    if (!props.loggedIn) keyId.value = undefined
     return
   }
-  const my = ++seq
   loading.value = true
   loadError.value = ''
-  const listing = mode.value === 'pinned' && pinned.value ? pinned.value : undefined
+  const listing = pinned.value
+  panel.value = null
   try {
     const r = await getQuickBuy(
-      { model: props.modelCode, listing, fallback: listing && fallback.value === 'smart' ? 'smart' : undefined },
+      { model: props.modelCode, listing, expected_price_id: guardedPrice.value, fallback: listing && fallback.value === 'smart' ? 'smart' : undefined },
       { silent: true },
     )
     if (my !== seq) return
+    if (r.model_code !== props.modelCode || r.model_param !== (listing ? r.model_code + '@' + listing : r.model_code)
+      || (listing ? r.mode !== 'pinned' || r.listing?.short_code !== listing : r.mode !== 'smart')) {
+      loadError.value = '接入信息与所选报价不一致，请重试或重新选择。'
+      return
+    }
+    if (listing) {
+      loadError.value = panelIssue(pinnedQuote.value, r.listing)
+      if (loadError.value) return
+    }
     panel.value = r
     if (!r.keys.some((k) => k.id === keyId.value)) keyId.value = r.keys.find((k) => k.default)?.id ?? r.keys[0]?.id
   } catch (e) {
     if (my !== seq) return
-    if (isApiError(e) && (e.code === 'route_preference_conflict' || e.code === 'self_listing_not_allowed' || e.status === 404) && listing) {
-      // 指定的挂牌不满足当前设置：回到智能路由
-      Message.warning(e.code === 'not_found' ? '该挂牌已不在售，已切回智能路由' : e.message)
-      mode.value = 'smart'
-      pinned.value = undefined
-      return
-    }
-    loadError.value = isApiError(e) ? e.display : '接入面板加载失败'
+    loadError.value = isApiError(e)
+      ? (listing && e.status === 404 ? `报价 ${listing} 已不在售，请重新选择。` : e.display)
+      : '接入面板加载失败'
   } finally {
     if (my === seq) loading.value = false
   }
 }
 
-watch(() => [props.modelCode, props.loggedIn, mode.value, pinned.value, fallback.value], load, { immediate: true })
+watch([() => props.modelCode, () => props.loggedIn, () => session.account?.id, () => props.issue, pinned, pinnedQuote, fallback],
+  () => load(), { immediate: true })
 
 /* ------------------------------------------------------------ 只用官方直连（账号级） */
 
@@ -138,10 +145,6 @@ async function setOfficial(v: boolean | (string | number | boolean)[]) {
   try {
     await putRouting({ route_source: on ? 'official_only' : 'any' })
     Message.success(on ? '已开启「只用官方直连挂牌」（账号设置）' : '已关闭「只用官方直连挂牌」（账号设置）')
-    if (on && pinnedQuote.value && pinnedQuote.value.source_tag !== 'official') {
-      mode.value = 'smart'
-      pinned.value = undefined
-    }
     await load()
   } catch {
     /* http 层已提示 */
@@ -158,10 +161,6 @@ async function setKeyOfficial(on: boolean) {
   try {
     await updateKey(k.id, { route_source: on ? 'official_only' : 'any' })
     Message.success(on ? `已只给 Key「${k.name}」开启「只用官方直连挂牌」` : `已关闭 Key「${k.name}」的「只用官方直连挂牌」`)
-    if (on && pinnedQuote.value && pinnedQuote.value.source_tag !== 'official') {
-      mode.value = 'smart'
-      pinned.value = undefined
-    }
     await load()
   } catch {
     /* http 层已提示 */
@@ -195,19 +194,6 @@ function onOfficialToggle(v: boolean | (string | number | boolean)[]) {
   else if (keyOfficial.value) void setKeyOfficial(false)
 }
 
-/** 「高级」折叠：默认收起；切到指定挂牌、出现附加提示词告警时自动展开一次，之后买家仍可自己收起 */
-const advKeys = ref<string[]>([])
-watch(
-  () => mode.value === 'pinned' || !!(props.loggedIn && panel.value?.no_clean_warning),
-  (open) => {
-    if (open) advKeys.value = ['adv']
-  },
-  { immediate: true },
-)
-function onAdvChange(keys: (string | number)[]) {
-  advKeys.value = keys.map(String)
-}
-
 const range = computed<QuickBuyPriceRange | PriceRange | null>(() => {
   if (!props.loggedIn) return props.guestRange
   if (!panel.value) return null
@@ -235,7 +221,7 @@ watch(
 /** 指定中转挂牌与「只用官方直连」冲突：按当前 Key 与账号设置分别说清楚，并给出改法 */
 const conflict = computed(() =>
   pinConflict({
-    pinned: mode.value === 'pinned',
+    pinned: !!pinned.value,
     source: pinnedQuote.value?.source_tag,
     keyOfficial: keyOfficial.value,
     accountOfficial: accountOfficial.value,
@@ -243,12 +229,8 @@ const conflict = computed(() =>
 )
 const pinnedConflict = computed(() => conflict.value !== null)
 const conflictText = computed(() => pinConflictText(conflict.value, selectedKey.value?.name))
-/** 可改用的官方直连挂牌：报价表顺序里第一个能买的 */
-const officialPick = computed(() => buyable.value.find((q) => q.source_tag === 'official') ?? null)
-function switchToOfficialPin() {
-  if (officialPick.value) pinned.value = officialPick.value.short_code
-  else mode.value = 'smart'
-}
+// 在线体验用独立 Key，不能把当前 API Key 的限制误报为平台限制。
+watch([loading, loadError], ([busy, error]) => emit('status', busy, error), { immediate: true })
 
 /* ------------------------------------------------------------ ② API Key */
 
@@ -311,10 +293,13 @@ function goNewKey() {
   router.push({ path: '/buy/keys', query: { action: 'create' } })
 }
 
+const repeatKey = computed(() => repeatKeyFor(
+  router.options.history.state?.repeatKey, props.modelCode, pinned.value, panel.value?.keys ?? [],
+))
 const keyOptions = computed(() =>
   (panel.value?.keys ?? []).map((k) => ({
     value: k.id,
-    label: `${k.name}（${k.prefix}****${k.tail}）`,
+    label: `${k.name}（${k.prefix}****${k.tail}）${repeatKey.value?.id === k.id ? ' · 上次使用' : ''}`,
   })),
 )
 
@@ -356,6 +341,10 @@ watch(protocol, (p) => {
   if (!langFits(lang.value, p)) lang.value = 'curl'
 })
 
+watch(guardedPrice, (price) => {
+  if (price && (lang.value === 'codex' || lang.value === 'claude_code')) lang.value = 'curl'
+})
+
 const keyText = computed(() => {
   if (created.value?.secret && created.value.id === keyId.value) return created.value.secret
   if (selectedKey.value) return `${selectedKey.value.prefix}****${selectedKey.value.tail}`
@@ -364,16 +353,19 @@ const keyText = computed(() => {
 const keyIsPlain = computed(() => !!created.value?.secret && created.value.id === keyId.value)
 
 // 向量 / 重排模型只有 /v1/embeddings、/v1/rerank 的 curl、Python、TS 三种示例
-const embedKind = computed(() => isEmbedLike(panel.value?.kind))
+const embedKind = computed(() => isEmbedLike(panel.value?.kind ?? props.kind))
 const exampleKey = computed<QuickBuyExampleKey>(() =>
   embedKind.value
     ? (embedExampleKey(panel.value?.kind, lang.value === 'python' || lang.value === 'typescript' ? lang.value : 'curl') as QuickBuyExampleKey)
     : exampleKeyOf(lang.value, protocol.value),
 )
+const modelName = computed(() => supplyModelName(panel.value?.model_code || props.modelCode, props.choice))
 const code = computed(() => {
-  const raw = panel.value?.examples[exampleKey.value]
+  if (!panel.value) return ''
+  const raw = panel.value.examples[exampleKey.value]
+  if (guardedPrice.value && !raw?.includes('X-ST-Expected-Price')) return ''
   if (!raw) return ''
-  return raw.split(QUICK_BUY_KEY_PLACEHOLDER).join(keyText.value)
+  return withPriority(raw, panel.value.model_code, priority.value).split(QUICK_BUY_KEY_PLACEHOLDER).join(keyText.value)
 })
 
 async function copyExample() {
@@ -393,41 +385,64 @@ function focus() {
   highlight.value = true
   setTimeout(() => (highlight.value = false), 1600)
 }
-function pin(short: string) {
-  mode.value = 'pinned'
-  pinned.value = short
-  pinnedByBuy.value = true
-  focus()
+defineExpose({ focus })
+
+function returnToModel() {
+  return router.resolve({ path: route.path, query: { ...route.query, buy: '1' }, hash: route.hash }).fullPath
 }
-/** 页面顶部「供应方式」切回自动 / 按偏好时取消指定 */
-function unpin() {
-  mode.value = 'smart'
-}
-defineExpose({ focus, pin, unpin })
 
 function goLogin() {
-  router.push({ path: '/login', query: { mode: 'code', redirect: route.fullPath } })
+  router.push({ path: '/login', query: { mode: 'code', redirect: returnToModel() } })
 }
 </script>
 
 <template>
   <div ref="root" class="qb st-card" :class="{ 'is-focus': highlight }">
-    <div class="qb__title">接入</div>
+    <div class="qb__title">
+      接入
+      <a-button v-if="!embedKind && !issue && !loadError" class="qb__trial" size="small" :disabled="loading" @click="emit('try-online')">
+        {{ pinned ? '试用此报价' : '试用此策略' }}
+      </a-button>
+    </div>
 
-    <!-- 游客 -->
-    <template v-if="!loggedIn">
+    <a-alert v-if="issue" :type="choice.kind === 'pick' && buyable.length ? 'info' : 'warning'" class="qb__alert">{{ issue }}</a-alert>
+    <div v-else-if="pinnedQuote" class="qb__selection">
+      <strong>{{ pinnedLabel }} · {{ pinned }}</strong>
+      <SourceTag :source="pinnedQuote.source_tag" :self-operated="pinnedQuote.self_operated" :mine="pinnedQuote.mine" />
+      <div class="qb__fixed">
+        输入 <UnitPrice :value="pinnedQuote.price_in_micros_per_m" bare primary />
+        <template v-if="!embedKind"> · 输出 <UnitPrice :value="pinnedQuote.price_out_micros_per_m" bare primary /></template>
+        <span class="qb__unit">¥ / 百万 token</span>
+        <div>仅本次指定，仍受账号和 Key 设置限制。</div>
+        <div v-if="pinnedQuote.overhead_bearer === 'buyer' && pinnedQuote.overhead_in_tokens" class="qb__warn-text">
+          附加提示词由买家承担，每次另计约 {{ overheadSpan(pinnedQuote.overhead_min_tokens, pinnedQuote.overhead_in_tokens) }} 输入 token，
+          {{ perRequestText(pinnedQuote.per_request_overhead_micros, pinnedQuote.per_request_overhead_max_micros) }}（{{ PER_REQUEST_NOTE }}）{{ pinnedQuote.overhead_unstable ? '（附加量不固定）' : '' }}。余额不足最高额时请求会被拦下。
+        </div>
+      </div>
+    </div>
+    <p v-else class="qb__muted">平台选择 · {{ priorityLabel }}，按实际命中的报价计费。</p>
+    <div v-if="choice.kind !== 'platform'" class="qb__conflict-acts">
+      <a-link @click="emit('browse')">{{ !buyable.length ? '查看供给' : pinned ? '重选报价' : '去选报价' }}</a-link>
+      <a-link @click="emit('platform')">改由平台选择</a-link>
+    </div>
+    <template v-if="!issue && !loggedIn">
+      <div class="qb__addr"><span class="qb__addr-k">模型名</span><CopyText :text="modelName" mono /></div>
       <p class="qb__muted">登录后创建 API Key，获取接入地址与调用示例。</p>
       <a-button type="primary" long size="large" class="qb__cta" @click="goLogin">登录后接入</a-button>
       <p class="qb__muted qb__center">手机号注册即可使用。</p>
-      <p v-if="onlyOverhead" class="qb__muted">
+      <p v-if="!pinned && onlyOverhead" class="qb__muted">
         该模型仅有「附加提示词由买家承担」的挂牌，智能路由默认不选用；登录后可在「路由配置 › 高级设置」中允许，或在「卖家报价」中指定挂牌。
       </p>
     </template>
 
-    <template v-else>
+    <template v-else-if="!issue">
       <a-alert v-if="loadError" type="error" class="qb__alert">
         {{ loadError }}
-        <template #action><a-button size="mini" @click="load">重试</a-button></template>
+        <router-link v-if="pinned" to="/buy/routing">查看路由设置</router-link>
+        <template #action>
+          <a-button v-if="pinned" size="mini" @click="emit('refresh')">刷新报价</a-button>
+          <a-button v-else size="mini" @click="load">重试</a-button>
+        </template>
       </a-alert>
       <a-skeleton v-if="loading && !panel" animation><a-skeleton-line :rows="5" /></a-skeleton>
 
@@ -444,6 +459,10 @@ function goLogin() {
               <a-select v-model="keyId" :options="keyOptions" class="qb__key" placeholder="选择 Key" />
               <a-button @click="goNewKey"><template #icon><IconPlus /></template>新建</a-button>
             </div>
+            <p v-if="repeatKey && repeatKey.id !== keyId" class="qb__muted-sm">
+              上次扣费用的是 {{ repeatKey.name }}（尾号 {{ repeatKey.tail }}）
+              <a-link :hoverable="false" @click="keyId = repeatKey.id">沿用上次 Key</a-link>
+            </p>
             <p v-if="selectedKey && selectedKey.quota_limit_micros !== null" class="qb__muted-sm">
               额度 已用 <Money :value="selectedKey.quota_used_micros" /> / <Money :value="selectedKey.quota_limit_micros" />
             </p>
@@ -479,7 +498,7 @@ function goLogin() {
         </section>
 
         <!-- ② 接入地址 + 模型名 + 调用示例 + 试调 -->
-        <section class="qb__sec">
+        <section v-if="!pinnedConflict" class="qb__sec">
           <div class="qb__step"><span class="qb__no">2</span>接入</div>
           <a-radio-group v-if="!embedKind" v-model="protocol" type="button" size="small" class="qb__tabs">
             <a-radio value="openai">OpenAI 格式</a-radio>
@@ -491,25 +510,43 @@ function goLogin() {
           </div>
           <div class="qb__addr">
             <span class="qb__addr-k">模型名</span>
-            <CopyText :text="panel.model_param" />
+            <CopyText :text="modelName" />
           </div>
-          <p v-if="mode === 'pinned' && pinnedQuote" class="qb__info">已指定挂牌 {{ pinnedQuote.short_code }}，固定按该挂牌价计费（在「高级」里改回智能路由）。</p>
-          <p v-if="pinnedConflict" class="qb__warn-text">按当前「只用官方直连」设置，这个示例调用会被拒绝，改法见下方提示。</p>
-          <p class="qb__muted-sm">在 Cherry Studio、Cursor 等工具里填这两项和上面的 Key 即可。</p>
+          <div v-if="pinned" class="qb__selection">
+            <span class="qb__label">指定报价失败时</span>
+            <a-radio-group v-model="fallback" size="small">
+              <a-radio value="error">失败报错</a-radio>
+              <a-radio v-if="pinnedQuote?.price_id" value="guard">变价停止</a-radio>
+              <a-radio value="smart">平台另选一次</a-radio>
+            </a-radio-group>
+            <p v-if="guardedPrice" class="qb__muted-sm">
+              示例和测试调用会核对当前价格版本。变价后返回 409，不扣费。自行接入时请保留 <code>X-ST-Expected-Price</code> 请求头。
+            </p>
+            <p v-else-if="fallback === 'smart'" class="qb__warn-text">
+              仅带 <code>X-ST-Fallback: smart</code> 的请求允许另选，卖家和价格可能变化。在线体验和测试调用不带此请求头。
+              <template v-if="!code.includes('X-ST-Fallback')">当前示例未启用另选。</template>
+            </p>
+          </div>
+          <SupplyPreview
+            v-if="keyId && modelName && !loading && !loadError && !issue"
+            :key-id="keyId" :model="modelName" :call-type="exampleCallType(panel.kind, protocol, lang)"
+            :smart="!!pinned && fallback === 'smart' && code.includes('X-ST-Fallback')"
+          />
+          <p v-if="!guardedPrice" class="qb__muted-sm">在 Cherry Studio、Cursor 等工具里填这两项和上面的 Key 即可。</p>
           <a-radio-group v-model="lang" type="button" size="small" class="qb__tabs">
             <a-radio value="curl">curl</a-radio>
             <a-radio value="python">Python</a-radio>
             <a-radio value="typescript">TS</a-radio>
-            <a-radio v-if="!embedKind && protocol === 'anthropic'" value="claude_code">Claude Code</a-radio>
+            <a-radio v-if="!guardedPrice && !embedKind && protocol === 'anthropic'" value="claude_code">Claude Code</a-radio>
             <a-radio v-if="!embedKind && protocol === 'openai'" value="responses">Responses</a-radio>
-            <a-radio v-if="!embedKind && protocol === 'openai'" value="codex">Codex</a-radio>
+            <a-radio v-if="!guardedPrice && !embedKind && protocol === 'openai'" value="codex">Codex</a-radio>
           </a-radio-group>
           <div class="qb__code">
             <a-button size="mini" type="text" class="qb__code-copy" aria-label="复制" @click="copyExample"><template #icon><IconCopy /></template></a-button>
             <pre>{{ code || '暂无示例' }}</pre>
           </div>
           <p class="qb__muted-sm">
-            model 写 <span class="st-num">{{ panel.model_param }}</span>。
+            model 写 <span class="st-num">{{ modelName }}</span>。
             <template v-if="embedKind">接口 {{ kindEndpoints(panel.kind).join('、') }}，鉴权 Authorization: Bearer；{{ kindBillingNote(panel.kind) }}。</template>
             <template v-else-if="lang === 'codex' || lang === 'responses'">{{ RESPONSES_NOTE }}</template>
             <template v-else-if="protocol === 'openai'">接口 /v1/chat/completions，鉴权 Authorization: Bearer。</template>
@@ -521,8 +558,8 @@ function goLogin() {
           </p>
           <a-button type="primary" long size="large" class="qb__cta" :disabled="!code" @click="copyExample">复制调用示例</a-button>
           <!-- 与快速开始页一致，没有明文时按 Key ID 由平台代为试调，不再要求先重置 Key -->
-          <KeyTryButton v-if="!embedKind && keyIsPlain && created?.secret" :secret="created.secret" :model="panel.model_param" />
-          <KeyTryButton v-else-if="!embedKind && panel.has_key && keyId" :key-id="keyId" :model="panel.model_param" />
+          <KeyTryButton :key="modelName + ':new'" v-if="!embedKind && keyIsPlain && created?.secret" :secret="created.secret" :model="modelName" :expected-price="guardedPrice" />
+          <KeyTryButton :key="modelName + ':' + keyId" v-else-if="!embedKind && panel.has_key && keyId" :key-id="keyId" :model="modelName" :expected-price="guardedPrice" />
         </section>
 
         <!-- ③ 余额 / 充值 -->
@@ -538,17 +575,20 @@ function goLogin() {
           <a-button v-if="lowBalance" type="primary" long status="danger" class="qb__low" @click="rechargeVisible = true">
             余额不足，去充值
           </a-button>
-          <p v-if="panel.gift_only_warning" class="qb__warn-text">赠送余额只能用于平台自营挂牌，所选路由会命中第三方挂牌，请先充值。</p>
+          <p v-if="panel.gift_only_warning" class="qb__warn-text">赠送余额只能用于平台自营报价，当前选择可能使用第三方报价。
+            <a-link v-if="quotes.some(q => q.self_operated && q.can_buy && !q.mine)" @click="emit('self')">筛选平台自营</a-link>
+            <template v-else>当前暂无可选自营报价。</template>
+          </p>
         </section>
       </template>
     </template>
 
     <!-- ④ 常驻：中转披露短句 +「只用官方直连挂牌」（披露位置；不收进「高级」） -->
-    <section class="qb__sec qb__disclose">
-      <p v-if="mode === 'pinned' && pinnedQuote?.source_tag === 'relay'" class="qb__privacy">
+    <section v-if="!issue && !loadError" class="qb__sec qb__disclose">
+      <p v-if="pinnedQuote?.source_tag === 'relay'" class="qb__privacy">
         该挂牌是中转来源，请求内容会经过卖家的中转站及其上游。
       </p>
-      <p v-else-if="mode === 'smart' && !officialEffective" class="qb__privacy"><Term k="智能路由" />可能选中<Term k="中转" /><Term k="挂牌" />，请求内容会经过卖家的中转站及其上游。</p>
+      <p v-else-if="!pinned && !officialEffective" class="qb__privacy"><Term k="智能路由" />可能选中<Term k="中转" /><Term k="挂牌" />，请求内容会经过卖家的中转站及其上游。</p>
       <div v-if="loggedIn" class="qb__official-wrap">
         <div class="qb__official">
           <a-checkbox :model-value="officialEffective" :disabled="savingOfficial || !panel" @change="onOfficialToggle">
@@ -569,62 +609,19 @@ function goLogin() {
       <a-alert v-if="pinnedConflict" type="warning" class="qb__alert">
         {{ conflictText }}
         <div class="qb__conflict-acts">
-          <a-link size="mini" @click="switchToOfficialPin">{{ officialPick ? `改用官方直连挂牌 ${officialPick.short_code}` : '没有可指定的官方直连挂牌，改回智能路由' }}</a-link>
+          <a-link size="mini" @click="emit('browse')">重新选择报价</a-link>
           <a-link v-if="conflict === 'key' || conflict === 'both'" size="mini" :disabled="savingOfficial" @click="setKeyOfficial(false)">关闭该 API Key 的「只用官方直连」</a-link>
           <a-link v-if="conflict === 'account' || conflict === 'both'" size="mini" :disabled="savingOfficial" @click="confirmAccountOfficial(false)">关闭账号设置</a-link>
         </div>
       </a-alert>
-      <a-alert v-if="mode === 'smart' && loggedIn && panel?.no_clean_warning" type="warning" class="qb__alert">
+      <a-alert v-if="!pinned && loggedIn && panel?.no_clean_warning" type="warning" class="qb__alert">
         该模型仅有「附加提示词由买家承担」的挂牌，按当前设置无法调用。可在 <router-link to="/buy/routing?adv=1">路由配置 › 高级设置</router-link>中允许此类挂牌，或指定挂牌。
       </a-alert>
     </section>
 
-    <!-- ⑤ 高级：路由方式、该挂牌失败时、开发者用法 -->
-    <a-collapse :active-key="advKeys" :bordered="false" class="qb__adv" @change="onAdvChange">
-      <a-collapse-item key="adv">
-        <template #header>
-          高级设置<span class="qb__adv-sum">路由方式：{{ mode === 'pinned' ? '指定挂牌' : '智能路由' }}</span>
-        </template>
+    <a-collapse v-if="!issue && !loadError" :bordered="false" class="qb__adv">
+      <a-collapse-item key="adv" header="开发者用法">
         <div class="qb__adv-body">
-          <div class="qb__label">路由方式</div>
-          <a-radio-group v-model="mode" class="qb__mode">
-            <a-radio value="smart">智能路由</a-radio>
-            <a-radio value="pinned" :disabled="buyable.length === 0">指定挂牌</a-radio>
-          </a-radio-group>
-
-          <template v-if="mode === 'smart'">
-            <p class="qb__muted">在合格挂牌里按价格、成功率、延迟综合分配，出错自动切换，按实际命中挂牌的价格计费。</p>
-          </template>
-          <template v-else>
-            <a-select v-model="pinned" placeholder="选择挂牌" class="qb__pick" :trigger-props="{ autoFitPopupMinWidth: true }">
-              <a-option v-for="q in quotes" :key="q.short_code" :value="q.short_code" :disabled="q.mine || !q.can_buy">
-                <span class="qb__opt">
-                  <span class="qb__opt-name" :title="supplierLine(q.supplier) || undefined">{{ sellerGroupLabel(q) }}</span>
-                  <SourceTag :source="q.source_tag" :self-operated="q.self_operated" :mine="q.mine" />
-                  <span class="st-num qb__opt-price">
-                    <UnitPrice :value="q.price_in_micros_per_m" bare /><template v-if="!embedKind"> / <UnitPrice :value="q.price_out_micros_per_m" bare /></template>
-                  </span>
-                </span>
-              </a-option>
-            </a-select>
-            <p v-if="pinnedByBuy" class="qb__info">价格固定为该挂牌的挂牌价</p>
-            <div v-if="pinnedQuote" class="qb__fixed">
-              固定单价 输入 <UnitPrice :value="pinnedQuote.price_in_micros_per_m" bare primary /> · 输出
-              <span v-if="embedKind">—（不计费）</span><UnitPrice v-else :value="pinnedQuote.price_out_micros_per_m" bare primary />
-              <span class="qb__unit">¥ / 百万 token</span>
-              <div v-if="pinnedQuote.overhead_bearer === 'buyer' && pinnedQuote.overhead_in_tokens" class="qb__warn-text">
-                附加提示词由买家承担：每次另计约 {{ overheadSpan(pinnedQuote.overhead_min_tokens, pinnedQuote.overhead_in_tokens) }} 输入 token，
-                {{ perRequestText(pinnedQuote.per_request_overhead_micros, pinnedQuote.per_request_overhead_max_micros) }}（{{ PER_REQUEST_NOTE }}）{{ pinnedQuote.overhead_unstable ? '（附加量不固定）' : '' }}。余额不足最高额时请求会被拦下。
-              </div>
-            </div>
-            <div class="qb__label">该挂牌失败时</div>
-            <a-radio-group v-model="fallback" size="small">
-              <a-radio value="error">直接报错</a-radio>
-              <a-radio value="smart">改走智能路由一次</a-radio>
-            </a-radio-group>
-          </template>
-
-          <div class="qb__label">开发者用法</div>
           <p class="qb__muted-sm">
             指定挂牌时 model 写「模型名@短码」。响应头 <code>X-ST-Request-Id</code> 是请求 ID（出错时拿它在「用量明细」查原因），<code>X-ST-Listing</code>
             是实际命中的挂牌短码，<code>X-ST-Source</code> 是该挂牌的来源（official 官方直连 / relay 中转）。出错时错误体里的 <code>help</code> 是控制台里去哪改的页面路径。
@@ -638,10 +635,11 @@ function goLogin() {
 </template>
 
 <style scoped>
-.qb { padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; transition: box-shadow 0.3s; }
+.qb { scroll-margin-top: 76px; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; transition: box-shadow 0.3s; }
 .qb.is-focus { box-shadow: 0 0 0 2px var(--st-primary-fill); }
-.qb__title { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
-.qb__sec { padding: 10px 0; border-top: 1px solid var(--st-table-line); display: flex; flex-direction: column; gap: 6px; }
+.qb__title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+@media (min-width: 1101px) { .qb__trial { display: none; } }
+.qb__sec { min-width: 0; padding: 10px 0; border-top: 1px solid var(--st-table-line); display: flex; flex-direction: column; gap: 6px; }
 .qb__sec:first-of-type { border-top: none; }
 .qb__step { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .qb__step--row { justify-content: space-between; }
@@ -664,12 +662,7 @@ function goLogin() {
 .qb__addr :deep(*) { min-width: 0; word-break: break-all; }
 .qb__center { text-align: center; }
 .qb__link { text-decoration: none; }
-.qb__info { font-size: 12px; color: var(--st-primary-fill); margin: 0; }
-/* a-select 是多根组件（选择框 + teleport），scoped 属性落不到根上，要用 :deep */
-:deep(.qb__pick) { width: 100%; }
-.qb__opt { display: inline-flex; align-items: center; gap: 6px; }
-.qb__opt-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qb__opt-price { font-size: 12px; color: var(--st-text-2); }
+.qb__selection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
 .qb__fixed { font-size: 13px; }
 .qb__unit { font-size: 11px; color: var(--st-text-3); margin-left: 4px; }
 .qb__label { font-size: 12px; color: var(--st-text-3); }
@@ -687,7 +680,7 @@ function goLogin() {
 .qb__balance.low { color: var(--st-danger); }
 .qb__low { margin-top: 4px; }
 .qb__warn-text { font-size: 12px; color: var(--st-warning); margin: 0; line-height: 18px; }
-.qb__tabs { margin-bottom: 2px; }
+.qb__tabs { margin-bottom: 2px; display: flex; flex-wrap: wrap; row-gap: 4px; }
 .qb__code { position: relative; background: var(--st-ink); border-radius: 4px; }
 .qb__code pre {
   margin: 0;
@@ -706,7 +699,6 @@ function goLogin() {
 .qb__adv { border-top: 1px solid var(--st-table-line); }
 .qb__adv :deep(.arco-collapse-item-header) { font-size: 13px; font-weight: 600; padding-left: 20px; }
 .qb__adv :deep(.arco-collapse-item-content) { padding: 0 4px; }
-.qb__adv-sum { font-size: 12px; font-weight: 400; color: var(--st-text-3); margin-left: 8px; }
 .qb__adv-body { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .qb__disclose { gap: 4px; }
 .qb__ack { background: var(--st-warning-light); border-radius: 4px; padding: 6px 10px; font-size: 12px; line-height: 18px; }

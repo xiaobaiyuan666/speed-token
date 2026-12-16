@@ -55,9 +55,14 @@ export function adjustOf(r: { reversal_micros: number; adjustment_micros: number
   return (r.reversal_micros ?? 0) + (r.adjustment_micros ?? 0)
 }
 
-/** 卖出明细一次最多查 31 天、只按日期与挂牌筛：有挂牌的行带 listing_id，返还 / 调整行只带日期 */
-export function drillQuery(r: { day: string; listing_id: string | null }): Record<string, string> {
-  const q: Record<string, string> = { tab: 'logs', from: r.day, to: r.day }
-  if (r.listing_id) q.listing_id = r.listing_id
-  return q
+/** 日汇总按对账单归属日、挂牌、模型查分录。省略挂牌和模型只查无挂牌的调整。 */
+export function drillQuery(r: { day: string; listing_id: string | null; model_code: string | null }) {
+  return { day: r.day, ...(r.listing_id && { listing_id: r.listing_id }), ...(r.model_code && { model_code: r.model_code }) }
+}
+
+/** 逐笔调用按开始时间查，最多 31 天。直接使用已加载报表的日期，避免表单未提交或跨月后跳错区间。 */
+export function callQuery(range: { from: string; to: string }, listingId?: string) {
+  const { from, to } = range
+  const earliest = new Date(Date.parse(to) - 30 * 86400000).toISOString().slice(0, 10)
+  return { tab: 'logs', from: from < earliest ? earliest : from, to, ...(listingId && { listing_id: listingId }) }
 }

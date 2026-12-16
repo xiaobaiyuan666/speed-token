@@ -226,6 +226,7 @@ var errDisclosureRequired = httpx.BadRequest("首次创建 API Key 需要先阅�
 
 // createInput 是 create 的全部输入。
 type createInput struct {
+	VerifyDevice  func(pgx.Tx) error
 	UserID        int64
 	Spec          Spec
 	Via           int16
@@ -291,6 +292,12 @@ func createTx(ctx context.Context, tx pgx.Tx, in createInput) (*Created, error) 
 			if _, err := tx.Exec(ctx, `INSERT INTO api_key_disclosure_acks (id, user_id, disclosure_code, disclosure_version, api_key_id, ip, user_agent)
 				VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (user_id, disclosure_code, disclosure_version) DO NOTHING`,
 				ids.New(), in.UserID, DisclosureCode, ver, id, nullIP(in.IP), nullStr(in.UA)); err != nil {
+				return err
+			}
+		}
+		// 确认披露后、写入新 Key 前验证。验证失败将回滚本次披露记录。
+		if in.VerifyDevice != nil {
+			if err := in.VerifyDevice(tx); err != nil {
 				return err
 			}
 		}

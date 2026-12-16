@@ -217,6 +217,19 @@ func (s *Service) handleSalePrices(w http.ResponseWriter, r *http.Request) error
 		args = append(args, id)
 		conds = append(conds, fmt.Sprintf("p.id = $%d", len(args)))
 	}
+	if r.URL.Query().Get("for_me") == "1" {
+		st, err := staffOf(r)
+		if err != nil {
+			return err
+		}
+		args = append(args, st.ID)
+		conds = append(conds, fmt.Sprintf("r.status = %d AND r.requested_by <> $%d", enum.ApprovalPending, len(args)))
+		if st.Role == enum.RoleFinance {
+			conds = append(conds, "NOT r.floor_override")
+		} else if st.Role != enum.RoleSuper {
+			conds = append(conds, "false")
+		}
+	}
 	where := strings.Join(conds, " AND ")
 	from := ` FROM po_sale_price_requests r JOIN purchase_order_items i ON i.id = r.po_item_id JOIN purchase_orders p ON p.id = i.po_id WHERE ` + where
 	ctx := r.Context()
@@ -274,8 +287,8 @@ func (s *Service) handleSalePriceReview(w http.ResponseWriter, r *http.Request) 
 		var itemID, requester int64
 		var status int16
 		var override bool
-		if err := tx.QueryRow(ctx, `SELECT po_item_id, requested_by, status, floor_override FROM po_sale_price_requests WHERE id = $1`, id).
-			Scan(&itemID, &requester, &status, &override); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT po_item_id FROM po_sale_price_requests WHERE id = $1`, id).
+			Scan(&itemID); err != nil {
 			if db.IsNoRows(err) {
 				return httpx.NotFound("售价调整单不存在")
 			}
@@ -290,8 +303,10 @@ func (s *Service) handleSalePriceReview(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 		var in, outP, cr, cw int64
-		if err := tx.QueryRow(ctx, `SELECT price_in, price_out, price_cache_read, price_cache_write FROM po_sale_price_requests WHERE id = $1 FOR UPDATE`, id).
-			Scan(&in, &outP, &cr, &cw); err != nil {
+		// 等待采购单行锁期间另一人可能已处理，必须按加锁后的状态判定。
+		if err := tx.QueryRow(ctx, `SELECT price_in, price_out, price_cache_read, price_cache_write, requested_by, status, floor_override
+			FROM po_sale_price_requests WHERE id = $1 FOR UPDATE`, id).
+			Scan(&in, &outP, &cr, &cw, &requester, &status, &override); err != nil {
 			return err
 		}
 		if status != enum.ApprovalPending {
@@ -304,6 +319,9 @@ func (s *Service) handleSalePriceReview(w http.ResponseWriter, r *http.Request) 
 		}
 		if req.Approve && override && st.Role != enum.RoleSuper {
 			return httpx.E(httpx.CodeForbidden, "豁免售价下限的调价须超管复核")
+		}
+		if !req.Approve && strings.TrimSpace(req.Note) == "" {
+			return httpx.BadRequest("驳回请写原因")
 		}
 		now := s.now()
 		model = it.ModelCode

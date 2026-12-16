@@ -5,6 +5,7 @@
  */
 import { http, p, type RequestOptions } from '../http'
 import type { ID, ISOTime, KycType, Page, PayoutAccountStatus } from '../types'
+import type { PayoutHistoryItem } from '../generated/settlement'
 
 /** 后端小写英文码 pending / verified / failed / disabled；StatusTag kind="payoutAccount" 两种大小写都认 */
 export type PayoutStatusCode = 'pending' | 'verified' | 'failed' | 'disabled' | PayoutAccountStatus
@@ -34,6 +35,7 @@ export interface PayoutAccount {
   name_matches?: boolean | null
   /** 账户核验渠道结论（matched 一致 / mismatched 不一致 / bounced 退票 / unavailable 服务不可用）；没核验为 null */
   channel_outcome?: 'matched' | 'mismatched' | 'bounced' | 'unavailable' | null
+  channel_source?: 'fake' | 'unconfigured' | 'provider' | null
   channel_note?: string | null
   channel_checked_at?: ISOTime | null
 }
@@ -54,6 +56,8 @@ export interface VerifyPayoutResp {
 }
 
 export const listPayoutAccounts = (opts?: RequestOptions) => http.get<Page<PayoutAccount>>('/console/sell/payout-accounts', opts)
+export const listPayoutHistory = (id: ID, page: number, opts?: RequestOptions) =>
+  http.get<Page<PayoutHistoryItem>>(p`/console/sell/payout-accounts/${id}/history`, { ...opts, query: { page, page_size: 10 } })
 export const createPayoutAccount = (body: PayoutAccountInput, opts?: RequestOptions) =>
   http.post<PayoutAccount>('/console/sell/payout-accounts', body, opts)
 /** 修改后重提（回到待验证、进入冷却期）；也用于设为默认 { is_default: true } */

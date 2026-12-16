@@ -39,7 +39,7 @@ func (x *exchange) restoreModel(s modelState) {
 
 // nextModelPlan 按回退链顺序找下一个能出方案的备用模型，成功时 x.model 已换成它并返回它的方案。
 // accept 非空时方案还要过它（中途换时的余额预检），不过就恢复原状态试下一个。
-func (x *exchange) nextModelPlan(accept func(*plan) bool) (*plan, bool) {
+func (x *exchange) nextModelPlan(reason string, accept func(*plan) bool) (*plan, bool) {
 	for x.fbIdx < len(x.fbModels) {
 		code := x.fbModels[x.fbIdx]
 		x.fbIdx++
@@ -60,6 +60,9 @@ func (x *exchange) nextModelPlan(accept func(*plan) bool) (*plan, bool) {
 		x.affKey, x.affinity, x.affListing = x.affinityKey(), "", 0
 		pl, e := x.defaultPlan(nil)
 		if e == nil && (accept == nil || accept(pl)) {
+			if saved.from == "" {
+				x.fbReason = reason
+			}
 			x.applyAffinity(pl)
 			return pl, true
 		}

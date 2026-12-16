@@ -117,3 +117,28 @@ export const dismissRelatedParty = (id: ID, body: { note: string }, opts?: Reque
 /** 超管复核待处理的确认 / 排除：action 必须与发起时一致；复核人不能是发起人 */
 export const reviewRelatedParty = (id: ID, action: 'confirm' | 'dismiss', body: { decision: 'approve' | 'reject'; note?: string }, opts?: RequestOptions) =>
   http.post<RelatedPartyLead>(action === 'confirm' ? p`/admin/related-parties/${id}/confirm` : p`/admin/related-parties/${id}/dismiss`, body, opts)
+
+export type SampleWindow = '1h' | '24h'
+
+export interface SamplePreview {
+  listing_id: ID
+  model_code: string
+  short_code: string
+  requests: number
+  success: number
+  short_count: number
+  reciprocal: number
+  both: number
+  volume: number
+  reciprocal_tokens: number
+}
+
+export interface SampleReport {
+  items: SamplePreview[]
+  total: number
+  min_samples: number
+  until: ISOTime
+}
+
+export const previewSamples = (window: SampleWindow) =>
+  http.get<SampleReport>('/admin/risk/sample-preview', { query: { window }, silent: true })

@@ -22,8 +22,8 @@ const PlaygroundKeyName = "Playground"
 
 // CreatePlaygroundTx 在调用方的事务里建一把 Playground 专用 Key（明文 secret 由调用方派生）。
 // 与手动创建同一套校验：账号状态、每账号 20 把上限、首次建 Key 的隐私披露确认、审计 api_key.create。
-func CreatePlaygroundTx(ctx context.Context, tx pgx.Tx, userID int64, secret string, disclosureAck bool, ip, ua string) (*Key, error) {
-	c, err := createTx(ctx, tx, createInput{UserID: userID, Spec: Spec{Name: PlaygroundKeyName, RouteSource: enum.RouteAny},
+func CreatePlaygroundTx(ctx context.Context, tx pgx.Tx, userID int64, secret string, disclosureAck bool, ip, ua string, verify func(pgx.Tx) error) (*Key, error) {
+	c, err := createTx(ctx, tx, createInput{UserID: userID, VerifyDevice: verify, Spec: Spec{Name: PlaygroundKeyName, RouteSource: enum.RouteAny},
 		Via: enum.KeyViaPlayground, DisclosureAck: disclosureAck, IP: ip, UA: ua, Secret: secret})
 	if err != nil {
 		return nil, err

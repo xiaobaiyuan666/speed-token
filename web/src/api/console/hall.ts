@@ -15,6 +15,7 @@ export interface QuickBuyQuery {
   listing?: string
   /** 指定挂牌失败时改走智能路由一次（调用示例多一行 X-ST-Fallback: smart） */
   fallback?: 'smart'
+  expected_price_id?: ID
 }
 
 export interface QuickBuyPriceRange {
@@ -214,6 +215,19 @@ export interface Watchlist {
 }
 
 export const getWatchlist = (opts?: RequestOptions) => http.get<Watchlist>('/console/hall/watchlist', opts)
-/** merge = true：与账号里已有的合并（登录后把本机自选并进账号）；false：整体替换 */
-export const putWatchlist = (model_codes: string[], merge = false, opts?: RequestOptions) =>
-  http.put<Watchlist>('/console/hall/watchlist', { model_codes, merge }, opts)
+/** merge 为 true 时只增补 model_codes，明确取消的模型放在 remove_codes 中。 */
+export const putWatchlist = (model_codes: string[], merge = false, opts?: RequestOptions, remove_codes: string[] = []) =>
+  http.put<Watchlist>('/console/hall/watchlist', { model_codes, merge, ...(remove_codes.length ? { remove_codes } : {}) }, opts)
+
+/** 账号内所有自选模型共用的站内信提醒。降幅为整数百分比。 */
+export interface WatchAlertSettings {
+  supply_enabled: boolean
+  drop_enabled: boolean
+  drop_percent: number
+}
+
+export const getWatchAlerts = (opts?: RequestOptions) =>
+  http.get<WatchAlertSettings>('/console/hall/watch-alerts', opts)
+
+export const putWatchAlerts = (settings: WatchAlertSettings, opts?: RequestOptions) =>
+  http.put<WatchAlertSettings>('/console/hall/watch-alerts', settings, opts)

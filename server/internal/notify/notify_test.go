@@ -288,6 +288,46 @@ func TestSendDedupeAndMessages(t *testing.T) {
 	}
 }
 
+func TestWatchAlertsReachBuyInbox(t *testing.T) {
+	e := newEnv(t)
+	uid, c := e.user("13800001009")
+	const target = "/hall/deepseek-chat?view=market"
+	for _, k := range []Kind{KindWatchSupply, KindWatchPriceDrop} {
+		if k.EmailAvailable() || smsKinds[k] != "" {
+			t.Fatalf("watch alert must stay in the inbox: %s", k.Code())
+		}
+		if _, err := Send(e.ctx, e.d.DB, Message{UserID: uid, Kind: k, Body: "查看在售报价", Target: target}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var page struct {
+		Items []struct {
+			ID, Kind, Category, Side, Target string
+		} `json:"items"`
+		UnreadBySide map[Side]int64 `json:"unread_by_side"`
+	}
+	const path = "/api/console/messages"
+	if code, _ := e.do(c, "GET", path+"?side=buy&category=buy&unread=true", nil, &page); code != 200 ||
+		len(page.Items) != 2 || page.UnreadBySide[SideBuy] != 2 || page.UnreadBySide[SideSell] != 0 {
+		t.Fatalf("buy inbox %d %+v", code, page)
+	}
+	want := map[string]bool{"watch_supply": true, "watch_price_drop": true}
+	for _, m := range page.Items {
+		if !want[m.Kind] || m.Side != "buy" || m.Category != "buy" || m.Target != target {
+			t.Fatalf("unexpected watch alert %+v", m)
+		}
+		delete(want, m.Kind)
+	}
+	var rr readResp
+	if code, _ := e.do(c, "POST", path+"/read-all?side=sell", nil, &rr); code != 200 || rr.Updated != 0 || rr.UnreadCount != 2 {
+		t.Fatalf("sell read-all %d %+v", code, rr)
+	}
+	if code, _ := e.do(c, "POST", path+"/"+page.Items[0].ID+"/read", nil, &rr); code != 200 ||
+		rr.Updated != 1 || rr.UnreadBySide[SideBuy] != 1 || rr.UnreadCount != 1 {
+		t.Fatalf("read %d %+v", code, rr)
+	}
+}
+
 func TestNotifySettings(t *testing.T) {
 	e := newEnv(t)
 	uid, c := e.user("13800001011")
@@ -296,6 +336,9 @@ func TestNotifySettings(t *testing.T) {
 		t.Fatalf("get %d", code)
 	}
 	for _, it := range s.Items {
+		if it.Event == "watch_supply" || it.Event == "watch_price_drop" {
+			t.Fatalf("watch alerts have independent settings: %+v", it)
+		}
 		if !it.Site || !it.SiteLocked || it.Email || it.SMS {
 			t.Fatalf("defaults %+v", it)
 		}
@@ -322,6 +365,8 @@ func TestNotifySettings(t *testing.T) {
 		t.Fatal("others unchanged")
 	}
 	for _, bad := range []map[string]any{
+		{"event": "watch_supply", "email": true},
+		{"event": "watch_price_drop", "site": true},
 		{"event": "recharge_paid", "site": false, "email": true},
 		{"event": "recharge_paid", "email": true, "sms": true},
 		{"event": "nope", "email": true},

@@ -157,7 +157,9 @@ onBeforeUnmount(() => timer && clearInterval(timer))
         <div v-for="c in cards" :key="c.model_code" class="st-card pricing__card">
           <div class="pricing__head">
             <div class="pricing__name-wrap">
-              <div class="pricing__name st-num">{{ c.display_name || c.model_code }}</div>
+              <router-link class="pricing__name st-num" :to="{ path: '/hall/' + encodeURIComponent(c.model_code), query: { pick: '1' } }" title="比较报价">
+                {{ c.display_name || c.model_code }}
+              </router-link>
               <div class="pricing__sub">
                 {{ c.vendor }}<template v-if="ctxText(c)"> · {{ ctxText(c) }}</template>
                 <a-tag v-if="isEmbedLike(c.kind)" size="small" class="pricing__kind">{{ kindLabel(c.kind) }}</a-tag>
@@ -247,6 +249,7 @@ onBeforeUnmount(() => timer && clearInterval(timer))
 .pricing__card { display: flex; flex-direction: column; gap: 14px; margin: 0; }
 .pricing__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .pricing__name-wrap { min-width: 0; }
+.pricing__name:hover { color: rgb(var(--primary-6)); text-decoration: underline; }
 .pricing__name { font-size: 16px; font-weight: 600; color: var(--st-text-1); overflow-wrap: anywhere; }
 .pricing__sub { margin-top: 4px; font-size: 12px; color: var(--st-text-3); }
 .pricing__kind { margin-left: 6px; }

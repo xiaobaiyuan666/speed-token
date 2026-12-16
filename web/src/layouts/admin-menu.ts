@@ -47,33 +47,44 @@ export const ADMIN_MENU: AdminMenuGroup[] = [
     ],
   },
   {
-    group: '审核',
+    group: '市场管理',
     items: [
-      // 原「上架审核」，实际是挂牌管理的总入口（待审核、在售、已暂停…）；地址不变，默认打开「在售」，有待审核时照常显示角标
       { path: '/admin/reviews', title: '挂牌管理', icon: 'IconCheckCircle', roles: ['ops'] },
+      { path: '/admin/models', title: '模型与价格', icon: 'IconApps', roles: ['ops', 'finance'] },
     ],
   },
   {
     group: '交易与售后',
     items: [
+      { path: '/admin/disputes', title: '争议处理', icon: 'IconMindMapping', roles: ['ops', 'finance'] },
+    ],
+  },
+  {
+    group: '财务与结算',
+    items: [
       { path: '/admin/recharge-orders', title: '充值与退款', icon: 'IconStorage', roles: ['finance'] },
+      { path: '/admin/settlements', title: '结算与打款', icon: 'IconSwap', roles: ['finance'], pinMulti: true },
       { path: '/admin/adjustments', title: '调账记录', icon: 'IconEdit', roles: ['finance'] },
     ],
   },
   {
     group: '用户与卖家',
     items: [
-      { path: '/admin/users', title: '用户', icon: 'IconUser' },
-      { path: '/admin/managed-accounts', title: '托管账号', icon: 'IconUserAdd', roles: ['super'] }, // 平台自营等托管卖家（2026-11-23）
+      { path: '/admin/users', title: '用户与调用', icon: 'IconUser' },
     ],
   },
   {
-    group: '模型与运营',
+    group: '自营与采购',
     items: [
-      { path: '/admin/models', title: '模型与价格', icon: 'IconApps', roles: ['ops', 'finance'] },
-      { path: '/admin/upstream-platforms', title: '上游平台', icon: 'IconCloud', roles: ['super'] }, // 平台自己的货源（只读）
-      { path: '/admin/promotions', title: '营销活动', icon: 'IconGift', roles: ['ops', 'finance'] }, // 兑换码、邀请奖励
-      { path: '/admin/content', title: '公告与协议', icon: 'IconNotification', roles: ['ops'] }, // 含状态公告
+      { path: '/admin/managed-accounts', title: '托管账号', icon: 'IconUserAdd', roles: ['super'] },
+      { path: '/admin/upstream-platforms', title: '上游平台', icon: 'IconCloud', roles: ['super'] },
+    ],
+  },
+  {
+    group: '运营',
+    items: [
+      { path: '/admin/promotions', title: '营销活动', icon: 'IconGift', roles: ['ops', 'finance'] },
+      { path: '/admin/content', title: '公告与协议', icon: 'IconNotification', roles: ['ops'] },
     ],
   },
   {
@@ -94,21 +105,15 @@ export const ADMIN_MENU: AdminMenuGroup[] = [
   {
     group: MORE_GROUP,
     items: [
-      // 2026-11-25 结构调整：平时多为空队列，收进「更多」；有待办时回到原分组（不设 module，只按待办）
-      { path: '/admin/kyc', title: '实名审核', icon: 'IconIdcard', roles: ['ops'], fold: '审核' },
-      // 没有外部卖家时 4 个页签常年为空，平时收进「更多」；有待办时回到「充值与退款」之后；
-      // 多人模式下常驻（结算申请的四眼复核由另一人处理，不一定在侧栏角标里）。地址不变，工作台「成交额」卡片照常直达
-      { path: '/admin/settlements', title: '结算与打款', icon: 'IconSwap', roles: ['finance'], fold: '交易与售后', after: '/admin/recharge-orders', pinMulti: true },
-      { path: '/admin/disputes', title: '争议处理', icon: 'IconMindMapping', roles: ['ops', 'finance'], fold: '交易与售后' },
-      // 用户留言有待回复时与争议处理一起显示到「交易与售后」
+      { path: '/admin/kyc', title: '实名审核', icon: 'IconIdcard', roles: ['ops'], fold: '市场管理' },
       { path: '/admin/contacts', title: '用户留言', icon: 'IconMessage', roles: ['ops'], fold: '交易与售后' },
-      { path: '/admin/buyer-invoices', title: '发票管理', icon: 'IconFile', roles: ['finance'], fold: '交易与售后' },
+      { path: '/admin/buyer-invoices', title: '发票管理', icon: 'IconFile', roles: ['finance'], fold: '财务与结算' },
       // 多人模式下常驻：待审批的等级调整须由发起人以外的人审批，这类待办不进侧栏角标；回到原分组时仍排在「用户」之后
       { path: '/admin/seller-grades', title: '卖家等级与申诉', icon: 'IconTrophy', roles: ['ops'], fold: '用户与卖家', after: '/admin/users', pinMulti: true },
-      { path: '/admin/procurement', title: '平台采购', icon: 'IconArchive', roles: ['ops', 'finance'], fold: '模型与运营', module: 'procurement' },
-      { path: '/admin/suppliers', title: '供应商入驻', icon: 'IconUserGroup', roles: ['ops', 'finance'], fold: '模型与运营', module: 'procurement' },
-      { path: '/admin/accounting', title: '会计分录', icon: 'IconBook', roles: ['finance'], fold: '交易与售后', module: 'accounting' },
-      { path: '/admin/bank-files', title: '银行文件', icon: 'IconDriveFile', roles: ['finance'], fold: '交易与售后', module: 'bank_files' },
+      { path: '/admin/procurement', title: '平台采购', icon: 'IconArchive', roles: ['ops', 'finance'], fold: '自营与采购', module: 'procurement' },
+      { path: '/admin/suppliers', title: '供应商入驻', icon: 'IconUserGroup', roles: ['ops', 'finance'], fold: '自营与采购', module: 'procurement' },
+      { path: '/admin/accounting', title: '会计分录', icon: 'IconBook', roles: ['finance'], fold: '财务与结算', module: 'accounting' },
+      { path: '/admin/bank-files', title: '银行文件', icon: 'IconDriveFile', roles: ['finance'], fold: '财务与结算', module: 'bank_files' },
       { path: '/admin/account-links', title: '关联账户', icon: 'IconLink', roles: ['ops', 'finance'], fold: '风控与安全', module: 'account_links' },
       { path: '/admin/cases', title: '违约认定', icon: 'IconStamp', roles: ['ops'], fold: '风控与安全', module: 'cases' },
     ],
@@ -143,7 +148,7 @@ export function buildAdminMenu(ctx: MenuContext, menu: AdminMenuGroup[] = ADMIN_
     if (g.group === MORE_GROUP) continue
     const items = g.items.filter(visible)
     for (const m of promoted.filter((x) => x.fold === g.group)) {
-      // 有 after 的回到原位置；其余排在分组末尾（实名审核、争议处理、发票管理原本就在分组末尾，按「更多」里的顺序追加即原顺序）
+      // 有 after 的回到原位置；其余排在分组末尾（实名审核、发票管理原本就在分组末尾，按「更多」里的顺序追加即原顺序）
       const at = m.after ? items.findIndex((x) => x.path === m.after) : -1
       if (at >= 0) items.splice(at + 1, 0, m)
       else items.push(m)
@@ -166,4 +171,20 @@ export const MENU_PATH_MERGE: Record<string, string> = {
   '/admin/trust-appeals': '/admin/seller-grades',
   '/admin/automation': '/admin/system-status',
   '/admin/status-incidents': '/admin/content',
+}
+
+/** 只整理已经过权限和模块过滤的菜单。待办、多人审批和首页入口不用展开分组。 */
+export function compactAdminMenu(groups: AdminMenuGroup[], countFor: (path: string) => number, singleAdmin: boolean) {
+  const primary: AdminMenuItem[] = []
+  const sections: AdminMenuGroup[] = []
+  for (const group of groups) {
+    const rest: AdminMenuItem[] = []
+    for (const item of group.items) {
+      if (group.group === '首页' || countFor(item.path) > 0 || (item.pinMulti && !singleAdmin)) primary.push(item)
+      else rest.push(item)
+    }
+    if (rest.length === 1) primary.push(rest[0])
+    else if (rest.length) sections.push({ group: group.group, items: rest })
+  }
+  return { primary, sections }
 }

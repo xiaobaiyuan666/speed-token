@@ -24,7 +24,7 @@ const page = ref(1)
 watch(
   () => props.listingId,
   (v) => {
-    if (v !== undefined) listingFilter.value = v
+    listingFilter.value = v ?? ''
   },
 )
 

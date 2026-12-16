@@ -14,9 +14,9 @@ export async function runResume(start: () => Promise<{ probe_task_id?: string }>
   const r = await start()
   const tid = r.probe_task_id
   if (!tid) {
-    // 后端没给检测任务（旧接口）：按直接恢复处理
-    Message.success('已恢复')
-    return true
+    // 批量请求可能全部跳过，缺少检测结果时不能宣布成功。
+    Message.info('没有新的连通检测任务，请核对挂牌状态')
+    return false
   }
   const tip = Message.loading({ content: '正在检测上游连通性，通过后自动恢复…', duration: 0 })
   try {

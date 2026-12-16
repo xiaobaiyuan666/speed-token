@@ -2,8 +2,10 @@ package market
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"speedtoken/server/internal/market/testfx"
 	"speedtoken/server/internal/platform/ids"
 )
 
@@ -74,6 +76,7 @@ func TestQuotesPOSupplierLine(t *testing.T) {
 	if r.Body["supplier"] != nil {
 		t.Fatalf("supplier shown without consent: %v", r.Body["supplier"])
 	}
+	t.Run("eligibility", func(t *testing.T) { checkProcuredEligibility(t, w, short) })
 	// 公开的质量曲线与验真记录也不能带出供应商的资产名（否则按资产名就能对上供应商的开放挂牌）
 	var assetName string
 	if err := p.QueryRow(ctx, `SELECT name FROM assets WHERE id = $1`, assetID).Scan(&assetName); err != nil {
@@ -91,5 +94,78 @@ func TestQuotesPOSupplierLine(t *testing.T) {
 	}
 	if n := recs[0].(map[string]any)["asset_name"]; n != "平台自营" {
 		t.Fatalf("verification asset_name %v (supplier asset %q)", n, assetName)
+	}
+}
+
+// 同一份报价缓存先由游客加载，再切换供货人、平台卖家和普通买家。供货人仍能买平台的其他挂牌。
+func checkProcuredEligibility(t *testing.T, w *world, short string) {
+	ctx := context.Background()
+	cache := w.h.cache
+	cache.set(ctx, cache.key("quotes", "v6", "gpt-4o"), []byte(`{"rows":[]}`), QuotesTTL)
+	checkPrivate := func(r resp) {
+		t.Helper()
+		for _, key := range []string{"seller_id_internal", "owner_id_internal", "owner_id", "supplier_id"} {
+			if strings.Contains(r.Raw, `"`+key+`"`) {
+				t.Fatalf("response exposes %s", key)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		uid  int64
+		mine bool
+		n    int64
+	}{
+		{"guest", 0, false, 5},
+		{"supplier", w.s1, true, 3}, // 供货人另有开放挂牌 A
+		{"platform", w.s3, true, 3}, // 平台另有自营挂牌 C
+		{"buyer", w.buyer, false, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := ctx
+			if tc.uid != 0 {
+				view = testfx.UserCtx(ctx, tc.uid)
+			}
+			quotes := call(t, w.h.quotes, view, "/x", map[string]string{"code": "gpt-4o"}, nil)
+			checkPrivate(quotes)
+			items := map[string]map[string]any{}
+			for _, row := range quotes.Body["items"].([]any) {
+				q := row.(map[string]any)
+				items[q["short_code"].(string)] = q
+			}
+			po := items[short]
+			if po["mine"] != tc.mine || po["can_buy"] != !tc.mine || po["supplier"] != nil ||
+				po["seller_fold_key"] != items[w.shC]["seller_fold_key"] || items[w.shC]["can_buy"] != (tc.uid != w.s3) {
+				t.Fatalf("procured quote: %v, platform quote: %v", po, items[w.shC])
+			}
+			if n := num(quotes.Body["smart_range"].(map[string]any)["listings"]); n != tc.n {
+				t.Fatalf("smart range: got %d, want %d", n, tc.n)
+			}
+			detail := call(t, w.h.listing, view, "/x", map[string]string{"short_code": short}, nil)
+			checkPrivate(detail)
+			if detail.Body["mine"] != tc.mine || detail.Body["can_buy"] != !tc.mine || detail.Body["supplier"] != nil {
+				t.Fatalf("procured detail: %s", detail.Raw)
+			}
+			if tc.uid == 0 {
+				if _, hit := cache.get(ctx, cache.quotesKey("gpt-4o")); cache.ok() && !hit {
+					t.Fatal("guest failed to warm quote cache")
+				}
+				return
+			}
+			panel := call(t, w.h.quickBuy, view, "/x?model=gpt-4o", nil, nil)
+			checkPrivate(panel)
+			if n := num(panel.Body["smart_range"].(map[string]any)["listings"]); n != tc.n {
+				t.Fatalf("quick buy range: got %d, want %d", n, tc.n)
+			}
+			pin := call(t, w.h.quickBuy, view, "/x?model=gpt-4o&listing="+short+"&fallback=smart", nil, nil)
+			checkPrivate(pin)
+			if tc.mine {
+				if pin.Code != 403 || pin.errCode() != "self_listing_not_allowed" {
+					t.Fatalf("self pin: %d %s", pin.Code, pin.Raw)
+				}
+			} else if pin.Code != 200 || pin.Body["model_param"] != "gpt-4o@"+short {
+				t.Fatalf("buyer pin: %d %s", pin.Code, pin.Raw)
+			}
+		})
 	}
 }

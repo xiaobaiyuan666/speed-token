@@ -21,7 +21,7 @@ func TestPlaygroundKey(t *testing.T) {
 	var k *Key
 	err := db.InTx(context.Background(), f.pool, func(tx pgx.Tx) error {
 		var err error
-		k, err = CreatePlaygroundTx(f.ctx, tx, uid, secret, true, "", "")
+		k, err = CreatePlaygroundTx(f.ctx, tx, uid, secret, true, "", "", nil)
 		return err
 	})
 	if err != nil || k.CreatedVia != enum.KeyViaPlayground || k.Name != PlaygroundKeyName || k.KeyTail != "abab" {

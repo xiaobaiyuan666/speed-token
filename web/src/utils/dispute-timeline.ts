@@ -76,6 +76,74 @@ export interface TimelineOptions {
 
 const RESULT: Record<string, string> = { rejected: '驳回', partial_refund: '部分退款', full_refund: '全额退款' }
 
+// 同意部分退款后，状态暂为 arbitrating，买家表态前无需平台裁决。
+export function awaitingBuyer(d?: Pick<TimelineDispute, 'status' | 'seller_offer'> | null): boolean {
+  return d?.status === 'arbitrating' && !!d.seller_offer?.buyer_deadline && !d.seller_offer.buyer_response
+}
+
+type Stage = Pick<TimelineDispute, 'status' | 'seller_offer' | 'seller_reply' | 'seller_reply_deadline' |
+  'buyer_appeal' | 'seller_appeal' | 'appeal_decided_at'> & {
+  can_appeal?: boolean
+  appeal_deadline?: string | null
+  can_resubmit?: boolean
+  resubmit_deadline?: string | null
+  decision_reminder_at?: string | null
+  escalated_at?: string | null
+}
+
+/** 按实际到期时刻计算。未到一分钟也保留「不足 1 分钟」，不提前宣告过期。 */
+export function timeLeft(deadline: string | null | undefined, now: number) {
+  if (!deadline) return ''
+  const delta = Date.parse(deadline) - now
+  if (!Number.isFinite(delta) || delta < 0) return ''
+  const mins = Math.floor(delta / 60000)
+  if (!mins) return '不足 1 分钟'
+  if (mins < 60) return '剩余 ' + mins + ' 分钟'
+  const hours = Math.floor(mins / 60)
+  if (hours >= 24) return '剩余 ' + Math.floor(hours / 24) + ' 天' + (hours % 24 ? ' ' + hours % 24 + ' 小时' : '')
+  return '剩余 ' + hours + ' 小时' + (mins % 60 ? ' ' + mins % 60 + ' 分钟' : '')
+}
+
+// 裁决后复核和补证重提各自有独立期限，不能用其中一个推断另一个。
+export function disputeProgress(d: Stage, side: TimelineSide, now: number, canSell = true) {
+  const buyer = side === 'buyer'
+  const seller = side === 'seller'
+  const active = ['open', 'seller_reply', 'arbitrating'].includes(d.status)
+  const offer = awaitingBuyer(d)
+  const reply = d.status === 'seller_reply' && !d.seller_reply
+  const deadline = offer ? d.seller_offer?.buyer_deadline : reply ? d.seller_reply_deadline : null
+  const expired = !!deadline && Date.parse(deadline) < now
+  const canReply = seller && reply && canSell && !expired
+  const canConfirm = buyer && offer && !expired
+  const canWithdraw = buyer && active && !(offer && expired)
+  const appeal = !active && d.status !== 'withdrawn' && !d.appeal_decided_at
+  const pending = appeal && !!(d.buyer_appeal || d.seller_appeal)
+  const canAppeal = appeal && (buyer || (seller && canSell)) && !!d.can_appeal &&
+    !(buyer ? d.buyer_appeal : d.seller_appeal) && !!d.appeal_deadline && Date.parse(d.appeal_deadline) > now
+  const canResubmit = buyer && d.status === 'rejected' && !!d.can_resubmit &&
+    !!d.resubmit_deadline && Date.parse(d.resubmit_deadline) > now
+  const reminder = side === 'admin' && active && !offer && !reply ? d.decision_reminder_at : null
+  const overdue = side === 'admin' && active && !offer && !reply &&
+    (!!d.escalated_at || (!!reminder && Date.parse(reminder) <= now))
+  let badge = ''
+  let note = ''
+  if (offer || reply) {
+    if (expired) {
+      badge = offer ? '待自动结案' : '回应期已过'
+      note = offer ? '逾期视为接受' : '等待平台处理'
+    } else {
+      if (offer) badge = buyer ? '待你确认' : '待买家确认'
+      if (reply && seller && canSell) badge = '待你回应'
+      note = reply && seller && !canSell ? '卖出已停用，暂不能回应' : timeLeft(deadline, now)
+    }
+  } else if (d.appeal_decided_at) note = '已复核'
+  else if (pending) note = side === 'admin' ? '待超管复核' : '等待平台复核'
+  else if (canAppeal || canResubmit) note = [canAppeal && '可复核', canResubmit && '可重提'].filter(Boolean).join(' · ')
+  else if (reminder && !overdue) note = '距超期 ' + timeLeft(reminder, now).replace(/^剩余 /, '')
+  else if (d.status === 'arbitrating' && d.seller_offer?.buyer_response === 'contest') note = '已退部分保留'
+  return { badge, note, deadline, expired, canReply, canConfirm, canWithdraw, canAppeal, canResubmit, pending, reminder, overdue }
+}
+
 /** 文件大小：512 B、12.3 KB、1.5 MB */
 export function formatSize(n: number | null | undefined): string {
   if (n == null || !(n >= 0)) return ''
@@ -199,7 +267,7 @@ export function buildTimeline(x: TimelineDispute, side: TimelineSide, opts: Time
       lines.push({ k: '依据', v: x.evidence_refs.map((r) => opts.refLabel?.[r] ?? r).join('、') })
     }
     if (e.kind === 'appeal_decided' && x.seller_compensation_micros) {
-      lines.push({ k: '赔付', v: `复核认定不该退，平台已赔付卖家 ¥${(x.seller_compensation_micros / 1_000_000).toFixed(2)}` })
+      lines.push({ k: '赔付', v: `复核认定不该退，平台已赔付卖家 ¥${(x.seller_compensation_micros / 1_000_000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}` })
     }
     // 处理人显示后台用户名，没有时退回 stf_ 编号
     if (side === 'admin' && (e.actor_name || e.actor_id)) lines.push({ k: '处理人', v: (e.actor_name || e.actor_id) as string })
@@ -221,7 +289,6 @@ export function buildTimeline(x: TimelineDispute, side: TimelineSide, opts: Time
   }
   // 进行中的一步
   const deadlinePassed = !!x.seller_reply_deadline && new Date(x.seller_reply_deadline) < now
-  const offerWaiting = !!x.seller_offer?.buyer_deadline && !x.seller_offer?.buyer_response
   if (x.status === 'open') {
     out.push({ title: '平台初筛', state: 'pending', dot: 'orange', files: [], lines: [{ v: '平台初筛中' }] })
   } else if (x.status === 'seller_reply' && !x.seller_reply && !deadlinePassed) {
@@ -230,11 +297,12 @@ export function buildTimeline(x: TimelineDispute, side: TimelineSide, opts: Time
       state: 'pending',
       dot: 'orange',
       files: [],
-      lines: [{ k: '期限', v: `${fmt(x.seller_reply_deadline)}，期限过后进入待裁决，不会自动判任何一方胜` }],
+      lines: [{ k: '期限', v: `${fmt(x.seller_reply_deadline)}，超期后由平台处理，符合条件的按证据自动退款` }],
     })
-  } else if (x.status === 'arbitrating' && offerWaiting) {
+  } else if (awaitingBuyer(x)) {
+    const expired = !!x.seller_offer?.buyer_deadline && Date.parse(x.seller_offer.buyer_deadline) < now.getTime()
     out.push({
-      title: side === 'buyer' ? '等待你表态' : '等待买家表态',
+      title: expired ? '确认期已过，待自动结案' : side === 'buyer' ? '等待你表态' : '等待买家表态',
       state: 'pending',
       dot: 'orange',
       files: [],

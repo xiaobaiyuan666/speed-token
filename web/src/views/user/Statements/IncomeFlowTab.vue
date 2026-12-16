@@ -2,10 +2,10 @@
 /**
  * 页签「收入流水」：按日汇总（日 × 挂牌，带各状态金额与所属对账单，GET /sell/income/daily）、
  * 按挂牌汇总（GET /sell/revenue，带成功率）、科目变动（GET /sell/ledger）。
- * 点行下钻到「卖出明细」（带日期和挂牌筛选）；按日汇总里的对账单号点开对账单详情。
+ * 按日查归属日下的结算分录，按挂牌查调用日志。两者的日期和调整口径不同。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Money from '@/components/Money.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SourceTag from '@/components/SourceTag.vue'
@@ -13,14 +13,19 @@ import { getRevenue, type RevenueItem, type RevenueResp } from '@/api/console/se
 import { getIncomeDaily, listLedger, type IncomeDailyResp, type IncomeDailyRow, type LedgerEntry, type SellerAccountCode } from '@/api/console/sell-statements'
 import { formatNumber, formatPpm, formatTime } from '@/utils/format'
 import { ACCOUNT_LABEL, daysAgo, errMsg, LEDGER_TYPE_LABEL, ymd } from './helpers'
-import { adjustOf, dailyRowKey, drillQuery, statusParts } from './income-daily'
+import { adjustOf, callQuery, dailyRowKey, statusParts } from './income-daily'
+import IncomeEntriesDrawer from './IncomeEntriesDrawer.vue'
 
 const emit = defineEmits<{ (e: 'open-statement', id: string): void }>()
 const router = useRouter()
+const route = useRoute()
 
 type View = 'day' | 'listing' | 'ledger'
-const view = ref<View>('day')
-const range = ref<string[]>([daysAgo(29), ymd(new Date())])
+const listingId = ref(typeof route.query.listing_id === 'string' ? route.query.listing_id : '')
+const view = ref<View>(listingId.value || route.query.group === 'listing' ? 'listing' : 'day')
+const { from, to } = route.query
+const range = ref<string[]>(typeof from === 'string' && typeof to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)
+  && Number.isFinite(Date.parse(from)) && Number.isFinite(Date.parse(to)) && from <= to ? [from, to] : [daysAgo(29), ymd(new Date())])
 
 // ---- 汇总（按日 / 按挂牌） ----
 const loading = ref(false)
@@ -57,26 +62,32 @@ async function loadDaily() {
 const dayRows = computed(() => (daily.value?.items ?? []).map((r) => ({ ...r, _key: dailyRowKey(r) })))
 const dailySummaryParts = computed(() => statusParts(daily.value?.summary.status))
 const listingRows = computed(() =>
-  (rev.value?.group_by === 'listing' ? rev.value.items : []).map((r, i) => ({ ...r, _key: r.listing?.listing_id ?? `row-${i}` })),
+  (rev.value?.group_by === 'listing' ? rev.value.items : [])
+    .filter((r) => !listingId.value || r.listing?.listing_id === listingId.value)
+    .map((r, i) => ({ ...r, _key: r.listing?.listing_id ?? `row-${i}` })),
 )
+const listingSummary = computed(() => listingId.value ? listingRows.value[0] : rev.value?.summary)
+const calls = computed(() => {
+  const report = view.value === 'listing' ? rev.value : daily.value
+  return report ? callQuery(report, view.value === 'listing' ? listingId.value : undefined) : null
+})
+function clearListing() {
+  listingId.value = ''
+  void router.replace({ query: { ...route.query, listing_id: undefined } })
+}
 const feeTip = computed(() => {
   const rate = rev.value?.fee_rate_ppm
   return `平台服务费逐笔计算：成交额 × 费率（当前费率 ${rate === null || rate === undefined ? '—' : formatPpm(rate)}，以成交时生效的费率为准），本列为逐笔之和。验真与抽检调用不收服务费。`
 })
 
-/** 卖出明细一次最多查 31 天：按日下钻取当天，按挂牌下钻取区间末尾 31 天 */
+const selectedDay = ref<IncomeDailyRow | null>(null)
 function drillDay(rec: unknown) {
   const r = rec as IncomeDailyRow
-  if (!r.day) return
-  void router.push({ path: '/sell/quality', query: drillQuery(r) })
+  if (r.day) selectedDay.value = r
 }
 function drillListing(rec: unknown) {
   const r = rec as RevenueItem
-  const to = range.value[1]
-  const start = new Date(to)
-  start.setDate(start.getDate() - 30)
-  const from = ymd(start) > range.value[0] ? ymd(start) : range.value[0]
-  void router.push({ path: '/sell/quality', query: { tab: 'logs', from, to, listing_id: r.listing?.listing_id } })
+  if (rev.value) void router.push({ path: '/sell/quality', query: callQuery(rev.value, r.listing?.listing_id) })
 }
 
 // ---- 科目变动 ----
@@ -153,8 +164,7 @@ void load()
 
 <template>
   <div>
-    <!-- 与质量报告 → 卖出明细互相指路，按天汇总看这里、逐笔看那边 -->
-    <div class="tab-xlink">逐笔调用见 <router-link to="/sell/quality?tab=logs">质量报告 → 卖出明细 ›</router-link></div>
+    <IncomeEntriesDrawer :row="selectedDay" @close="selectedDay = null" @statement="(id) => { selectedDay = null; emit('open-statement', id) }" />
     <div class="tab-filter">
       <a-radio-group v-model="view" type="button">
         <a-radio value="day">按日汇总</a-radio>
@@ -170,6 +180,11 @@ void load()
       </div>
     </div>
     <a-alert v-if="loadError" type="error" class="tab-alert">{{ loadError }} <a-link @click="load">重试</a-link></a-alert>
+    <div v-if="view !== 'ledger'" class="tab-xlink">
+      {{ view === 'day' ? '按对账单归属日汇总，含冲正和调整。' : '按调用开始时间汇总，未计冲正。' }}
+      <router-link v-if="calls" :to="{ path: '/sell/quality', query: calls }">逐笔调用（{{ calls.from }} 至 {{ calls.to }}）›</router-link>
+      <a-link v-if="view === 'listing' && listingId" @click="clearListing">查看全部挂牌</a-link>
+    </div>
 
     <div v-if="view === 'day' && daily" class="flow-sum">
       <span>区间合计</span>
@@ -185,14 +200,14 @@ void load()
     </div>
     <a-alert v-if="view === 'day' && daily?.truncated" type="warning" class="tab-alert">这段时间的行数较多，只显示了最近的 5000 行，请缩短日期区间</a-alert>
 
-    <template v-if="view === 'listing' && rev">
+    <template v-if="view === 'listing' && rev && listingSummary">
       <div class="flow-sum">
         <span>区间合计</span>
-        <span>请求 <b class="st-num">{{ formatNumber(rev.summary.req_n) }}</b></span>
-        <span>成交额 <Money :value="rev.summary.gross_micros" /></span>
-        <span>平台服务费 <Money :value="-rev.summary.platform_fee_micros" /></span>
-        <span>应结（未计冲正） <Money :value="rev.summary.income_micros" /></span>
-        <span v-if="(rev.probe_income_micros ?? 0) > 0" title="2026 年 11 月 24 日之前的验真与抽检调用按挂牌价结给你，不收平台服务费，已含在成交额和应结里；此后验真与抽检的上游费用由你承担，不再产生">
+        <span>请求 <b class="st-num">{{ formatNumber(listingSummary.req_n) }}</b></span>
+        <span>成交额 <Money :value="listingSummary.gross_micros" /></span>
+        <span>平台服务费 <Money :value="-listingSummary.platform_fee_micros" /></span>
+        <span>应结（未计冲正） <Money :value="listingSummary.income_micros" /></span>
+        <span v-if="!listingId && (rev.probe_income_micros ?? 0) > 0" title="2026 年 11 月 24 日之前的验真与抽检调用按挂牌价结给你，不收平台服务费，已含在成交额和应结里；此后验真与抽检的上游费用由你承担，不再产生">
           其中验真补偿 <Money :value="rev.probe_income_micros ?? 0" />
         </span>
       </div>
@@ -259,7 +274,7 @@ void load()
           </template>
         </a-table-column>
         <a-table-column title="" :width="90" align="right">
-          <template #cell><a-link>卖出明细</a-link></template>
+          <template #cell="{ record }"><a-link @click.stop="drillDay(record)">结算明细</a-link></template>
         </a-table-column>
       </template>
     </a-table>
@@ -295,7 +310,7 @@ void load()
           <template #cell="{ record }"><Money class="tab-strong" :value="record.income_micros" /></template>
         </a-table-column>
         <a-table-column title="" :width="100" align="right">
-          <template #cell><a-link>卖出明细</a-link></template>
+          <template #cell><a-link>成交明细</a-link></template>
         </a-table-column>
       </template>
     </a-table>

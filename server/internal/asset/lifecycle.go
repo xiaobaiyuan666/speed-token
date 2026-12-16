@@ -147,8 +147,9 @@ func Transition(ctx context.Context, q db.Querier, l *Listing, m Move) error {
 		activation = nil
 	}
 	_, err := q.Exec(ctx, `UPDATE listings SET status = $2, status_changed_at = $3, paused_by = $4, pause_reason = $5, pause_note = $6,
-		paused_at = $7, delisted_at = $8, delist_violation = $9, listed_at = $10, activation_requested_at = $11, verify_status = $12
-		WHERE id = $1`, l.ID, m.To, m.Now, pausedBy, reason, note, pausedAt, delistedAt, violation, listedAt, activation, verify)
+		paused_at = $7, delisted_at = $8, delist_violation = $9, listed_at = $10, activation_requested_at = $11, verify_status = $12,
+		quality_recovered_at = CASE WHEN status=$13 AND pause_reason=$14 AND $2::smallint=$15 THEN $3 ELSE quality_recovered_at END
+		WHERE id = $1`, l.ID, m.To, m.Now, pausedBy, reason, note, pausedAt, delistedAt, violation, listedAt, activation, verify, enum.ListingPaused, enum.PauseLowSuccess, enum.ListingListed)
 	if err != nil {
 		return err
 	}
@@ -166,8 +167,12 @@ func Transition(ctx context.Context, q db.Querier, l *Listing, m Move) error {
 			return err
 		}
 	case m.To == enum.ListingListed:
-		if _, err := q.Exec(ctx, `UPDATE gateway_blocklist SET lifted_at = $3 WHERE scope = $1 AND scope_id = $2 AND lifted_at IS NULL`,
-			enum.BlockListing, l.ID, m.Now); err != nil {
+		// 兼容升级前已被接管但仍记着原原因的活动拦截。只在本次解除时校准，
+		// 不修改以往的恢复记录，直接从审核进入在售时也不替换下架原因。
+		if _, err := q.Exec(ctx, `UPDATE gateway_blocklist SET lifted_at = $3,
+			reason = CASE WHEN $4::text IS NOT NULL AND split_part(reason,':',1) <> $4 THEN $4 ELSE reason END
+			WHERE scope = $1 AND scope_id = $2 AND lifted_at IS NULL`,
+			enum.BlockListing, l.ID, m.Now, before.PauseReason); err != nil {
 			return err
 		}
 	}
@@ -263,6 +268,17 @@ func Pause(ctx context.Context, tx db.Querier, listingID int64, pausedBy int16, 
 		Action: "listing.system_pause"})
 }
 
+// 同一轮暂停改由系统接管。只更新已存在的活动拦截，不重置暂停时间和已排定的下架期限。
+func takeOverSystemPause(ctx context.Context, q db.Querier, listingID int64, reason string, note *string) error {
+	_, err := q.Exec(ctx, `WITH changed AS (
+		UPDATE listings SET pause_reason=$2, paused_by=$3, pause_note=coalesce($4::text,pause_note)
+		WHERE id=$1 RETURNING id
+	) UPDATE gateway_blocklist b SET reason=$2 FROM changed
+	WHERE b.scope=$5 AND b.scope_id=changed.id AND b.lifted_at IS NULL`,
+		listingID, reason, enum.PausedBySystem, note, enum.BlockListing)
+	return err
+}
+
 // PauseSeller 按卖家暂停其全部在售挂牌（卖出能力冻结、实名 EXPIRED：seller_frozen；整号禁用：account_disabled；4.1）。
 // 卖家自己暂停中、上游成本暂停中的挂牌改记为该原因，避免冻结期间被卖家或系统恢复。返回受影响的挂牌数。
 func PauseSeller(ctx context.Context, tx db.Querier, sellerID int64, reason string) (int, error) {
@@ -297,8 +313,7 @@ func PauseSeller(ctx context.Context, tx db.Querier, sellerID int64, reason stri
 			}
 			n++
 		case l.PauseReason != nil && (*l.PauseReason == enum.PauseSeller || *l.PauseReason == enum.PauseUpstreamCost):
-			// upstream_cost卖家可手动恢复、系统会滞回恢复：同样改记为冻结 / 禁用原因
-			if _, err := tx.Exec(ctx, `UPDATE listings SET pause_reason = $2, paused_by = $3 WHERE id = $1`, l.ID, reason, enum.PausedBySystem); err != nil {
+			if err := takeOverSystemPause(ctx, tx, l.ID, reason, nil); err != nil {
 				return n, err
 			}
 			n++

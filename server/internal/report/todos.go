@@ -29,7 +29,15 @@ var todoLimits = map[string]todoLimit{
 	// 需要第二人处理的复核 / 审批——经办已经做完，第二人 1 个工作日内处理（与退款、争议初筛同口径）
 	"adjustment_reviews":      {workdays: 1},
 	"offline_recharge_review": {workdays: 1},
-	"po_deductions_review":    {workdays: 1}, // 只剩系统转人工的例外（身份组失败的掉包、大额或反复出现的可用率扣款）
+	"po_review":               {workdays: 1},
+	"po_approve":              {workdays: 1},
+	"po_payments_review":      {workdays: 1},
+	"po_top_ups":              {workdays: 1},
+	"po_sale_prices":          {workdays: 1},
+	"po_deductions_approve":   {workdays: 1},
+	"po_deductions_review":    {workdays: 1},
+	"po_deductions_appealed":  {workdays: 1},
+	"supplier_apps_review":    {workdays: 1},
 	// 用户「联系平台」留言 1 个工作日内回复（与退款、争议初筛同口径）
 	"contact_requests": {workdays: 1},
 	// 自营挂牌暂停 24 小时内要有人处理（重新验真、解除暂停或下架）

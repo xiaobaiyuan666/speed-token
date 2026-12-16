@@ -2,10 +2,13 @@ package market
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"speedtoken/server/internal/platform/enum"
+	"speedtoken/server/internal/platform/ids"
 	"speedtoken/server/internal/platform/redisx"
 )
 
@@ -54,8 +57,10 @@ func (c *Cache) tickerKey() string { return c.key("ticker") }
 
 // quotesKey 的版本段：报价行结构变了就加一，旧结构的缓存行（最多 15 秒）不会被新代码读到。v2：附加提示词公示字段；
 // v3：可用性色条每格带 err_429_n、新增 limited 档。
-// v5：每行带 discount_tenths。v6：每行带 seller_name、group_name。
-func (c *Cache) quotesKey(model string) string { return c.key("quotes", "v6", model) }
+// v5：每行带 discount_tenths。v6：每行带 seller_name、group_name。v7：内部行保留资产所有人，供采购挂牌排除本人。
+// v8：缓存不含已作废的价格，按模型内最早的调价边界失效。
+// v9：公开当前价格版本，供指定报价的请求在转发前核对。
+func (c *Cache) quotesKey(model string) string { return c.key("quotes", "v9", model) }
 
 // pricingKey 是实时价格页卡片（/pricing）的缓存键；聚合每轮与即时重算后清掉。
 func (c *Cache) pricingKey() string { return c.key("pricing", "v1") }
@@ -77,4 +82,46 @@ func (c *Cache) InvalidateModel(ctx context.Context, model string) {
 		return
 	}
 	_ = c.R.Del(ctx, c.tickerKey(), c.quotesKey(model), c.pricingKey()).Err()
+}
+
+// 详情核价与缓存行不一致时，只淘汰当时读到的版本，保留并发请求刚写入的新行情。
+var expireOldQuotes = redis.NewScript(`
+	if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end
+	return 0`)
+
+func (c *Cache) recheckQuote(ctx context.Context, model string, listing int64, status, verify int16, price *PriceVersion, overhead QuoteOverhead, now time.Time) {
+	if !c.ok() {
+		return
+	}
+	key := c.quotesKey(model)
+	raw, ok := c.get(ctx, key)
+	if !ok {
+		return
+	}
+	var cached quotesCache
+	if json.Unmarshal(raw, &cached) != nil || cached.ComputedAt.After(now) || !now.Before(cached.ValidUntil) {
+		return
+	}
+	onSale := status == enum.ListingListed && price != nil
+	id := ids.Format(ids.Listing, listing)
+	changed := onSale // 在售但旧快照里没有的挂牌也需要刷新
+	for i := range cached.Rows {
+		q := &cached.Rows[i].Quote
+		if q.ListingID == id {
+			changed = !onSale || q.VerifyStatus != enum.VerifyStatus(verify) || !q.matchesPrice(price, overhead)
+			break
+		}
+	}
+	if changed {
+		_ = expireOldQuotes.Run(ctx, c.R, []string{key}, raw).Err()
+	}
+}
+
+func (q *Quote) matchesPrice(p *PriceVersion, extra QuoteOverhead) bool {
+	equal := func(a, b *int64) bool { return a == b || a != nil && b != nil && *a == *b }
+	return p != nil && q.PriceID == p.priceID && q.PriceInMicrosPerM == p.PriceInMicrosPerM && q.PriceOutMicrosPerM == p.PriceOutMicrosPerM &&
+		equal(q.PriceCacheReadMicrosPerM, p.PriceCacheReadMicrosPerM) &&
+		equal(q.PriceCacheWriteMicrosPerM, p.PriceCacheWriteMicrosPerM) &&
+		q.OverheadBearer == extra.OverheadBearer && q.PerRequestOverheadMicros == extra.PerRequestOverheadMicros &&
+		q.PerRequestOverheadMaxMicros == extra.PerRequestOverheadMaxMicros
 }

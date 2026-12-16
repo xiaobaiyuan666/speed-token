@@ -1178,6 +1178,14 @@ func (s *Service) handleAdminAppList(w http.ResponseWriter, r *http.Request) err
 		add("a.status = ?", enum.SupplierAppPendingInitial)
 	case "review":
 		add("a.status = ?", enum.SupplierAppPendingReview)
+		st, err := staffOf(r)
+		if err != nil {
+			return err
+		}
+		if st.Role != enum.RoleSuper && st.Role != enum.RoleFinance {
+			conds = append(conds, "false")
+		}
+		add("a.initial_by IS DISTINCT FROM ?", st.ID)
 	default:
 		return httpx.BadRequest("todo 取 initial、review")
 	}

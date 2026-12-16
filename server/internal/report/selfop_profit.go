@@ -42,21 +42,23 @@ const (
 func (h *handlers) selfOpProfit(ctx context.Context, s span, now time.Time) (selfOpProfit, error) {
 	var out selfOpProfit
 	q := h.d.DB
-	rows, err := q.Query(ctx, `SELECT u.listing_id, COALESCE(sum(u.in_tokens), 0)::bigint, COALESCE(sum(u.out_tokens), 0)::bigint,
+	rows, err := q.Query(ctx, `SELECT u.listing_id, EXISTS (SELECT 1 FROM listings l WHERE l.id = u.listing_id AND l.po_item_id IS NOT NULL),
+		COALESCE(sum(u.in_tokens), 0)::bigint, COALESCE(sum(u.out_tokens), 0)::bigint,
 		COALESCE(sum(u.cache_read_tokens), 0)::bigint, COALESCE(sum(u.cache_write_tokens), 0)::bigint, COALESCE(sum(u.buyer_cost), 0)::bigint
 		FROM `+s.source("seller_id <> 0 AND listing_id IS NOT NULL")+` WHERE `+sellerpolicy.SelfOperatedSQL("u.seller_id")+` GROUP BY u.listing_id`, s.args(now)...)
 	if err != nil {
 		return out, err
 	}
 	type agg struct {
-		lid   int64
-		mix   upcost.Mix
-		gross int64
+		lid      int64
+		purchase bool
+		mix      upcost.Mix
+		gross    int64
 	}
 	var xs []agg
 	for rows.Next() {
 		var a agg
-		if err := rows.Scan(&a.lid, &a.mix.In, &a.mix.Out, &a.mix.CacheRead, &a.mix.CacheWrite, &a.gross); err != nil {
+		if err := rows.Scan(&a.lid, &a.purchase, &a.mix.In, &a.mix.Out, &a.mix.CacheRead, &a.mix.CacheWrite, &a.gross); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -73,6 +75,11 @@ func (h *handlers) selfOpProfit(ctx context.Context, s span, now time.Time) (sel
 	}
 	for _, a := range xs {
 		out.Gross += a.gross
+		// 采购来源可以是独立资产，先分出采购挂牌，避免被归为「不属于上游平台」。
+		if a.purchase {
+			unknown(costUnknownPOItem, a.gross)
+			continue
+		}
 		u, err := pricing.LoadUpstreamCost(ctx, q, a.lid, now)
 		switch {
 		case errors.Is(err, pricing.ErrNoPlatformRule) && u != nil:

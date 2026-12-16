@@ -1,12 +1,6 @@
 <script setup lang="ts">
-/**
- * 我的挂牌：按资产看其下各挂牌状态；暂停、恢复、改价、自测的快捷入口；进详情、继续编辑草稿。
- * 被暂停的挂牌按暂停原因给一句「怎么办」和主按钮：Key 失效 → 更换 Key；连不上 / 无流量 / 低成功率 / 地址异常 →
- * 「系统将于 HH:mm 自动重测」（开关打开时，时间来自卖家统一待办 retest_at）+ 立即重测；限价 → 降到上限；
- * 指纹 / 计量 / 对账 / 附加量 → 提交说明；采购占用 → 采购单结束后自动恢复；并显示「暂停第 N 天，满 30 天自动下架」。
- * 挂牌子表的状态合并成一列「接单状态」（MyListings/accept-state.ts），挂牌状态码、验真、变更验真、档位说明进悬停；原「最近验真」列并入。
- */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+/** 资产分组保留日常操作；暂停处理按挂牌分页，跨资产按到期顺序核对。 */
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pickQuery, queryStr } from '@/utils/route-query'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -23,7 +17,6 @@ import EntryDropdown from './SellEntry/EntryDropdown.vue'
 import type { AssetPlatformFields } from '@/api/console/sell-platforms'
 import { getEligibility, type SellEligibility } from '@/api/console/sell-onboarding'
 import {
-  addPauseNote,
   listAssets,
   listListings,
   pauseListing,
@@ -46,21 +39,23 @@ import CapsModal from './AssetDetail/CapsModal.vue'
 import CapBadges from '@/components/CapBadges.vue'
 import { isEmbedLike, kindLabel, kindTagColor } from '@/utils/model-kind'
 import type { CapsView } from '@/utils/caps'
-import { canSellerResume, pauseText, ppm, showErr, up } from './AssetDetail/sell-utils'
+import { pauseText, ppm, showErr, up } from './AssetDetail/sell-utils'
 import { acceptState } from './MyListings/accept-state'
 import { runResume } from './AssetDetail/resume-flow'
-import { requestReverify } from '@/api/console/sell-listings'
+import { requestRecheck } from './AssetDetail/recheck'
+import RecoveryList from './MyListings/RecoveryList.vue'
+import PauseNoteModal from './AssetDetail/PauseNoteModal.vue'
 import { useSellerTodosStore } from '@/stores/seller-todos'
-import { pauseDays, pauseGuide } from '@/utils/todo-view'
+import { useSessionStore } from '@/stores/session'
+import { recoverySummary } from './MyListings/recovery-result'
+import { recoveryGuide } from '@/utils/todo-view'
 import { openContact } from '@/composables/contact'
 import { priceToCap } from '@/api/console/sell-pricing'
-import type { UploadedFile } from '@/api/console/files'
-import EvidenceUpload from './Disputes/EvidenceUpload.vue'
-
 const router = useRouter()
+const session = useSessionStore()
 
 const TABS: { key: AssetTab; label: string }[] = [
-  { key: 'all', label: '全部' },
+  { key: 'all', label: '全部资产' },
   { key: 'live', label: '有在售' },
   { key: 'reviewing', label: '审核中' },
   { key: 'attention', label: '需处理' },
@@ -71,7 +66,9 @@ const STATUS_OPTIONS = Object.entries(LISTING_STATUS).map(([k, v]) => ({ label: 
 // 待办直达：地址栏 ?status=paused|rejected|…、?model=、?tab= 初始化筛选（如「挂牌被系统暂停」→ /sell/listings?status=paused）
 const route = useRoute()
 const tab = ref<AssetTab>(pickQuery(route.query.tab, ['all', 'live', 'reviewing', 'attention', 'draft'] as const, 'all'))
-const qStatus = queryStr(route.query.status).toUpperCase()
+const paused = computed(() => route.query.status === 'paused')
+const recovery = ref<InstanceType<typeof RecoveryList> | null>(null)
+const qStatus = paused.value ? '' : queryStr(route.query.status).toUpperCase()
 const filter = reactive<{ q: string; model: string; source: SourceTagCode | ''; status: ListingStatusCode | '' }>({
   q: queryStr(route.query.q),
   model: queryStr(route.query.model),
@@ -88,7 +85,7 @@ const tabCounts = ref<Partial<Record<AssetTab, number>>>({})
 const listings = ref<SellerListing[]>([])
 const expanded = ref<string[]>([])
 const elig = ref<SellEligibility | null>(null)
-const frozen = computed(() => !!elig.value?.frozen)
+const frozen = computed(() => session.sellFrozen || !!elig.value?.frozen)
 const busy = ref<Record<string, boolean>>({})
 
 const byAsset = computed(() => {
@@ -96,6 +93,8 @@ const byAsset = computed(() => {
   for (const l of listings.value) (m[l.asset_id] ??= []).push(l)
   return m
 })
+const hasStats = (l: SellerListing) => !!l.listed_at || !!l.stats_24h?.requests || !!l.stats_24h?.gross_amount_micros
+const showStats = (assetId: string) => byAsset.value[assetId]?.some(hasStats)
 const listingFilterOn = computed(() => !!(applied.value.model || applied.value.source || applied.value.status))
 const rows = computed(() => (listingFilterOn.value ? assets.value.filter((a) => byAsset.value[a.id]?.length) : assets.value))
 /**
@@ -157,6 +156,10 @@ async function loadListings(assetIds: string[]): Promise<SellerListing[]> {
 let loadSeq = 0
 async function load() {
   const seq = ++loadSeq
+  if (paused.value) {
+    await recovery.value?.load()
+    return
+  }
   loading.value = true
   loadError.value = ''
   try {
@@ -178,8 +181,16 @@ async function load() {
   }
 }
 
+watch(paused, (open) => {
+  loadSeq++
+  loading.value = false
+  if (!open) {
+    filter.status = ''
+    search()
+  }
+})
 onMounted(async () => {
-  load()
+  if (!paused.value) load()
   try {
     elig.value = await getEligibility()
   } catch {
@@ -187,17 +198,23 @@ onMounted(async () => {
   }
 })
 
-function onTab(k: string | number) {
-  tab.value = k as AssetTab
-  page.current = 1
-  load()
+function onTab(k: unknown) {
+  const selected = TABS.find((t) => t.key === k)
+  if (!selected) return
+  tab.value = selected.key
+  search()
 }
 function search() {
+  if (filter.status === 'paused') {
+    void router.push({ path: '/sell/listings', query: { status: 'paused', model: filter.model || undefined, source: filter.source || undefined, q: filter.q.trim() || undefined } })
+    return
+  }
   applied.value = { ...filter }
   page.current = 1
   load()
 }
 function reset() {
+  tab.value = 'all'
   Object.assign(filter, { q: '', model: '', source: '', status: '' })
   search()
 }
@@ -315,52 +332,54 @@ function pause(l: SellerListing) {
 let resumeAlive = true
 onBeforeUnmount(() => (resumeAlive = false))
 async function resume(l: SellerListing) {
+  if (busy.value[l.id]) return
   busy.value[l.id] = true
+  const owner = session.account?.id
+  const active = () => resumeAlive && owner === session.account?.id
   try {
-    await runResume(() => resumeListing(l.id, { silent: true }), () => resumeAlive)
-    if (resumeAlive) load()
+    await runResume(() => resumeListing(l.id, { silent: true }), active)
   } catch (e) {
-    showErr(e)
+    if (active()) showErr(e)
   } finally {
     busy.value[l.id] = false
+    if (active()) void load()
   }
 }
 
 /* ---------------- 暂停后怎么办 ---------------- */
 const sellerTodos = useSellerTodosStore()
-void sellerTodos.load()
-const PAUSE_MAX_DAYS = computed(() => sellerTodos.data?.pause_max_days || 30)
+const noteTarget = ref<SellerListing | null>(null)
 function guideOf(l: SellerListing) {
-  return pauseGuide(l.pause_reason, sellerTodos.data?.retest_at?.[l.id] ?? null)
+  return recoveryGuide(l, frozen.value)
 }
-function retest(l: SellerListing) {
-  Modal.confirm({
-    title: `重新验真 ${l.model_code}？`,
-    content: '平台马上对这个挂牌跑一次验真，通过后自动恢复上架。每 24 小时最多申请 3 次。',
-    okText: '立即重测',
-    onBeforeOk: async () => {
-      try {
-        await requestReverify(l.id, {}, { silent: true })
-        Message.success('已申请重新验真，结果出来后会通知你')
-        load()
-        void sellerTodos.load(true)
-        return true
-      } catch (e) {
-        showErr(e)
-        return false
-      }
-    },
-  })
+async function retest(l: SellerListing) {
+  if (busy.value[l.id]) return
+  busy.value[l.id] = true
+  const account = session.account?.id
+  try {
+    await requestRecheck(l, () => {
+      void load()
+      void sellerTodos.load(true)
+    }, () => resumeAlive && account === session.account?.id && !frozen.value)
+  } finally {
+    busy.value[l.id] = false
+  }
 }
-function doGuide(l: SellerListing, a: Asset) {
+function doGuide(l: SellerListing) {
   const g = guideOf(l)
-  if (g.action === 'retest') retest(l)
+  if (g.action === 'retest') void retest(l)
   else if (g.action === 'resume') void resume(l)
-  else if (g.action === 'lower_price') void toCap(l)
-  else if (g.action === 'contact') openContact({ topic: 'listing_pause', objectRef: l.id })
-  // 亏损暂停：到资产详情「成本与同步」按建议价改价
-  else if (g.action === 'reprice') router.push({ path: `/sell/assets/${a.id}`, query: { tab: 'cost' } })
-  else goDetail(a)
+  else if (g.action === 'explain') noteTarget.value = l
+  else if (g.action === 'lower_price') {
+    Modal.confirm({
+      title: `调整挂牌价 · ${l.model_code}`,
+      content: '将超限的价格降至当前上限，下一个整分钟生效。价格达标后自动恢复。',
+      okText: '降到上限',
+      onOk: () => toCap(l),
+    })
+  } else if (g.action === 'contact') openContact({ topic: 'listing_pause', objectRef: l.id })
+  else if (g.action === 'reprice') void router.push({ path: `/sell/assets/${l.asset_id}`, query: { listing_id: l.id, tab: 'cost', action: 'reprice' } })
+  else if (g.action === 'replace_key') void router.push({ path: `/sell/assets/${l.asset_id}`, query: { listing_id: l.id, tab: 'settings', action: 'replace_key' } })
 }
 
 /** 资产行「暂停全部 / 恢复全部」，结果汇总成功与没执行的原因 */
@@ -416,49 +435,16 @@ function onPriceDone() {
   load()
 }
 
-/* 自动重测进度、对需复核暂停补充说明 */
-function retestText(l: SellerListing): string {
-  const r = l.auto_retest
-  if (!r) return ''
-  const delist = r.delist_at ? `，${formatTime(r.delist_at, 'MM-DD')} 前不恢复会自动下架` : ''
-  if (r.needs_new_key) return `上游 Key 失效或欠费，换 Key 生效后系统自动重验${delist}`
-  if (r.review_needed) return r.note_at ? `平台复核中${delist}` : `需要平台复核，可补充说明${delist}`
-  if (r.repeated) return `7 天内反复暂停，系统已停止自动重测，请自己申请重新验真${delist}`
-  if (!r.enabled || !r.next_at) return delist ? delist.slice(1) : ''
-  if (r.budget_stopped_today) return `今日自动重测次数已用完，将于次日继续${delist}`
-  return `系统会在 ${formatTime(r.next_at, 'MM-DD HH:mm')} 自动重测（不占你的重测次数），通过即恢复${delist}`
-}
-const noteModal = reactive({ visible: false, id: '', text: '', files: [] as UploadedFile[], loading: false })
-function openPauseNote(l: SellerListing) {
-  Object.assign(noteModal, { visible: true, id: l.id, text: '', files: [], loading: false })
-}
-async function submitPauseNote() {
-  const t = noteModal.text.trim()
-  if ([...t].length < 5) {
-    Message.warning('请至少写 5 个字说明情况')
-    return false
-  }
-  noteModal.loading = true
-  try {
-    await addPauseNote(noteModal.id, { note: t, file_keys: noteModal.files.map((f) => f.key) })
-    Message.success('已提交说明，平台复核时会看到')
-    load()
-    return true
-  } catch {
-    return false
-  } finally {
-    noteModal.loading = false
-  }
-}
 </script>
 
 <template>
   <div class="st-page">
     <PageHeader title="我的挂牌">
       <template #extra>
-        <a-button @click="router.push('/sell/disputes')">收到的争议</a-button>
-        <!-- 上架资产、导入上游平台合成一个「上架 ▾」 -->
-        <EntryDropdown :disabled="frozen" />
+        <a-link v-if="paused" @click="router.push('/sell/listings')">返回全部挂牌</a-link>
+        <a-link v-else-if="!noAssetsAtAll" @click="router.push('/sell/listings?status=paused')">暂停处理</a-link>
+        <a-link v-if="!paused" @click="router.push('/sell/platforms')">上游平台</a-link>
+        <EntryDropdown v-if="!noAssetsAtAll && !paused" :disabled="frozen" />
       </template>
     </PageHeader>
 
@@ -466,24 +452,21 @@ async function submitPauseNote() {
     <!-- 进行中的认定程序：申诉截止提示 -->
     <CaseBanner />
 
-    <div v-if="noAssetsAtAll" class="st-card">
-      <EmptyState title="暂无挂牌" description="按上游的类型选一种上架方式，上架后将在此显示">
-        <EntryChooser :disabled="frozen" />
-      </EmptyState>
-    </div>
+    <RecoveryList v-if="paused" ref="recovery" :busy="busy" :frozen="frozen" @act="doGuide" @retest="retest" />
+    <EntryChooser v-else-if="noAssetsAtAll" full :disabled="frozen" />
 
     <div v-else class="st-card ml">
-      <a-tabs :active-key="tab" type="rounded" @change="onTab">
-        <a-tab-pane v-for="t in TABS" :key="t.key" :title="`${t.label} ${tabCounts[t.key] ?? 0}`" />
-      </a-tabs>
       <div class="ml__filter">
-        <a-input v-model="filter.q" placeholder="资产名称或接口域名" allow-clear style="width: 220px" @press-enter="search" />
-        <a-select v-model="filter.model" placeholder="模型" allow-clear allow-search style="width: 180px" :options="modelOptions" @popup-visible-change="(v: boolean) => v && loadModelOptions()" />
-        <a-select v-model="filter.source" placeholder="来源" allow-clear style="width: 120px">
+        <a-select :model-value="tab" aria-label="资产状态" @change="onTab">
+          <a-option v-for="t in TABS" :key="t.key" :value="t.key">{{ tabCounts[t.key] ? `${t.label} (${tabCounts[t.key]})` : t.label }}</a-option>
+        </a-select>
+        <a-input v-model="filter.q" placeholder="资产名称或接口域名" allow-clear @press-enter="search" />
+        <a-select v-model="filter.model" placeholder="模型" allow-clear allow-search :options="modelOptions" @popup-visible-change="(v: boolean) => v && loadModelOptions()" />
+        <a-select v-model="filter.source" placeholder="来源" allow-clear>
           <a-option value="official">官方直连</a-option>
           <a-option value="relay">中转</a-option>
         </a-select>
-        <a-select v-model="filter.status" placeholder="状态" allow-clear style="width: 160px" :options="STATUS_OPTIONS" />
+        <a-select v-model="filter.status" placeholder="挂牌状态" allow-clear :options="STATUS_OPTIONS" />
         <a-button type="primary" @click="search">查询</a-button>
         <a-button @click="reset">重置</a-button>
       </div>
@@ -498,11 +481,11 @@ async function submitPauseNote() {
         :expandable="{ width: 36 }"
         v-model:expanded-keys="expanded"
         :bordered="{ cell: false }"
-        :scroll="{ x: 1112 }"
+        :scroll="{ x: 1016 }"
         @page-change="onPage"
       >
         <template #columns>
-          <a-table-column :width="160">
+          <a-table-column :width="152">
             <template #title><Term k="资产">资产名称</Term></template>
             <template #cell="{ record }">
               <a-link class="ml__name" @click="goDetail(record)">{{ record.name }}</a-link>
@@ -515,32 +498,28 @@ async function submitPauseNote() {
               <div v-if="record.proxy" class="ml__sub">经出站代理：<span class="st-num">{{ proxyText(record.proxy) }}</span></div>
             </template>
           </a-table-column>
-          <a-table-column title="来源" :width="76"><template #cell="{ record }"><SourceTag :source="record.source_tag" /></template></a-table-column>
-          <a-table-column title="接口地址" :width="170" :ellipsis="true" :tooltip="true">
+          <a-table-column title="来源" :width="74"><template #cell="{ record }"><SourceTag :source="record.source_tag" /></template></a-table-column>
+          <a-table-column title="接口地址" :width="150" :ellipsis="true" :tooltip="true">
             <template #cell="{ record }"><span class="st-num">{{ record.endpoint_vendor || record.base_host }}</span></template>
           </a-table-column>
-          <a-table-column title="Key" :width="100"><template #cell="{ record }"><span class="st-num">{{ record.key_masked }}</span></template></a-table-column>
-          <a-table-column :width="160">
+          <a-table-column title="Key" :width="102"><template #cell="{ record }"><span class="st-num">{{ record.key_masked }}</span></template></a-table-column>
+          <a-table-column :width="122">
             <template #title><Term k="挂牌" /></template>
             <template #cell="{ record }">
               <span v-if="!counts(record).length" class="ml__muted">还没有选模型</span>
               <a-tag v-for="c in counts(record)" :key="c.k" size="small" class="st-tag ml__cnt" :class="`st-tag--${c.color}`">{{ c.label }} {{ c.n }}</a-tag>
             </template>
           </a-table-column>
-          <a-table-column title="近 24 小时成交额" align="right" :width="150"><template #cell="{ record }"><Money :value="record.gross_24h_micros" /></template></a-table-column>
-          <a-table-column title="更新时间" :width="110"><template #cell="{ record }">{{ formatTime(record.updated_at, 'MM-DD HH:mm') }}</template></a-table-column>
+          <a-table-column title="24h 成交额" align="right" :width="117"><template #cell="{ record }"><Money :value="record.gross_24h_micros" /></template></a-table-column>
+          <a-table-column title="更新时间" :width="113"><template #cell="{ record }">{{ formatTime(record.updated_at, 'MM-DD HH:mm') }}</template></a-table-column>
           <a-table-column title="操作" :width="150" fixed="right">
             <template #cell="{ record }">
               <a-space :size="4">
-                <template v-if="isDraftAsset(record)">
-                  <a-button type="text" size="mini" :disabled="frozen" @click="goEdit(record)">继续编辑</a-button>
-                  <a-button type="text" size="mini" @click="goDetail(record)">详情</a-button>
-                </template>
+                <a-button v-if="isDraftAsset(record)" type="text" size="mini" :disabled="frozen" @click="goEdit(record)">继续编辑</a-button>
                 <template v-else>
-                  <a-button type="text" size="mini" @click="goDetail(record)">详情</a-button>
                   <a-button type="text" size="mini" :disabled="frozen" @click="goEdit(record, true)">添加模型</a-button>
                   <a-dropdown trigger="click">
-                    <a-button type="text" size="mini" :disabled="frozen">全部<icon-down /></a-button>
+                    <a-button type="text" size="mini" :disabled="frozen">批量<icon-down /></a-button>
                     <template #content>
                       <a-doption @click="bulkAsset(record, 'pause')">暂停全部在售</a-doption>
                       <a-doption @click="bulkAsset(record, 'resume')">恢复全部（仅卖家暂停的）</a-doption>
@@ -555,26 +534,25 @@ async function submitPauseNote() {
         <template #expand-row="{ record }">
           <div class="ml__sub-wrap">
             <div v-if="!(byAsset[record.id] ?? []).length" class="ml__muted ml__none">
-              {{ listingFilterOn ? '没有符合筛选条件的挂牌' : '还没有挂牌，' }}
-              <a-link v-if="!listingFilterOn" @click="goEdit(record, !isDraftAsset(record))">去选模型并定价</a-link>
+              {{ listingFilterOn ? '没有符合筛选条件的挂牌' : '暂无挂牌' }}
             </div>
-            <a-table v-else row-key="id" :data="byAsset[record.id]" :pagination="false" size="small" :bordered="false" class="ml__subtable" :scroll="{ x: 1200 }">
+            <a-table v-else row-key="id" :data="byAsset[record.id]" :pagination="false" size="small" :bordered="false" class="ml__subtable" :scroll="{ x: showStats(record.id) ? 1006 : 876 }">
               <template #columns>
-                <a-table-column title="模型" :width="130">
+                <a-table-column title="模型" :width="196">
                   <template #cell="{ record: l }">
-                    <div>{{ l.model_display_name || l.model_code }}<a-tag v-if="isEmbedLike(l.model_kind)" size="small" :color="kindTagColor(l.model_kind)" class="ml__kind">{{ kindLabel(l.model_kind) }}</a-tag></div>
-                    <div class="ml__muted st-num">{{ l.model_code }}</div>
-                    <div v-if="l.capabilities" class="ml__caps">
-                      <CapBadges :view="l.capabilities" with-unsupported />
-                      <a-link v-if="l.status !== 'delisted' && !frozen" size="small" @click="openCaps(l)">能力声明</a-link>
+                    <div class="ml__model">
+                      <span>{{ l.model_display_name || l.model_code }}</span>
+                      <a-tag v-if="isEmbedLike(l.model_kind)" size="small" :color="kindTagColor(l.model_kind)">{{ kindLabel(l.model_kind) }}</a-tag>
+                      <a-link v-if="l.capabilities && l.status !== 'delisted' && !frozen" size="small" @click="openCaps(l)">能力声明</a-link>
                     </div>
+                    <div v-if="l.model_display_name && l.model_display_name !== l.model_code" class="ml__muted st-num">{{ l.model_code }}</div>
+                    <div v-if="l.short_code" class="ml__muted">短码 <CopyText :text="l.short_code" /></div>
+                    <router-link v-if="l.status === 'listed'" class="ml__tier" :to="{ path: '/hall/' + encodeURIComponent(l.model_code), query: { view: 'market' } }" target="_blank" rel="noopener">查看市场报价</router-link>
+                    <CapBadges v-if="l.capabilities" :view="l.capabilities" with-unsupported />
                   </template>
                 </a-table-column>
-                <a-table-column title="短码" :width="110">
-                  <template #cell="{ record: l }"><CopyText v-if="l.short_code" :text="l.short_code" /><span v-else class="ml__muted">—</span></template>
-                </a-table-column>
                 <!-- 合并成一个「能否接单」主状态；挂牌状态码、验真、变更验真、档位说明放在悬停里（原「最近验真」列也并进来） -->
-                <a-table-column title="接单状态" :width="210">
+                <a-table-column title="接单状态" :width="140">
                   <template #cell="{ record: l }">
                     <a-tooltip :content="acceptTip(l)" :disabled="!acceptTip(l)" position="top">
                       <span class="ml__accept">
@@ -583,16 +561,11 @@ async function submitPauseNote() {
                         <icon-info-circle v-if="accept(l).details.length" class="ml__accept-i" />
                       </span>
                     </a-tooltip>
-                    <div v-if="l.status === 'paused' && l.pause_reason !== 'seller'" class="ml__guide">
-                      {{ guideOf(l).text }}
-                      <div v-if="pauseDays(l.paused_at)" class="ml__muted">暂停第 {{ pauseDays(l.paused_at) }} 天，满 {{ PAUSE_MAX_DAYS }} 天自动下架</div>
+                    <div v-if="l.status === 'paused'" class="ml__guide">
+                      {{ guideOf(l).text }}<span v-if="guideOf(l).next"> · {{ formatTime(guideOf(l).next, 'MM-DD HH:mm') }}</span>
+                      <div v-if="l.recovery_result" class="ml__muted">{{ recoverySummary(l)?.text }}</div>
+                      <div v-if="l.auto_retest?.delist_at" class="ml__muted">下架期限 {{ formatTime(l.auto_retest.delist_at, 'MM-DD HH:mm') }}</div>
                     </div>
-                    <div v-if="l.auto_retest && retestText(l)" class="ml__mm">{{ retestText(l) }}</div>
-                    <template v-if="l.auto_retest?.review_needed">
-                      <!-- 提交过说明后写明「已提交」，不再像没提交一样催；可再改（每轮暂停一条，再提交覆盖） -->
-                      <div v-if="l.auto_retest.note_at" class="ml__mm">已于 {{ formatTime(l.auto_retest.note_at, 'MM-DD HH:mm') }} 提交说明，等平台复核</div>
-                      <a-link class="ml__mm" @click="openPauseNote(l)">{{ l.auto_retest.note_at ? '修改说明' : '补充说明' }}</a-link>
-                    </template>
                   </template>
                 </a-table-column>
                 <a-table-column title="输入 / 输出价" :width="150">
@@ -611,7 +584,7 @@ async function submitPauseNote() {
                     <span v-else class="ml__muted">未定价</span>
                   </template>
                 </a-table-column>
-                <a-table-column title="上游自带提示词" :width="160">
+                <a-table-column title="上游自带提示词" :width="132">
                   <template #cell="{ record: l }">
                     <a-tooltip :content="`平台实测 ${formatOverheadDist(l.overhead_min_tokens, l.overhead_tokens, l.overhead_unstable)}`">
                       <a-tag v-if="l.overhead_bearer === 'buyer'" size="small" class="st-tag st-tag--orange">买家承担</a-tag>
@@ -623,18 +596,18 @@ async function submitPauseNote() {
                   </template>
                 </a-table-column>
                 <!-- 原「近 1 小时」改名「流量档位」，悬停解释，点档位看质量报告 -->
-                <a-table-column :width="110">
+                <a-table-column :width="98">
                   <template #title><Term k="流量档位" /></template>
                   <template #cell="{ record: l }">
                     <a-tooltip v-if="l.status === 'listed'" :content="TIER_HELP" position="top">
-                      <router-link class="ml__tier" to="/sell/quality">{{ tierText(l) }}</router-link>
+                      <router-link class="ml__tier" :to="{ path: '/sell/quality', query: { tab: 'overview', listing_id: l.id } }">{{ tierText(l) }}</router-link>
                     </a-tooltip>
                     <span v-else class="ml__muted">—</span>
                   </template>
                 </a-table-column>
-                <a-table-column title="24h 请求数 / 成交额" :width="170">
+                <a-table-column v-if="showStats(record.id)" title="24h 请求 / 成交额" :width="130">
                   <template #cell="{ record: l }">
-                    <template v-if="l.listed_at">{{ formatNumber(l.stats_24h.requests) }} / <Money :value="l.stats_24h.gross_amount_micros" /></template>
+                    <template v-if="hasStats(l)">{{ formatNumber(l.stats_24h.requests) }} / <Money :value="l.stats_24h.gross_amount_micros" /></template>
                     <span v-else class="ml__muted">—</span>
                   </template>
                 </a-table-column>
@@ -651,10 +624,6 @@ async function submitPauseNote() {
                         </a-popover>
                         <a-button type="text" size="mini" :disabled="frozen || l.engine_state !== 'active'" @click="openSelfTest(l)">自测</a-button>
                       </template>
-                      <template v-else-if="canSellerResume(l)">
-                        <a-button type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="resume(l)">恢复</a-button>
-                        <a-button type="text" size="mini" @click="goDetail(record)">详情</a-button>
-                      </template>
                       <template v-else-if="l.status === 'paused' && guideOf(l).label">
                         <a-popover v-if="guideOf(l).action === 'lower_price'" trigger="click" position="left" :popup-visible="priceOpen === l.id" @popup-visible-change="(v: boolean) => (priceOpen = v ? l.id : null)">
                           <a-button type="primary" size="mini" :disabled="frozen">{{ guideOf(l).label }}</a-button>
@@ -662,10 +631,9 @@ async function submitPauseNote() {
                             <PriceChangeForm v-if="priceOpen === l.id" :listing="l" @done="onPriceDone" @cancel="priceOpen = null" />
                           </template>
                         </a-popover>
-                        <a-button v-else type="primary" size="mini" :disabled="frozen" @click="doGuide(l, record)">{{ guideOf(l).label }}</a-button>
-                        <a-button type="text" size="mini" @click="goDetail(record)">详情</a-button>
+                        <a-button v-else type="primary" size="mini" :loading="busy[l.id]" @click="doGuide(l)">{{ guideOf(l).label }}</a-button>
                       </template>
-                      <template v-else-if="l.status === 'draft'">
+                      <template v-else-if="l.status === 'draft' && !isDraftAsset(record)">
                         <a-button type="text" size="mini" :disabled="frozen" @click="goEdit(record)">继续编辑</a-button>
                       </template>
                       <a-button v-else type="text" size="mini" @click="goDetail(record)">详情</a-button>
@@ -684,19 +652,21 @@ async function submitPauseNote() {
 
     <SelfTestModal v-model:visible="selfVisible" :listing="selfTarget" />
     <CapsModal v-model:visible="capsVisible" :listing="capsTarget" @saved="onCapsSaved" />
-    <a-modal v-model:visible="noteModal.visible" title="补充暂停说明" :ok-loading="noteModal.loading" :on-before-ok="submitPauseNote">
-      <div class="ml__muted" style="margin-bottom: 8px">请说明异常原因及已采取的处理措施（例如上游调整了系统提示词），供平台复核参考。</div>
-      <a-textarea v-model="noteModal.text" :max-length="2000" show-word-limit :auto-size="{ minRows: 4, maxRows: 8 }" />
-      <!-- 后端一直支持附件（最多 5 个），原来页面没有上传入口 -->
-      <div class="ml__muted" style="margin: 8px 0 4px">可附截图或上游说明（选填，最多 5 个）</div>
-      <EvidenceUpload v-model="noteModal.files" :max="5" />
-    </a-modal>
+    <PauseNoteModal v-model="noteTarget" @done="load" />
   </div>
 </template>
 
 <style scoped>
-.ml { padding-top: 8px; }
-.ml__filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ml__filter { display: grid; grid-template-columns: 1fr 1.6fr 1.25fr .9fr 1fr auto auto; gap: 8px; margin-bottom: 12px; }
+.ml__filter > * { min-width: 0; }
+@media (max-width: 1150px) {
+  .ml__filter { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+  .ml__filter > :nth-child(2) { grid-column: span 2; }
+}
+@media (max-width: 767px) {
+  .ml__filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ml__filter > :nth-child(2) { grid-row: 1; }
+}
 .ml__err { margin-bottom: 12px; }
 .ml__name { font-weight: 600; padding: 0; }
 .ml__sub { font-size: 11px; margin-top: 2px; }
@@ -713,10 +683,11 @@ async function submitPauseNote() {
 .is-danger { color: var(--st-danger); }
 .is-warn { color: var(--st-warning); }
 .is-ok { color: var(--st-success); }
-.ml__kind { margin-left: 4px; }
+.ml__model { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ml__model .arco-link { padding: 0; font-size: 12px; }
+.ml__subtable :deep(.capb:empty) { display: none; }
 .ml__accept { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; cursor: default; }
 .ml__accept-reason { font-size: 12px; color: var(--st-text-2); }
 .ml__accept-i { color: var(--st-text-4); font-size: 12px; }
 .ml__tier { color: inherit; text-decoration: underline dotted var(--st-text-4); text-underline-offset: 3px; }
-.ml__caps { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
 </style>

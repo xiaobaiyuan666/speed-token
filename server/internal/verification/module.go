@@ -98,6 +98,8 @@ func Jobs(d *app.Deps) []app.Job {
 			Run: func(ctx context.Context) error { _, err := s.OverheadStats(ctx); return err }},
 		{Name: "verification.baseline_fit", Proc: app.ProcProbe, Every: 30 * time.Second, Doc: "验真基线登记或要求重新拟合后，用分词样本拟合平台计数系数",
 			Run: func(ctx context.Context) error { _, err := s.FitBaselines(ctx); return err }},
+		{Name: "verification.traffic_gap", Proc: app.ProcProbe, Every: time.Hour, Doc: "对比同一时段的买家调用与平台探测，显著偏差时提醒并在预算内复测",
+			Run: func(ctx context.Context) error { _, err := s.CheckTrafficGap(ctx); return err }},
 		{Name: "verification.fingerprint_daily", Proc: app.ProcProbe, Every: time.Hour, Doc: "官方直连挂牌每日分词指纹抽样（A21）",
 			Run: func(ctx context.Context) error { _, err := s.FingerprintDaily(ctx); return err }},
 		{Name: "verification.auto_retest", Proc: app.ProcProbe, Every: time.Minute, Doc: "系统暂停（连不上、地址异常、长期无调用、低成功率）后按退避节奏自动重测，通过即恢复；暂停第 23、28 天提醒（D55 Z02）",

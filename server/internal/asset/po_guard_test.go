@@ -47,6 +47,8 @@ func TestPOListingGuards(t *testing.T) {
 	k.Exec(`INSERT INTO listings (id, asset_id, seller_id, model_code, upstream_model, protocol, source_tag, short_code, status, verify_status, po_item_id,
 		paused_by, pause_reason, paused_at) SELECT $1, asset_id, $2, model_code, upstream_model, protocol, source_tag, $3, $4, 1, $5, $6, $7, now() FROM listings WHERE id = $8`,
 		pl, platform.ID, ids.ShortCode(), enum.ListingPaused, itemID, enum.PausedBySystem, enum.PauseLowSuccess, open)
+	k.Exec(`INSERT INTO gateway_blocklist(id,scope,scope_id,reason,created_at)
+      SELECT $1,1,id,pause_reason,paused_at FROM listings WHERE id=$2`, ids.New(), pl)
 	k.Exec(`UPDATE purchase_orders SET status = $2 WHERE id = $1`, poID, enum.POExhausted)
 	resume := func() bool {
 		var ok bool
@@ -63,6 +65,9 @@ func TestPOListingGuards(t *testing.T) {
 	l, _ := asset.GetListing(ctx, k.D.DB, pl, false)
 	if l.Status != enum.ListingPaused || l.PauseReason == nil || *l.PauseReason != enum.PausePOExhausted {
 		t.Fatalf("exhausted PO listing resumed: %d %v", l.Status, l.PauseReason)
+	}
+	if k.Count(`SELECT count(*) FROM gateway_blocklist WHERE scope=1 AND scope_id=$1 AND reason=$2 AND created_at=$3 AND lifted_at IS NULL`, pl, enum.PausePOExhausted, l.PausedAt) != 1 {
+		t.Fatal("prepayment takeover lost block or pause timestamp")
 	}
 	// 供应商解冻（po_supplier 恢复）同样拦下
 	k.Exec(`UPDATE listings SET pause_reason = $2 WHERE id = $1`, pl, enum.PausePOSupplier)

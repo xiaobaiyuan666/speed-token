@@ -49,7 +49,7 @@ export const GROUP_STATUS_TAG: Record<string, { label: string; color: 'green' | 
   error: { label: '未出结论', color: 'gray' },
 }
 
-/** 卖出明细计费状态 → StatusTag kind="billing" 的值；probe 单独显示 */
+/** 成交明细计费状态 → StatusTag kind="billing" 的值；probe 单独显示 */
 export const BILLING_TO_TAG: Record<string, string> = {
   charged: 'billed',
   charged_estimated: 'billed_estimated',

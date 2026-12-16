@@ -132,8 +132,11 @@ type PaymentDTO struct {
 	PaidOn          *string              `json:"paid_on"`
 	Note            *string              `json:"note"`
 	FailReason      *string              `json:"fail_reason,omitempty"`
-	TopUp           bool                 `json:"top_up"`         // 追加预付
-	TopUpPending    bool                 `json:"top_up_pending"` // 追加预付待审批
+	TopUp           bool                 `json:"top_up"`                 // 追加预付
+	TopUpPending    bool                 `json:"top_up_pending"`         // 追加预付待审批
+	TopUpSuper      bool                 `json:"top_up_super,omitempty"` // 管理端付款列表，追加金额或关联关系要求超管处理
+	TopUpRelated    bool                 `json:"top_up_related,omitempty"`
+	PrepayTotal     *int64               `json:"prepay_total_micros,omitempty"`
 	RequestedBy     *string              `json:"requested_by,omitempty"`
 	ApprovedBy      *string              `json:"approved_by,omitempty"`
 	RegisteredBy    *string              `json:"registered_by,omitempty"`
@@ -162,7 +165,7 @@ func staffRef(id *int64) *string {
 func paymentDTO(x *Payment, admin bool) PaymentDTO {
 	o := PaymentDTO{ID: ids.Format(ids.POPayment, x.ID), PurchaseOrderID: ids.Format(ids.PurchaseOrder, x.POID), BatchNo: x.BatchNo,
 		Kind: enum.POPaymentKind(x.Kind), Amount: x.Amount, Status: enum.POPaymentStatus(x.Status), DueAt: x.DueAt, BankRef: x.BankRef, Note: x.Note,
-		TopUp: x.RequestedBy != nil, TopUpPending: x.RequestedBy != nil && x.ApprovedAt == nil, CreatedAt: x.CreatedAt, DeadlineAt: x.DeadlineAt}
+		TopUp: x.RequestedBy != nil, TopUpPending: x.RequestedBy != nil && x.ApprovedAt == nil && x.Status == enum.POPayPlanned, CreatedAt: x.CreatedAt, DeadlineAt: x.DeadlineAt}
 	if x.OverdueDeductionID != nil {
 		v := ids.Format(ids.PODeduction, *x.OverdueDeductionID)
 		o.OverdueDeductionID = &v
@@ -573,7 +576,7 @@ func supplierEvent(e *EventDTO) bool {
 		e.Action == "grade_reviewed", e.Action == "terminate_suggested", e.Action == "tranche_held",
 		// 提交说明（关联、售价下限豁免、系统预检已知悉的项）、扣款转人工的原因、开票提醒记录也是平台内部的
 		e.Action == "related_note", e.Action == "override_note", e.Action == "precheck_acked", e.Action == "deduction_manual",
-		e.Action == "statement_invoice_reminded", e.Action == "statement_payment_manual":
+		e.Action == "statement_invoice_reminded", e.Action == "statement_payment_manual", e.Action == "approval_note":
 		return false
 	case e.Action == "payment_review_rejected" && e.Note != nil:
 		if i := strings.Index(*e.Note, "："); i >= 0 {

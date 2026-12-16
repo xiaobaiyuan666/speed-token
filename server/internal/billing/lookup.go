@@ -57,8 +57,7 @@ func (s *Service) handleBuyerLookup(w http.ResponseWriter, r *http.Request) erro
 	ctx := r.Context()
 	out := lookupResp{RequestID: rid}
 	// 1. 用量记录（不含探针）
-	x, err := scanLog(s.DB.QueryRow(ctx, `SELECT `+logCols+logFrom+` WHERE (u.base_request_id = $1 OR u.litellm_call_id = $1) AND u.user_id = $2 AND u.billing_state <> 4
-		ORDER BY u.request_time DESC, u.id DESC LIMIT 1`, rid, uid))
+	x, err := scanLog(s.DB.QueryRow(ctx, buyerLogByRequest, rid, uid))
 	matchedBy := "request_id"
 	if db.IsNoRows(err) {
 		// 平台请求 ID 没查到时，按买家自带的追踪号查最近一条

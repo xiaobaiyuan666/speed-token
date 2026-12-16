@@ -6,6 +6,7 @@
  */
 import { http, p, type RequestOptions } from '../http'
 import type { ID, ISOTime, Micro, Page, PageQuery } from '../types'
+import type { Dispute, SellerTrade } from './disputes'
 
 /** 对账单状态（后端 enum.StatementStatus） */
 export type StatementStatusCode = 'pending_confirm' | 'confirmed' | 'disputed' | 'locked' | 'paid' | 'voided'
@@ -417,6 +418,43 @@ export interface IncomeDailyResp {
 /** GET /sell/income/daily：from / to 为 YYYY-MM-DD（含两端，最多 92 天，默认最近 30 天） */
 export const getIncomeDaily = (q: { from?: string; to?: string }, opts?: RequestOptions) =>
   http.get<IncomeDailyResp>('/console/sell/income/daily', { ...opts, query: { ...q } })
+
+type IncomeEntryFilter = { day: string; listing_id?: ID; model_code?: string } | { statement_id: ID }
+
+export const listIncomeEntries = (q: PageQuery & IncomeEntryFilter, opts?: RequestOptions) =>
+  http.get<Page<StatementEntry>>('/console/sell/income/entries', { ...opts, query: { ...q } })
+
+export type TraceStatement = Pick<Statement,
+  'id' | 'statement_no' | 'period' | 'status' | 'paid_via' | 'payable_amount_micros' | 'transferred_amount_micros'>
+
+export interface TraceEntry extends Pick<StatementEntry,
+  'id' | 'status' | 'hold_flags' | 'gross_amount_micros' | 'platform_fee_micros' | 'seller_income_micros' |
+  'reversal_reason' | 'created_at' | 'settle_at' | 'release_at' | 'released_at'> {
+  type: 'deal' | 'probe' | 'reversal'
+  posted: boolean
+  refunded_micros: Micro
+  split: null | {
+    from_pending_micros: Micro
+    from_payable_micros: Micro
+    from_deposit_micros: Micro
+    to_debt_micros: Micro
+  }
+  statement: TraceStatement | null
+}
+
+export interface IncomeTrace extends Pick<SellerTrade,
+  'usage_record_id' | 'in_tokens' | 'out_tokens' | 'cache_read_tokens' | 'cache_write_tokens' |
+  'price_in' | 'price_out' | 'price_cache_read' | 'price_cache_write'> {
+  model_code: string
+  listing_short_code: string | null
+  request_time: ISOTime
+  ended_at: ISOTime | null
+  entries: TraceEntry[]
+  disputes: Pick<Dispute, 'id' | 'dispute_no' | 'status'>[]
+}
+
+export const getIncomeTrace = (usageID: ID, opts?: RequestOptions) =>
+  http.get<IncomeTrace>(p`/console/sell/income/trace/${usageID}`, opts)
 
 /** 对账单逐笔明细 CSV（UTF-8 BOM，不限条数；浏览器直接下载，带 Cookie） */
 export const statementEntriesCSVURL = (id: ID) => `/api/console/sell/statements/${encodeURIComponent(id)}/entries.csv`

@@ -36,7 +36,9 @@ test('模型详情：没有明文 Key 时按 Key ID 试调；涨价预告页首�
   const qb = src('views/public/ModelDetail/QuickBuyPanel.vue')
   assert.ok(qb.includes(':key-id="keyId"') && !qb.includes('试调要用完整 Key'))
   const md = src('views/public/ModelDetail.vue')
-  assert.ok(md.includes('<PriceChangesNotice :model-code="model.model_code" compact @open="showQuotes" />'))
+  assert.match(md, /<PriceChangesNotice [^>]* compact @open="showQuotes"/)
+  assert.equal(md.match(/<PriceChangesNotice [^>]*v-bind="notice"/g)?.length, 2)
+  assert.equal(md.match(/getUpcomingRaises\(/g)?.length, 1)
   assert.ok(src('views/public/ModelDetail/ModelInfoTab.vue').includes('展开全部计费说明'))
 })
 

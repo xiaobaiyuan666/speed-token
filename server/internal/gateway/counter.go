@@ -42,6 +42,25 @@ type outCounter struct {
 	tc *toolCheck
 	// 结构化输出校验（toolcheck.go 的 jsonCheck）；请求没要求 JSON 输出时为 nil
 	jc *jsonCheck
+	// 部分上游只给停止原因，不另发终止帧。多候选必须逐个结束。
+	stopped  bool // Messages
+	expected int
+	choices  map[int]bool
+}
+
+func (o *outCounter) streamFinished() bool {
+	if o.stopped {
+		return true
+	}
+	if len(o.choices) < max(1, o.expected) {
+		return false
+	}
+	for _, finished := range o.choices {
+		if !finished {
+			return false
+		}
+	}
+	return true
 }
 
 func newOutCounter(c Coef) *outCounter {
@@ -245,6 +264,7 @@ func countChatOutput(c *outCounter, body []byte) {
 }
 
 type chatDelta struct {
+	Role             string          `json:"role"`
 	Content          json.RawMessage `json:"content"`
 	ReasoningContent string          `json:"reasoning_content"`
 	Refusal          string          `json:"refusal"` // 只用于结构化输出校验：拒答不计入
@@ -316,8 +336,14 @@ func countChatChunk(c *outCounter, data []byte) bool {
 	got := false
 	for _, ch := range r.Choices {
 		c.jc.choice(ch.Index)
-		if ch.Delta.count(c) {
-			got = true
+		content := ch.Delta.count(c)
+		got = got || content
+		// LiteLLM 的 usage 尾帧可带空 delta，不能重新打开已停止的候选。
+		if ch.FinishReason != "" || content || ch.Delta.Role != "" || ch.Delta.Refusal != "" || len(ch.Delta.ToolCalls) != 0 {
+			if c.choices == nil {
+				c.choices = make(map[int]bool)
+			}
+			c.choices[ch.Index] = ch.FinishReason != ""
 		}
 		c.stopReason(ch.FinishReason)
 	}
@@ -395,8 +421,11 @@ func countMessagesEvent(o *outCounter, data []byte) bool {
 		return false
 	}
 	switch ev.Type {
+	case "message_stop":
+		o.stopped = true
 	case "message_delta":
-		if ev.Delta != nil {
+		if ev.Delta != nil && ev.Delta.StopReason != "" {
+			o.stopped = true
 			o.stopReason(ev.Delta.StopReason)
 		}
 	case "content_block_start":

@@ -48,14 +48,14 @@ export function keyQueryItems(baseUrl: string, now: Date = new Date(), key = '$S
       key: 'usage',
       title: '用量统计',
       path: '/v1/usage',
-      desc: '该 Key 在指定日期范围（北京时间自然日，含两端，最多 31 天，默认近 7 天）的请求数、token、费用合计与按模型分项。',
+      desc: '该 Key 在指定日期范围（北京时间自然日，含两端，最多 31 天，默认近 7 天）的请求数、完整交付、已扣费未完整交付、重试恢复、Token 用量和费用，含按模型分项。',
       curl: `curl "${b}/usage?start=${start}&end=${end}" ${auth}`,
     },
     {
       key: 'generation',
       title: '单次请求明细',
       path: '/v1/generation',
-      desc: '按平台请求 ID（响应头 X-ST-Request-Id）或你自带的 X-Request-Id 查一次请求：模型、挂牌短码、token、费用、状态、耗时、用量标签。刚结束的请求入账前显示 pending。',
+      desc: '按平台请求 ID（响应头 X-ST-Request-Id）或你自带的 X-Request-Id 查一次请求：模型、挂牌短码、token、费用、交付结果、耗时和用量标签。入账前显示 pending，费用未确定。',
       curl: `curl "${b}/generation?id=<请求 ID>" ${auth}`,
     },
   ]

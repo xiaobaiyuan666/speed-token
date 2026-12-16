@@ -125,10 +125,20 @@ func scanMeterRow(r pgx.CollectableRow) (meterRow, error) {
 }
 
 type attemptView struct {
-	Attempt   int     `json:"attempt"`
-	Listing   *string `json:"listing_short_code"`
-	Status    *int16  `json:"status_code"`
-	ErrorCode *string `json:"error_code,omitempty"`
+	Attempt   int           `json:"attempt"`
+	ModelCode string        `json:"model_code,omitempty"`
+	Listing   *string       `json:"listing_short_code"`
+	Status    *int16        `json:"status_code"`
+	ErrorCode *string       `json:"error_code,omitempty"`
+	Receipt   *routeReceipt `json:"route_receipt,omitempty"`
+}
+
+// 保留网关实际写下的选择；这里显式列出允许进入用量回执的字段。
+type routeReceipt struct {
+	RequestedModel   *string `json:"requested_model_code"`
+	RequestedListing *string `json:"requested_listing_short_code"`
+	FallbackAllowed  *bool   `json:"fallback_allowed"`
+	FallbackReason   *string `json:"fallback_reason"`
 }
 
 // PollMeters 读一批尚未入账的 request_meters 并入账，返回处理条数。
@@ -165,22 +175,26 @@ func (s *Service) PollMeters(ctx context.Context, limit int) (int, error) {
 			oldest = x.createdAt
 		}
 	}
-	attempts := map[string][]attemptView{}
+	type requestKey struct {
+		base   string
+		userID int64
+	}
+	attempts := map[requestKey][]attemptView{}
 	if len(bases) > 0 {
-		arows, err := s.DB.Query(ctx, `SELECT m.base_request_id, m.attempt, l.short_code, m.status_code, m.error_code FROM request_meters m
+		arows, err := s.DB.Query(ctx, `SELECT m.base_request_id, m.user_id, m.attempt, m.model_code, l.short_code, m.status_code, m.error_code, m.route_receipt FROM request_meters m
 			LEFT JOIN listings l ON l.id = m.listing_id
-			WHERE m.base_request_id = ANY($1) AND m.created_at >= $2 ORDER BY m.base_request_id, m.attempt`, bases, oldest.Add(-time.Hour))
+			WHERE m.base_request_id = ANY($1) AND m.user_id IS NOT NULL AND m.created_at >= $2 ORDER BY m.base_request_id, m.attempt`, bases, oldest.Add(-time.Hour))
 		if err != nil {
 			return 0, err
 		}
 		type row struct {
-			base string
-			a    attemptView
+			key requestKey
+			a   attemptView
 		}
 		all, err := pgx.CollectRows(arows, func(r pgx.CollectableRow) (row, error) {
 			var x row
 			var n int16
-			err := r.Scan(&x.base, &n, &x.a.Listing, &x.a.Status, &x.a.ErrorCode)
+			err := r.Scan(&x.key.base, &x.key.userID, &n, &x.a.ModelCode, &x.a.Listing, &x.a.Status, &x.a.ErrorCode, &x.a.Receipt)
 			x.a.Attempt = int(n)
 			return x, err
 		})
@@ -188,7 +202,7 @@ func (s *Service) PollMeters(ctx context.Context, limit int) (int, error) {
 			return 0, err
 		}
 		for _, x := range all {
-			attempts[x.base] = append(attempts[x.base], x.a)
+			attempts[x.key] = append(attempts[x.key], x.a)
 		}
 	}
 	byCallback, err := s.failureCallbackListings(ctx, list)
@@ -201,7 +215,7 @@ func (s *Service) PollMeters(ctx context.Context, limit int) (int, error) {
 		attributeGroupFailure(&m, byCallback[m.RequestID])
 		if m.BaseRequestID != "" {
 			// 失败的中间尝试标 Superseded；最终那次带上全部尝试
-			atts := attempts[m.BaseRequestID]
+			atts := attempts[requestKey{m.BaseRequestID, m.UserID}]
 			later := false
 			for _, a := range atts {
 				if a.Attempt > m.Attempt {
@@ -209,7 +223,8 @@ func (s *Service) PollMeters(ctx context.Context, limit int) (int, error) {
 				}
 			}
 			m.Superseded = later && !m.UsageSeen && !m.ContentForwarded
-			if !m.Superseded && len(atts) > 1 {
+			// 即使只有一次尝试也要留住指定、回退的快照。计量表清理后仍按入账时事实查账。
+			if !m.Superseded && (len(atts) > 1 || len(atts) == 1 && atts[0].Receipt != nil) {
 				m.Attempts, _ = json.Marshal(atts)
 			}
 		}

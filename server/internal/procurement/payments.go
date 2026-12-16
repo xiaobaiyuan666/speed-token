@@ -278,6 +278,9 @@ func review(ctx context.Context, q db.Querier, p *PO, x *Payment, staff int64, a
 		}
 	}
 	if !approve {
+		if strings.TrimSpace(note) == "" {
+			return httpx.BadRequest("驳回请写原因")
+		}
 		// 退回待付款；采购单已到期结清 / 终止的预付批次不会再付，直接取消（否则 DUE 挡住关单，wind 也不会再跑）
 		to := enum.POPayDue
 		if x.Kind == enum.POPayPrepay && (p.Status == enum.POSettling || p.Status == enum.POTerminated || p.Status == enum.POClosed) {
@@ -305,6 +308,11 @@ func review(ctx context.Context, q db.Querier, p *PO, x *Payment, staff int64, a
 		return err
 	}
 	x.Status = enum.POPayDone
+	if strings.TrimSpace(note) != "" {
+		if err := event(ctx, q, p.ID, 0, 0, "approval_note", enum.ActorStaff, staff, paymentLabel(x)+"："+note); err != nil {
+			return err
+		}
+	}
 	return apply(ctx, q, p, x, now)
 }
 

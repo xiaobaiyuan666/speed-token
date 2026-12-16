@@ -42,6 +42,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	s := New(settlement.New(d), d.Redis)
 	h := httpx.Handle
 
+	r.Console("GET /api/console/buy/charge-checks", h(s.handleChargeChecks))
 	r.Console("GET /api/console/buy/disputes", h(s.handleList(AsBuyer)))
 	r.Console("POST /api/console/buy/disputes", h(s.handleCreate))
 	r.Console("GET /api/console/buy/disputes/{id}", h(s.handleGet(AsBuyer)))
@@ -139,6 +140,26 @@ func (s *Service) handleList(v Viewer) httpx.HandlerFunc {
 				conds = append(conds, "(buyer_appeal IS NOT NULL OR seller_appeal IS NOT NULL) AND appeal_decided_at IS NULL")
 			}
 		}
+		// 在分页前分开「等买家确认部分退款」和「等平台裁决」。
+		// 当事人待办只列仍能操作的争议。确认到期后至任务结案前，后台仍归确认队列。
+		if queue := r.URL.Query().Get("queue"); queue != "" {
+			const waiting = "(seller_offer->>'buyer_deadline' IS NOT NULL AND seller_offer->>'buyer_response' IS NULL)"
+			switch {
+			case queue == "confirm" && (v == AsBuyer || v == AsAdmin):
+				add("status = ?", enum.DisputeArbitrating)
+				conds = append(conds, waiting)
+				if v == AsBuyer {
+					add("(seller_offer->>'buyer_deadline')::timestamptz >= ?", s.Clock.Now())
+				}
+			case queue == "reply" && v == AsSeller:
+				add("status = ? AND seller_reply IS NULL", enum.DisputeSellerReply)
+				add("(seller_reply_deadline IS NULL OR seller_reply_deadline >= ?)", s.Clock.Now())
+			case queue == "decide" && v == AsAdmin:
+				add("status = ? AND NOT "+waiting, enum.DisputeArbitrating)
+			default:
+				return httpx.BadRequest("争议待办筛选不适用于当前视图")
+			}
+		}
 		if st := r.URL.Query().Get("status"); st != "" {
 			n, err := enum.ParseDisputeStatus(st)
 			if err != nil {
@@ -219,6 +240,11 @@ func (s *Service) handleGet(v Viewer) httpx.HandlerFunc {
 		out, err := s.dto(ctx, s.DB, d, v)
 		if err != nil {
 			return err
+		}
+		if v == AsSeller {
+			if err := s.fillSellerTrades(ctx, d, out); err != nil {
+				return err
+			}
 		}
 		if v == AsAdmin { // 裁决证据卡（现算）
 			if out.EvidenceCard, err = s.evidenceCard(ctx, s.DB, d); err != nil {

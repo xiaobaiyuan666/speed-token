@@ -48,6 +48,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: '登录已失效，请重新登录',
   forbidden: '没有权限执行此操作',
   not_found: '内容不存在或已删除',
+  quote_changed: '所选报价已变化或失效，请核对现价后重试',
   conflict: '状态已变化，请刷新后重试',
   csrf_failed: '页面已过期，请刷新后重试',
   password_change_required: '当前密码为系统签发的初始密码，请先修改密码',

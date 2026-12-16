@@ -37,7 +37,7 @@ const params = computed<Record<string, number>>(() => ({
   metering_mismatch_warn_ppm: m.value?.meter_mismatch_warn_ppm ?? 20_000,
   watch_weight_ppm: m.value?.watch_weight_ppm ?? 500_000,
 }))
-const fill = (t: string) => fillParams(t, params.value)
+const fill = (t: string, section?: string) => fillParams(t, section === 'grade' ? { ...params.value, ...gr.value } : params.value)
 
 const gr = computed(() => (m.value?.grade_rules ?? {}) as Record<string, number>)
 /** 等级阈值表：观察线（任一命中）与优选线（全部满足） */
@@ -87,7 +87,7 @@ const infoRules = computed(() => rules.value.filter((r) => r.info))
         <dl class="tm__dl">
           <template v-for="it in s.items" :key="it.key">
             <dt>{{ it.name }}</dt>
-            <dd>{{ fill(it.how) }}</dd>
+            <dd>{{ fill(it.how, s.key) }}</dd>
           </template>
         </dl>
         <template v-if="s.key === 'grade'">

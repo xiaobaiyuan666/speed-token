@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addExcluded,
+  addSellerRef,
+  advancedSummary,
   cacheSavedMicros,
   capInputToMicros,
   capText,
@@ -74,12 +75,12 @@ test('部分更新请求体只带改了的项，null 表示清除', () => {
 })
 
 test('排除卖家：去重与上限', () => {
-  let r = addExcluded(null, { ref: 'aaaaaa', display_name: 'A' })
+  let r = addSellerRef(null, { ref: 'aaaaaa', display_name: 'A' })
   assert.equal(r.list.length, 1)
-  r = addExcluded(r.list, { ref: 'aaaaaa', display_name: 'A' })
+  r = addSellerRef(r.list, { ref: 'aaaaaa', display_name: 'A' })
   assert.equal(r.list.length, 1)
   const many = Array.from({ length: 50 }, (_, i) => ({ ref: `r${i}`, display_name: '' }))
-  assert.match(addExcluded(many, { ref: 'x', display_name: '' }).error, /最多 50/)
+  assert.match(addSellerRef(many, { ref: 'x', display_name: '' }).error, /最多 50/)
 })
 
 test('跨模型回退链预检与展示', () => {
@@ -143,4 +144,19 @@ test('部分更新带折扣上限；Key 级是否单独设置', () => {
   assert.equal(prefsSet(emptyPrefs()), false)
   assert.equal(prefsSet({ ...emptyPrefs(), no_training: false }), true)
   assert.equal(prefsSet(null), false)
+})
+
+test('卖家放行名单区分未设、启用但为空、单独设置和恢复继承', () => {
+  const base = emptyPrefs()
+  const closed = { ...base, allow_sellers: [] }
+  const account = { ...base, allow_sellers: [{ ref: 'aaaaaa', display_name: 'A' }] }
+  assert.equal(prefsPatch(base, emptyPrefs()), null)
+  assert.equal(prefSource(base, account, 'allow_sellers'), 'account')
+  assert.equal(prefSource(closed, account, 'allow_sellers'), 'key')
+  assert.deepEqual(prefsPatch(base, closed), { allow_sellers: [] })
+  assert.deepEqual(prefsPatch(closed, account), { allow_sellers: ['aaaaaa'] })
+  assert.deepEqual(prefsPatch(account, base), { allow_sellers: null })
+  assert.equal(prefsSummary(account), '只选 1 个卖家')
+  assert.equal(advancedSummary({ prefs: closed }), '放行名单为空')
+  assert.equal(prefsPatch(account, structuredClone(account)), null)
 })

@@ -9,7 +9,7 @@
 //	  GET  /api/admin/egress/denied（底座分配：上游出站代理拒绝记录）
 //	表：risk_events、related_party_links、identity_signals 的比对读取、egress_denied_logs（只读）
 //	任务：risk.related_party_scan（自动比对实名证件号、法人、收款账户、付款账户四项哈希，命中打 related_party 暂挂；已确认的对子新成交全额冲正）、
-//	  risk.suspect_list（设备、IP、上游主机名信号与互为买卖方的账号对生成「疑似关联」人工抽查清单）、risk.key_spike（Key 用量突增，只告警）、
+//	  risk.suspect_list（设备、IP、上游主机名信号与互为买卖方的账号对生成「疑似关联」人工抽查清单）、risk.key_spike（Key 用量及来源异常）、
 //	  risk.account_groups / risk.account_groups_full（关联账户组增量 / 每日全量，见 accounts.go 与 risk/acctgroup）
 //	关联账户：GET /api/admin/account-groups[/summary|/{id}]、POST …/rebuild、…/{id}/exclude-signal、
 //	  GET /api/admin/account-signal-exclusions、POST …/{ref}/restore、GET /api/admin/account-suspects、POST …/{id}/confirm|dismiss、
@@ -52,6 +52,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	r.Console("GET /api/console/sell/risk-events", h(s.handleSellerEvents))
 
 	r.Admin("GET /api/admin/risk-events", app.OperatorFinance, h(s.handleAdminEvents))
+	r.Admin("GET /api/admin/risk/sample-preview", app.OperatorFinance, h(s.handleSamplePreview))
 	r.Admin("POST /api/admin/risk-events/{id}/review", app.Operator, h(s.handleReviewEventOp(d)))
 	r.Admin("GET /api/admin/related-parties", app.Finance, h(s.handleLinks))
 	r.Admin("POST /api/admin/related-parties/{id}/confirm", app.Finance, s.handleLinkAction(linkConfirm))
@@ -75,8 +76,10 @@ func Jobs(d *app.Deps) []app.Job {
 			Run: func(ctx context.Context) error { _, err := s.AccountGroupsFull(ctx, 0); return err }},
 		{Name: "risk.auto_close", Proc: app.ProcWorker, Every: time.Minute, Doc: "风控事件自动关闭：仅记录类归档、五类告警条件恢复、质量类暂停解除后关闭（D50 Z25）",
 			Run: func(ctx context.Context) error { _, err := s.AutoClose(ctx); return err }},
-		{Name: "risk.key_spike", Proc: app.ProcWorker, Every: 5 * time.Minute, Doc: "Key 用量突增（spike_ratio、spike_min）",
+		{Name: "risk.key_spike", Proc: app.ProcWorker, Every: 5 * time.Minute, Doc: "Key 用量突增及来源地址预警",
 			Run: func(ctx context.Context) error { _, err := s.KeySpike(ctx); return err }},
+		{Name: "risk.key_4xx_ratio", Proc: app.ProcWorker, Every: 5 * time.Minute, Doc: "单 Key 高比例 4xx 响应告警",
+			Run: func(ctx context.Context) error { _, err := s.KeyClientErrors(ctx); return err }},
 		{Name: "risk.suspect_expire", Proc: app.ProcWorker, Every: 6 * time.Hour, Doc: "30 天没有新的关联信号的待确认疑似关联自动失效（D84）",
 			Run: func(ctx context.Context) error { _, err := s.ExpireStaleSuspects(ctx, s.Clock.Now()); return err }},
 	}

@@ -143,6 +143,15 @@ func TestSupplierAppFlow(t *testing.T) {
 	if r := f.call(f.s.handleAdminAppInitial, "POST", `{"action":"pass","note":"资质齐全"}`, &f.super, 0, av(app)); r.Code != 200 || !strings.Contains(r.Body, `"status":"pending_review"`) {
 		t.Fatalf("initial %d %s", r.Code, r.Body)
 	}
+	for _, tc := range []struct {
+		staff    *staff
+		expected string
+	}{{&f.super, `"total":0`}, {&f.ops, `"total":0`}, {&f.fin, `"total":1`}} {
+		r := f.call(f.s.handleAdminAppList, "GET", "", tc.staff, 0, map[string]string{"?": "todo=review"})
+		if r.Code != 200 || !strings.Contains(r.Body, tc.expected) {
+			t.Fatalf("supplier review queue for %d: %s", tc.staff.ID, r.Body)
+		}
+	}
 	if r := f.call(f.s.handleAdminAppReview, "POST", `{"action":"approve"}`, &f.super, 0, av(app)); r.Code != 403 || !strings.Contains(r.Body, "初审人") {
 		t.Fatalf("self review %d %s", r.Code, r.Body)
 	}

@@ -1,4 +1,5 @@
 // Playground 的纯函数。
+import { parseSupplyModel, platform, supplyChoice, supplyModelName, trialAccess } from '../src/views/public/ModelDetail/supply.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -7,12 +8,10 @@ import {
   blockedText,
   costText,
   createSSEParser,
-  modelParam,
   msText,
   newRef,
   paramsBody,
   paramsError,
-  parseModelParam,
   pendingChargeIds,
   playgroundAllowed,
   roundStats,
@@ -57,10 +56,10 @@ test('历史转请求：失败、生成中、空回复不带，最后一条是 u
 })
 
 test('模型参数与类型', () => {
-  assert.deepEqual(parseModelParam(' gpt-x@ab12cd '), { model: 'gpt-x', short: 'ab12cd' })
-  assert.deepEqual(parseModelParam('gpt-x@notashort'), { model: 'gpt-x@notashort', short: '' })
-  assert.equal(modelParam('m', 'ab12cd'), 'm@ab12cd')
-  assert.equal(modelParam('m', ''), 'm')
+  assert.deepEqual(parseSupplyModel(' gpt-x@ab12cd '), { model: 'gpt-x', choice: { kind: 'pin', listing: 'ab12cd' } })
+  assert.deepEqual(parseSupplyModel('gpt-x@notashort'), { model: 'gpt-x@notashort', choice: platform() })
+  assert.equal(supplyModelName('m', supplyChoice({ listing: 'ab12cd' })), 'm@ab12cd')
+  assert.equal(supplyModelName('m', platform()), 'm')
   assert.equal(playgroundAllowed('embedding'), false)
   assert.equal(playgroundAllowed('rerank'), false)
   assert.equal(playgroundAllowed(undefined), true)
@@ -166,4 +165,19 @@ test('对比只看本轮，出错、没发出去、新加的栏不参与', () =>
   assert.deepEqual(bestColumns(r), { fastest: 2, cheapest: 0 })
   // 上一轮的数据不拿来比
   assert.equal(roundStats([[ok(1, 100)]], 2)[0], undefined)
+})
+
+
+test('体验结果保留本轮策略，只有点按此报价接入才指定实际卖家', () => {
+  const automatic = trialAccess('vendor/model:cheap')
+  assert.deepEqual(automatic.params, { modelCode: 'vendor/model' })
+  assert.equal(automatic.query.buy, '1')
+  assert.deepEqual(supplyChoice(automatic.query), platform(':cheap'))
+  const listing = trialAccess('vendor/model:cheap', 'abc123')
+  assert.equal(listing.params.modelCode, 'vendor/model')
+  assert.equal(listing.query.priority, undefined)
+  assert.equal(listing.query.listing, 'abc123')
+  assert.equal(trialAccess('gpt-x@abc123', 'abc123').params.modelCode, 'gpt-x')
+  assert.equal(trialAccess('backup:fast', 'def456').params.modelCode, 'backup')
+  assert.equal(supplyChoice(trialAccess('gpt-x', 'invalid').query).kind, 'pick')
 })

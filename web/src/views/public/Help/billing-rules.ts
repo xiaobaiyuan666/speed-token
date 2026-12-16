@@ -103,7 +103,7 @@ export const BILLING_CASES: BillingCase[] = [
     input: 'yes',
     output: 'partial',
     outputNote: '已收到的部分',
-    how: '只要已经有内容转给了你，就算成交，计法同上一行。',
+    how: '已转发的内容可能计费，计法同上一行。即使显示 HTTP 200，中途断流也不会计入完整交付。',
     status: '同上一行',
   },
   {

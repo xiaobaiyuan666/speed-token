@@ -115,12 +115,31 @@ func publicBase(r *http.Request) string {
 
 // Examples 生成调用示例（调用示例块）。model 为请求里 model 的写法，fallback 为真时多一行 X-ST-Fallback: smart。
 func Examples(base, model string, fallback bool) map[string]string {
-	fb, fbPy, fbTS := "", "", ""
-	if fallback {
-		fb = " \\\n  -H 'X-ST-Fallback: smart'"
-		fbPy = "\n    extra_headers={\"X-ST-Fallback\": \"smart\"},"
-		fbTS = "\n  headers: { 'X-ST-Fallback': 'smart' },"
+	return chatExamples(base, model, exampleHeader(fallback, ""))
+}
+
+// 示例仅接受平台生成的版本号，不能把用户输入直接插入可执行示例。
+type requestHeader struct{ key, value string }
+
+func exampleHeader(fallback bool, priceID string) requestHeader {
+	if priceID != "" {
+		return requestHeader{"X-ST-Expected-Price", priceID}
 	}
+	if fallback {
+		return requestHeader{"X-ST-Fallback", "smart"}
+	}
+	return requestHeader{}
+}
+func (h requestHeader) snippets() (curl, py, ts string) {
+	if h.key == "" {
+		return
+	}
+	return fmt.Sprintf(" \\\n  -H '%s: %s'", h.key, h.value),
+		fmt.Sprintf("\n    extra_headers={\"%s\": \"%s\"},", h.key, h.value),
+		fmt.Sprintf("\n  headers: { '%s': '%s' },", h.key, h.value)
+}
+func chatExamples(base, model string, h requestHeader) map[string]string {
+	fb, fbPy, fbTS := h.snippets()
 	k := KeyPlaceholder
 	return map[string]string{
 		"curl_openai": fmt.Sprintf("curl %s/v1/chat/completions \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'Content-Type: application/json'%s \\\n  -d '{\"model\": \"%s\", \"messages\": [{\"role\": \"user\", \"content\": \"你好\"}]}'",
@@ -171,7 +190,7 @@ func (h *handlers) quickBuy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := QuickBuy{ModelCode: m.Code, Mode: "smart", ModelParam: m.Code, Keys: []QuickBuyKey{},
-		ResponseHeaders: []string{"X-ST-Request-Id", "X-ST-Listing", "X-ST-Source", "X-ST-Protocol-Converted", "X-ST-Max-Tokens-Capped"}}
+		ResponseHeaders: []string{"X-ST-Request-Id", "X-ST-Listing", "X-ST-Price-Id", "X-ST-Source", "X-ST-Protocol-Converted", "X-ST-Max-Tokens-Capped"}}
 	base := APIBase(r, h.d)
 	out.BaseURL, out.AnthropicURL = base+"/v1", base
 
@@ -212,6 +231,10 @@ func (h *handlers) quickBuy(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	fallback := q.Get("fallback") == "smart"
+	expected := q.Get("expected_price_id")
+	if expected != "" && (fallback || strings.TrimSpace(q.Get("listing")) == "") {
+		return httpx.BadRequest("核对价格版本时请指定挂牌并关闭自动换线")
+	}
 	if short := strings.TrimSpace(q.Get("listing")); short != "" {
 		var found *quoteRow
 		for i := range qc.Rows {
@@ -223,11 +246,14 @@ func (h *handlers) quickBuy(w http.ResponseWriter, r *http.Request) error {
 		if found == nil {
 			return httpx.NotFound("该模型下没有这个在售挂牌")
 		}
-		if found.SellerID == uid {
+		if ownsListing(uid, found.SellerID, found.OwnerID) {
 			return httpx.E(httpx.CodeSelfListingNotAllowed, "不能调用自己的挂牌；测试自己的挂牌请用「自测」")
 		}
 		if out.OfficialOnly && found.SourceTag != enum.SourceTag(enum.SourceOfficial) {
 			return httpx.E(httpx.CodeRoutePreferenceConflict, "已开启「只用官方直连挂牌」，不能指定中转挂牌")
+		}
+		if expected != "" && expected != found.PriceID {
+			return httpx.Conflict("所选报价已更新，请刷新报价后再试")
 		}
 		out.Mode, out.ModelParam = "pinned", found.ModelParam
 		out.Listing = &PinnedListing{ListingID: found.ListingID, ShortCode: found.ShortCode, AssetName: found.AssetName,
@@ -240,9 +266,14 @@ func (h *handlers) quickBuy(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		fallback = false
 	}
-	out.Examples = Examples(base, out.ModelParam, fallback)
+	header := exampleHeader(fallback, expected)
+	out.Examples = chatExamples(base, out.ModelParam, header)
+	if expected != "" {
+		delete(out.Examples, "claude_code")
+		delete(out.Examples, "codex")
+	}
 	out.Kind = enum.ModelKind(modelKind(m)) // 向量、重排模型换成对应接口的示例
-	if ex := EmbedExamples(base, out.ModelParam, modelKind(m), fallback); ex != nil {
+	if ex := embedExamples(base, out.ModelParam, modelKind(m), header); ex != nil {
 		out.Examples = ex
 	}
 

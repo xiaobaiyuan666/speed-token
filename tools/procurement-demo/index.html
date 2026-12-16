@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>多人采购审批 · SpeedToken 离线演示</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="flow.js"></script>
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand"><img src="logo.svg" alt="" width="28" height="28">SpeedToken <span>管理端</span></div>
+      <span class="offline">离线演示</span>
+      <button data-reset>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8 8 0 1 1 1.7 7"/></svg>
+        重新开始
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="overview">
+      <h1>多人采购审批 <span id="status"></span></h1>
+      <p>切换角色走完一笔模拟采购。刷新页面即可重置。</p>
+    </div>
+    <noscript>请允许浏览器运行本地 JavaScript 后再体验。</noscript>
+    <section class="panel progress" aria-label="演示进度与角色">
+      <ol id="steps" aria-label="采购进度"></ol>
+      <div class="roles">
+        <strong>切换角色</strong>
+        <div id="roles" role="group" aria-label="切换演示角色"></div>
+      </div>
+    </section>
+    <div class="workspace">
+      <section class="panel work">
+        <div class="order">
+          <div class="model" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5zM3 7v10l9 5 9-5V7M12 12v10"/></svg>
+          </div>
+          <div><strong>星云算力 · Demo Chat</strong><span>PO-DEMO-001</span></div>
+        </div>
+        <div id="task"></div>
+        <p class="error" role="alert" id="error"></p>
+      </section>
+      <section class="panel ledger" aria-labelledby="ledger-title">
+        <h2 id="ledger-title">资金核对 <span class="result" id="result"></span></h2>
+        <div id="ledger"></div>
+      </section>
+    </div>
+    <section class="panel trail" aria-labelledby="history-title">
+      <h2 id="history-title">操作记录 <span id="count"></span></h2>
+      <ol id="history" aria-label="操作记录，最近的在前"></ol>
+    </section>
+    <footer>SpeedToken · 模拟身份与资金，不发起真实转账。</footer>
+  </main>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">重新开始演示？</h2>
+    <p>当前操作记录和模拟账目将清空，回到初始草稿。</p>
+    <div class="actions">
+      <button data-cancel autofocus>继续体验</button>
+      <button class="primary" data-restart>确认重置</button>
+    </div>
+  </dialog>
+</body>
+</html>

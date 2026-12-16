@@ -10,6 +10,7 @@ import UserPicker from '@/components/UserPicker.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Money from '@/components/Money.vue'
 import { useRoute } from 'vue-router'
+import { useDrawerId } from '@/utils/drawer-id'
 import { pickQuery } from '@/utils/route-query'
 import { useAdminSessionStore } from '@/stores/admin-session'
 import {
@@ -46,6 +47,7 @@ const filters = reactive({ status: '' as PODeductionStatus | '', todo: (props.to
 const list = usePaged<PODeduction>((pq) =>
   listDeductions({
     ...pq,
+    for_me: props.compact && !admin.singleAdmin ? 1 : undefined,
     po_id: props.po?.id,
     status: filters.status || undefined,
     todo: (props.todo ?? filters.todo) || undefined,
@@ -68,7 +70,7 @@ function search() {
   loadSummary()
 }
 function refresh() {
-  list.load()
+  list.load(props.compact && list.pager.current > 1 && list.items.value.length === 1 ? list.pager.current - 1 : list.pager.current)
   loadSummary()
   emit('changed')
 }
@@ -99,9 +101,13 @@ const createVisible = ref(false)
 const drawerId = ref<string | null>(null)
 const drawerVisible = ref(false)
 function open(r: PODeduction) {
-  drawerId.value = r.id
+  openId(r.id)
+}
+function openId(id: string) {
+  drawerId.value = id
   drawerVisible.value = true
 }
+useDrawerId({ visible: () => drawerVisible.value, id: () => drawerId.value, open: openId, active: () => !!props.compact, prefixes: ['pod_'] })
 defineExpose({ refresh: () => list.load() })
 /** 整行点开详情 */
 const rowClick = useRowClick((r: any) => open(r))

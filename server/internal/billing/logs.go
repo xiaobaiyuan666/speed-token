@@ -61,6 +61,7 @@ type logFilter struct {
 	model        string
 	requestID    string
 	status       string // success | failed | blocked
+	outcome      string // 交付明细仅从卖家挂牌进入
 	billing      string // BillingLabel
 	excludeProbe bool
 	// 买家追踪号（精确匹配）与用量标签（精确匹配；untagged = 只看没打标签的）。只有买家本人与管理端能用，
@@ -181,6 +182,8 @@ func parseLogFilter(r *http.Request, now time.Time) (logFilter, error) {
 	return f, nil
 }
 
+const deliveredSQL = `(u.billing_state IN (1, 4) AND ` + CompleteResponseSQL + `)`
+
 // where 生成 WHERE 子句与参数（参数从 $1 开始）。
 func (f logFilter) where() (string, []any) {
 	var conds []string
@@ -207,13 +210,21 @@ func (f logFilter) where() (string, []any) {
 		add("u.model_code = ?", f.model)
 	}
 	if f.requestID != "" {
-		add("COALESCE(u.base_request_id, u.litellm_call_id) LIKE ?", strings.ReplaceAll(strings.ReplaceAll(f.requestID, "%", ""), "_", "\\_")+"%")
+		add("(u.base_request_id LIKE ? OR u.litellm_call_id LIKE ?)", strings.ReplaceAll(strings.ReplaceAll(f.requestID, "%", ""), "_", "\\_")+"%")
+	}
+	if f.outcome != "" {
+		conds = append(conds, FinalDeliverySQL, "l.model_code = u.model_code AND l.seller_id = u.seller_id")
+		if f.outcome == "all" {
+			conds = append(conds, DeliveryOutcomeSQL+" <> 'blocked'")
+		} else {
+			add(DeliveryOutcomeSQL+" = ?", f.outcome)
+		}
 	}
 	switch f.status {
 	case "success":
-		conds = append(conds, "u.billing_state IN (1, 4)")
+		conds = append(conds, deliveredSQL)
 	case "failed":
-		conds = append(conds, "u.billing_state IN (2, 3)")
+		conds = append(conds, "NOT "+deliveredSQL)
 	case "blocked": // 被拦截（转发前就拒了，没发往上游）
 		conds = append(conds, "u.billing_state = 3")
 	}
@@ -254,6 +265,7 @@ func (f logFilter) where() (string, []any) {
 
 // logRow 是一条调用记录的全部可展示字段；不同视角输出不同子集。
 type logRow struct {
+	Outcome           string
 	ID                int64
 	CallID            string
 	RequestTime       time.Time
@@ -276,6 +288,7 @@ type logRow struct {
 	DurationMs        *int32
 	TTFTMs            *int32
 	StatusCode        *int16
+	Delivered         bool
 	BillingState      int16
 	UsageSource       int16
 	CallType          int16
@@ -308,9 +321,9 @@ type logRow struct {
 	RefCost           *int64 // 按官方参考价估算的同量成本：只有计费成功且模型有官方参考价的行有值
 }
 
-const logCols = `u.id, COALESCE(u.base_request_id, u.litellm_call_id), u.request_time, u.ended_at, u.model_code, u.listing_id, l.short_code,
+const logCols = `u.id, COALESCE(NULLIF(u.base_request_id,''), u.litellm_call_id), u.request_time, u.ended_at, u.model_code, u.listing_id, l.short_code,
 	COALESCE((SELECT NULLIF(su.nickname, '') FROM users su WHERE su.id = u.seller_id), CASE WHEN l.po_item_id IS NULL THEN a.name ELSE 'SpeedToken 自营' END), sp.is_self_operated,
-	u.source_tag, u.route_mode, u.user_id, u.api_key_id, k.name, u.seller_id, u.in_tokens, u.out_tokens, u.cache_read_tokens, u.cache_write_tokens,
+	u.source_tag, u.route_mode, u.user_id, k.id, k.name, u.seller_id, u.in_tokens, u.out_tokens, u.cache_read_tokens, u.cache_write_tokens,
 	u.buyer_cost, u.platform_fee, u.seller_income, u.duration_ms, u.ttft_ms, u.status_code, u.billing_state, u.usage_source, u.call_type,
 	u.is_stream, u.error_code, u.upstream_in_tokens, u.upstream_out_tokens, u.meter_in, u.meter_out, u.meter_state, u.count_skipped,
 	u.price_id, u.fee_rate_ppm, u.paid_by_cash_refundable, u.paid_by_cash_transferred, u.paid_by_gift, u.engine_cost, host(u.client_ip),
@@ -321,13 +334,13 @@ const logCols = `u.id, COALESCE(u.base_request_id, u.litellm_call_id), u.request
 	(SELECT round((u.in_tokens::numeric * c.ref_price_in + u.out_tokens::numeric * c.ref_price_out
 	        + u.cache_read_tokens::numeric * c.ref_price_cache_read + u.cache_write_tokens::numeric * c.ref_price_cache_write) / 1000000)::bigint
 	   FROM models_catalog c WHERE c.model_code = u.model_code AND u.billing_state = 1
-	    AND c.ref_price_in + c.ref_price_out + c.ref_price_cache_read + c.ref_price_cache_write > 0)`
+	    AND c.ref_price_in + c.ref_price_out + c.ref_price_cache_read + c.ref_price_cache_write > 0), ` + deliveredSQL
 
 const logFrom = ` FROM usage_records u
 	LEFT JOIN listings l ON l.id = u.listing_id
 	LEFT JOIN assets a ON a.id = u.asset_id
 	LEFT JOIN seller_profiles sp ON sp.user_id = u.seller_id
-	LEFT JOIN api_keys k ON k.id = u.api_key_id
+	LEFT JOIN api_keys k ON k.id = u.api_key_id AND k.user_id = u.user_id
 	LEFT JOIN projects pj ON pj.id = u.project_id`
 
 func scanLog(row pgx.Row, extra ...any) (logRow, error) {
@@ -338,7 +351,7 @@ func scanLog(row pgx.Row, extra ...any) (logRow, error) {
 		&x.IsStream, &x.ErrorCode, &x.UpIn, &x.UpOut, &x.MeterIn, &x.MeterOut, &x.MeterState, &x.CountSkipped,
 		&x.PriceID, &x.FeePPM, &x.PaidR, &x.PaidT, &x.PaidG, &x.EngineCost, &x.ClientIP, &x.ClientDisconnect, &x.Attempts, &x.Source,
 		&x.OverheadTokens, &x.OverheadBearer, &x.UpCR, &x.UpCW, &x.InUncal, &x.OutUncal, &x.Attribution, &x.AttributedShorts,
-		&x.ClientRequestID, &x.UsageTag, &x.ProjectID, &x.ProjectName, &x.RefCost}
+		&x.ClientRequestID, &x.UsageTag, &x.ProjectID, &x.ProjectName, &x.RefCost, &x.Delivered}
 	err := row.Scan(append(dst, extra...)...)
 	return x, err
 }
@@ -361,33 +374,34 @@ func srcTag(v *int16) *enum.SourceTag {
 
 // buyerLog 是买家视角的一行。
 type buyerLog struct {
-	RequestID        string           `json:"request_id"`
-	RequestTime      time.Time        `json:"request_time"`
-	EndedAt          *time.Time       `json:"ended_at"`
-	ModelCode        string           `json:"model_code"`
-	ListingID        *string          `json:"listing_id"`
-	ListingShortCode *string          `json:"listing_short_code"`
-	SellerName       *string          `json:"seller_name"` // 卖家展示名（users.nickname，未设置时为资产名称；与报价表 seller_display_name 同口径）
-	SellerID         *string          `json:"seller_id"`   // 卖家用户 ID（与「卖家」筛选同一个值；勾选多笔发起争议时按它分组）
-	SelfOperated     bool             `json:"self_operated"`
-	SourceTag        *enum.SourceTag  `json:"source_tag"`
-	RouteMode        string           `json:"route_mode"` // smart | pinned
-	APIKeyID         *string          `json:"api_key_id"`
-	APIKeyName       *string          `json:"api_key_name"`
-	InputTokens      int64            `json:"input_tokens"` // 不含缓存
-	OutputTokens     int64            `json:"output_tokens"`
-	CacheReadTokens  int64            `json:"cache_read_tokens"`
-	CacheWriteTokens int64            `json:"cache_write_tokens"`
-	CostMicros       int64            `json:"cost_micros"`
-	DurationMs       *int32           `json:"duration_ms"`
-	TTFTMs           *int32           `json:"ttft_ms"`
-	StatusCode       *int16           `json:"status_code"`
-	Success          bool             `json:"success"`
-	ErrorCode        *string          `json:"error_code"`
-	BillingState     string           `json:"billing_state"`
-	UsageSource      enum.UsageSource `json:"usage_source"`
-	CallType         enum.CallType    `json:"call_type"`
-	Stream           bool             `json:"stream"`
+	RequestID          string           `json:"request_id"`
+	RequestTime        time.Time        `json:"request_time"`
+	EndedAt            *time.Time       `json:"ended_at"`
+	ModelCode          string           `json:"model_code"`
+	ListingID          *string          `json:"listing_id"`
+	ListingShortCode   *string          `json:"listing_short_code"`
+	SellerName         *string          `json:"seller_name"` // 卖家展示名（users.nickname，未设置时为资产名称；与报价表 seller_display_name 同口径）
+	SellerID           *string          `json:"seller_id"`   // 卖家用户 ID（与「卖家」筛选同一个值；勾选多笔发起争议时按它分组）
+	SelfOperated       bool             `json:"self_operated"`
+	SourceTag          *enum.SourceTag  `json:"source_tag"`
+	RouteMode          string           `json:"route_mode"` // smart | pinned
+	APIKeyID           *string          `json:"api_key_id"`
+	APIKeyName         *string          `json:"api_key_name"`
+	InputTokens        int64            `json:"input_tokens"` // 不含缓存
+	OutputTokens       int64            `json:"output_tokens"`
+	CacheReadTokens    int64            `json:"cache_read_tokens"`
+	CacheWriteTokens   int64            `json:"cache_write_tokens"`
+	CostMicros         int64            `json:"cost_micros"`
+	DurationMs         *int32           `json:"duration_ms"`
+	TTFTMs             *int32           `json:"ttft_ms"`
+	StatusCode         *int16           `json:"status_code"`
+	ClientDisconnected bool             `json:"client_disconnected"`
+	Success            bool             `json:"success"`
+	ErrorCode          *string          `json:"error_code"`
+	BillingState       string           `json:"billing_state"`
+	UsageSource        enum.UsageSource `json:"usage_source"`
+	CallType           enum.CallType    `json:"call_type"`
+	Stream             bool             `json:"stream"`
 	// 附加提示词：overhead_tokens 为本次扣除（seller：已从上面的输入里扣掉、不计费）或计入（buyer：含在上面的输入里）的附加 token；
 	// overhead_bearer 为计费时的承担方式（旧记录为 null）。
 	OverheadTokens int64                `json:"overhead_tokens"`
@@ -413,7 +427,7 @@ func toBuyerLog(x logRow) buyerLog {
 		SelfOperated: x.SelfOperated != nil && *x.SelfOperated, SourceTag: srcTag(x.SourceTag), RouteMode: routeModeCode(x.RouteMode),
 		APIKeyID: fmtID(ids.APIKey, x.APIKeyID), APIKeyName: x.APIKeyName, InputTokens: x.In, OutputTokens: x.Out,
 		CacheReadTokens: x.CR, CacheWriteTokens: x.CW, CostMicros: x.BuyerCost, DurationMs: x.DurationMs, TTFTMs: x.TTFTMs,
-		StatusCode: x.StatusCode, Success: x.BillingState == enum.BillingCharged || x.BillingState == enum.BillingPlatformPaid,
+		StatusCode: x.StatusCode, Success: x.Delivered, ClientDisconnected: x.ClientDisconnect,
 		ErrorCode: x.ErrorCode, BillingState: BillingLabel(x.BillingState, x.UsageSource), UsageSource: enum.UsageSource(x.UsageSource),
 		CallType: enum.CallType(x.CallType), Stream: x.IsStream, OverheadTokens: x.OverheadTokens, OverheadBearer: bearerOf(x.OverheadBearer),
 		Fix: fixOf(x.ErrorCode), Help: helpOf(x.ErrorCode), ClientRequestID: x.ClientRequestID, Tag: x.UsageTag,
@@ -454,7 +468,7 @@ func summarize(ctx context.Context, q db.Querier, where string, args []any) (log
 	var s logSummary
 	var succ int64
 	var avg *float64
-	err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE u.billing_state IN (1, 4)), avg(u.duration_ms),
+	err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+deliveredSQL+`), avg(u.duration_ms),
 		COALESCE(sum(u.in_tokens + u.out_tokens + u.cache_read_tokens + u.cache_write_tokens), 0), COALESCE(sum(u.buyer_cost), 0)
 		FROM usage_records u WHERE `+where, args...).Scan(&s.Requests, &succ, &avg, &s.TotalTokens, &s.CostMicros)
 	if err != nil {
@@ -474,13 +488,25 @@ func summarize(ctx context.Context, q db.Querier, where string, args []any) (log
 func (s *Service) queryLogs(ctx context.Context, f logFilter, p httpx.Page) ([]logRow, int64, error) {
 	where, args := f.where()
 	args = append(args, p.PageSize, p.Offset())
-	rows, err := s.DB.Query(ctx, `SELECT `+logCols+`, count(*) OVER ()`+logFrom+` WHERE `+where+
+	cols := logCols + ", count(*) OVER ()"
+	if f.outcome != "" {
+		cols += ", " + DeliveryOutcomeSQL
+	}
+	rows, err := s.DB.Query(ctx, `SELECT `+cols+logFrom+` WHERE `+where+
 		fmt.Sprintf(` ORDER BY u.request_time DESC, u.id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	var total int64
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (logRow, error) { return scanLog(r, &total) })
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (logRow, error) {
+		if f.outcome == "" {
+			return scanLog(r, &total)
+		}
+		var outcome string
+		row, err := scanLog(r, &total, &outcome)
+		row.Outcome = outcome
+		return row, err
+	})
 	return list, total, err
 }
 
@@ -553,7 +579,7 @@ func (s *Service) handleBuyerLogs(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 	}
-	active, err := s.activeDisputed(r.Context(), list)
+	refunds, err := s.buyerRefunds(r.Context(), uid, list)
 	if err != nil {
 		return err
 	}
@@ -562,7 +588,7 @@ func (s *Service) handleBuyerLogs(w http.ResponseWriter, r *http.Request) error 
 	items := make([]buyerLog, 0, len(list))
 	for _, x := range list {
 		b := toBuyerLog(x)
-		can := x.BillingState == enum.BillingCharged && x.BuyerCost > 0 && x.EndedAt != nil && now.Before(x.EndedAt.Add(window)) && !active[x.ID]
+		can := refunds[x.ID].canDispute(x, uid, now, window)
 		b.CanDispute = &can
 		items = append(items, b)
 	}
@@ -597,6 +623,11 @@ type meterView struct {
 
 type buyerLogDetail struct {
 	buyerLog
+	buyerRefund
+	routeReceipt
+	RouteChanged                *bool           `json:"route_changed"` // 仅能核实指定挂牌和实际成交时才有值
+	PriceID                     *string         `json:"price_id"`
+	PriceEffectiveFrom          *time.Time      `json:"price_effective_from"`
 	Items                       []lineItem      `json:"items"`
 	FeeRatePPM                  *int32          `json:"fee_rate_ppm,omitempty"`
 	PaidByCashMicros            int64           `json:"paid_by_cash_micros"` // 充值余额（含收入转入）
@@ -605,23 +636,26 @@ type buyerLogDetail struct {
 	PaidByGiftMicros            int64           `json:"paid_by_gift_micros"`
 	Meter                       meterView       `json:"meter"`
 	Attempts                    json.RawMessage `json:"attempts"`
-	ClientDisconnected          bool            `json:"client_disconnected"`
 	CanDispute                  bool            `json:"can_dispute"`
 	DisputeDeadline             *time.Time      `json:"dispute_deadline"`
 }
 
-func (s *Service) lineItems(ctx context.Context, x logRow) ([]lineItem, error) {
-	if x.PriceID == nil {
-		return []lineItem{}, nil
+// 明细和价格版本取同一条成交价，不能在调价后拿当前价还原旧账。
+func (s *Service) fillBuyerPrice(ctx context.Context, x logRow, d *buyerLogDetail) error {
+	d.Items = []lineItem{}
+	if x.PriceID == nil || x.ListingID == nil {
+		return nil
 	}
 	var pin, pout, pcr, pcw int64
-	if err := s.DB.QueryRow(ctx, `SELECT price_in, price_out, price_cache_read, price_cache_write FROM listing_prices WHERE id = $1`, *x.PriceID).
-		Scan(&pin, &pout, &pcr, &pcw); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT price_in, price_out, price_cache_read, price_cache_write, effective_from
+		FROM listing_prices WHERE id = $1 AND listing_id = $2`, *x.PriceID, *x.ListingID).
+		Scan(&pin, &pout, &pcr, &pcw, &d.PriceEffectiveFrom); err != nil {
 		if db.IsNoRows(err) {
-			return []lineItem{}, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
+	d.PriceID = fmtID(ids.ListingPrice, x.PriceID)
 	mk := func(name string, tokens, price int64) lineItem {
 		c, _ := money.Cost(money.Tokens{In: tokens}, money.Prices{In: money.UnitPrice(price)})
 		return lineItem{Item: name, Tokens: tokens, UnitPriceMicros: price, SubtotalMicros: int64(c)}
@@ -633,7 +667,8 @@ func (s *Service) lineItems(ctx context.Context, x logRow) ([]lineItem, error) {
 	if x.CW > 0 {
 		items = append(items, mk("cache_write", x.CW, pcw))
 	}
-	return items, nil
+	d.Items = items
+	return nil
 }
 
 func meterOf(x logRow) meterView {
@@ -674,6 +709,11 @@ func meterOf(x logRow) meterView {
 	return mv
 }
 
+// 平台请求号按交付统计的顺序取最终回执。明确指定子请求号时只查相应尝试。
+const buyerLogByRequest = `SELECT ` + logCols + logFrom + ` WHERE (u.base_request_id = $1 OR u.litellm_call_id = $1)
+	AND u.user_id = $2 AND u.billing_state <> 4
+	ORDER BY (u.billing_state = 1) DESC, COALESCE(u.ended_at,u.request_time) DESC, u.id DESC LIMIT 1`
+
 func (s *Service) handleBuyerLogDetail(w http.ResponseWriter, r *http.Request) error {
 	uid, ok := auth.UserID(r.Context())
 	if !ok {
@@ -681,32 +721,44 @@ func (s *Service) handleBuyerLogDetail(w http.ResponseWriter, r *http.Request) e
 	}
 	callID := r.PathValue("request_id")
 	ctx := r.Context()
-	x, err := scanLog(s.DB.QueryRow(ctx, `SELECT `+logCols+logFrom+` WHERE (u.base_request_id = $1 OR u.litellm_call_id = $1) AND u.user_id = $2 AND u.billing_state <> 4
-		ORDER BY u.request_time DESC, u.id DESC LIMIT 1`, callID, uid))
+	x, err := scanLog(s.DB.QueryRow(ctx, buyerLogByRequest, callID, uid))
 	if db.IsNoRows(err) {
 		return httpx.NotFound("调用记录不存在")
 	}
 	if err != nil {
 		return err
 	}
-	items, err := s.lineItems(ctx, x)
+	d := buyerLogDetail{buyerLog: toBuyerLog(x), PaidByCashMicros: x.PaidR + x.PaidT,
+		PaidByCashRefundableMicros: x.PaidR, PaidByCashTransferredMicros: x.PaidT, PaidByGiftMicros: x.PaidG,
+		Meter: meterOf(x), Attempts: json.RawMessage(`[]`)}
+	if err := s.fillBuyerPrice(ctx, x, &d); err != nil {
+		return err
+	}
+	if len(x.Attempts) > 0 {
+		d.Attempts = x.Attempts
+		// 老记录只有实际尝试，不能把第一次命中的挂牌当成买家指定。
+		var attempts []attemptView
+		if json.Unmarshal(x.Attempts, &attempts) == nil && len(attempts) > 0 {
+			last := attempts[len(attempts)-1]
+			if last.Receipt != nil && last.ModelCode == x.ModelCode {
+				d.routeReceipt = *last.Receipt
+				if d.Success && d.RouteMode == "pinned" && d.RequestedListing != nil && x.ShortCode != nil {
+					changed := *d.RequestedListing != *x.ShortCode
+					d.RouteChanged = &changed
+				}
+			}
+		}
+	}
+	refunds, err := s.buyerRefunds(ctx, uid, []logRow{x})
 	if err != nil {
 		return err
 	}
-	d := buyerLogDetail{buyerLog: toBuyerLog(x), Items: items, PaidByCashMicros: x.PaidR + x.PaidT,
-		PaidByCashRefundableMicros: x.PaidR, PaidByCashTransferredMicros: x.PaidT, PaidByGiftMicros: x.PaidG,
-		Meter: meterOf(x), ClientDisconnected: x.ClientDisconnect, Attempts: json.RawMessage(`[]`)}
-	if len(x.Attempts) > 0 {
-		d.Attempts = x.Attempts
-	}
+	d.buyerRefund = refunds[x.ID]
 	if x.BillingState == enum.BillingCharged && x.EndedAt != nil {
-		dl := x.EndedAt.Add(time.Duration(s.disputeWindowDays(ctx)) * 24 * time.Hour)
+		window := time.Duration(s.disputeWindowDays(ctx)) * 24 * time.Hour
+		dl := x.EndedAt.Add(window)
 		d.DisputeDeadline = &dl
-		var active bool
-		if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM dispute_items WHERE usage_record_id = $1 AND active)`, x.ID).Scan(&active); err != nil {
-			return err
-		}
-		d.CanDispute = !active && s.now().Before(dl)
+		d.CanDispute = d.buyerRefund.canDispute(x, uid, s.now(), window)
 	}
 	httpx.OK(w, wallet.UTC(d))
 	return nil
@@ -721,36 +773,11 @@ func (s *Service) disputeWindowDays(ctx context.Context) int64 {
 	return 7
 }
 
-// activeDisputed 返回列表里已在进行中争议里的用量记录 ID。
-func (s *Service) activeDisputed(ctx context.Context, list []logRow) (map[int64]bool, error) {
-	out := map[int64]bool{}
-	var idList []int64
-	for _, x := range list {
-		if x.BillingState == enum.BillingCharged {
-			idList = append(idList, x.ID)
-		}
-	}
-	if len(idList) == 0 {
-		return out, nil
-	}
-	rows, err := s.DB.Query(ctx, `SELECT DISTINCT usage_record_id FROM dispute_items WHERE usage_record_id = ANY($1) AND active`, idList)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = true
-	}
-	return out, rows.Err()
-}
-
 // ---- 卖家视角（不含买家身份和内容）----
 
 type sellerLog struct {
+	DeliveryOutcome    string    `json:"delivery_outcome,omitempty"`
+	DeliveryIssue      string    `json:"delivery_issue,omitempty"`
 	ID                 string    `json:"id"` // 用量记录 ID（use_…），不是买家的请求 ID
 	RequestTime        time.Time `json:"request_time"`
 	ModelCode          string    `json:"model_code"`
@@ -792,6 +819,9 @@ func (s *Service) handleSellerLogs(w http.ResponseWriter, r *http.Request) error
 	}
 	f.sellerID = &uid
 	f.apiKeyID = nil
+	if err := f.sellerDeliveryFilter(r.URL.Query()); err != nil {
+		return err
+	}
 	// light=1（卖家概览「卖出回报」10 秒轮询）：同买家日志，只取最新 page_size 条（最多 20），不算总数（total 为 -1）
 	var list []logRow
 	var total int64
@@ -812,7 +842,24 @@ func (s *Service) handleSellerLogs(w http.ResponseWriter, r *http.Request) error
 		if x.BillingState == enum.BillingPlatformPaid {
 			gross = x.SellerIncome
 		}
-		items = append(items, sellerLog{ID: ids.Format(ids.UsageRecord, x.ID), RequestTime: x.RequestTime, ModelCode: x.ModelCode,
+		var issue string
+		if x.BillingState == enum.BillingCharged && !x.Delivered {
+			code := ""
+			if x.ErrorCode != nil {
+				code = strings.ToLower(*x.ErrorCode)
+			}
+			switch {
+			case x.ClientDisconnect || (x.StatusCode != nil && *x.StatusCode == 499) || code == "client_disconnected":
+				issue = "disconnected"
+			case code == "content_blocked" || code == "content_check_unavailable":
+				// 内容问题沿用专门的标记，不归为上游异常。
+			case x.IsStream && x.StatusCode != nil && *x.StatusCode == 200:
+				issue = "interrupted"
+			default:
+				issue = "error"
+			}
+		}
+		items = append(items, sellerLog{DeliveryOutcome: x.Outcome, DeliveryIssue: issue, ID: ids.Format(ids.UsageRecord, x.ID), RequestTime: x.RequestTime, ModelCode: x.ModelCode,
 			ListingID: fmtID(ids.Listing, x.ListingID), ListingShortCode: x.ShortCode, InputTokens: x.In, OutputTokens: x.Out,
 			CacheReadTokens: x.CR, CacheWriteTokens: x.CW, GrossMicros: gross, PlatformFeeMicros: x.PlatformFee, SellerIncomeMicros: x.SellerIncome,
 			FeeRatePPM: x.FeePPM, DurationMs: x.DurationMs, TTFTMs: x.TTFTMs, StatusCode: x.StatusCode,
@@ -838,7 +885,6 @@ type adminLog struct {
 	PaidByGiftMicros   int64                  `json:"paid_by_gift_micros"`
 	Meter              meterView              `json:"meter"`
 	ClientIP           *string                `json:"client_ip"`
-	ClientDisconnected bool                   `json:"client_disconnected"`
 	RecordSource       enum.UsageRecordSource `json:"record_source"`
 	Attempts           json.RawMessage        `json:"attempts"`
 	// 智能路由整组失败的归因：null = 直接归因（或不是这类失败）
@@ -910,7 +956,7 @@ func (s *Service) handleAdminLogs(w http.ResponseWriter, r *http.Request) error 
 		a := adminLog{buyerLog: toBuyerLog(x), ID: ids.Format(ids.UsageRecord, x.ID), UserID: ids.Format(ids.User, x.UserID),
 			SellerID: fmtID(ids.User, x.SellerID), PlatformFeeMicros: x.PlatformFee, SellerIncomeMicros: x.SellerIncome, FeeRatePPM: x.FeePPM,
 			EngineCostMicros: x.EngineCost, PaidByGiftMicros: x.PaidG, Meter: meterOf(x), ClientIP: x.ClientIP,
-			ClientDisconnected: x.ClientDisconnect, RecordSource: enum.UsageRecordSource(x.Source), Attempts: json.RawMessage(`[]`),
+			RecordSource: enum.UsageRecordSource(x.Source), Attempts: json.RawMessage(`[]`),
 			FailureAttribution: attributionOf(x)}
 		if len(x.Attempts) > 0 {
 			a.Attempts = x.Attempts

@@ -61,6 +61,21 @@ func TestExcludeSellerProcuredUsesRouteSeller(t *testing.T) {
 		t.Fatalf("po listing never routed after excluding supplier's open listing: %v", seen)
 	}
 
+	// 放行采购挂牌相当于放行自营。排除另一条自营挂牌后应无可选项。
+	if r := w.console("PUT", "/api/console/buy/routing", map[string]any{"allow_sellers": []string{po.Short}, "exclude_sellers": []string{own.Short}}, ck, csrf); r.Status != 200 {
+		t.Fatalf("put allow procured: %d %s", r.Status, r.Body)
+	}
+	if r := call(); r.Status != 503 {
+		t.Fatalf("procured excluded as platform: %d %s", r.Status, r.Body)
+	}
+	// 放行供应商的普通挂牌不会选到同一供应商的采购挂牌。
+	if r := w.console("PUT", "/api/console/buy/routing", map[string]any{"allow_sellers": []string{open.Short}, "exclude_sellers": nil}, ck, csrf); r.Status != 200 {
+		t.Fatalf("put allow supplier: %d %s", r.Status, r.Body)
+	}
+	if r := call(); r.Status != 200 || w.listingOf(r) != open.Short {
+		t.Fatalf("allow supplier: %d %s %s", r.Status, w.listingOf(r), r.Body)
+	}
+
 	// 用过的卖家：三条挂牌各有调用 → 两行（供应商一行、自营一行），自营那一行合并 own 与 po
 	for _, l := range []testListing{open, own, po} {
 		w.exec(`INSERT INTO usage_records (id, litellm_call_id, user_id, seller_id, listing_id, model_code, usage_source, call_type, billing_state, request_time, source)

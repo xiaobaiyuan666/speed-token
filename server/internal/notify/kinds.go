@@ -116,6 +116,14 @@ const (
 	KindKeyPeriodLow Kind = 80 // Key 周期额度预警
 	KindKeyPeriodOut Kind = 81 // Key 周期额度已用尽
 
+	// 自选模型提醒仅发买家站内信，开关和降价门槛由自选设置管理。
+	KindWatchSupply     Kind = 82
+	KindWatchPriceDrop  Kind = 83
+	KindDemandOffer     Kind = 84 // 求购收到卖家报价
+	KindRepeatQuote     Kind = 89 // 买家订阅的复购报价变化
+	KindListingDelivery Kind = 88 // 已计费流式响应持续中断
+	KindDemandReady     Kind = 85 // 卖家订阅的可回应求购
+
 	// 项目周期预算预警（达到阈值，默认 80%）、预算已用尽（100%）
 	KindProjectBudgetLow Kind = 86 // 项目预算预警
 	KindProjectBudgetOut Kind = 87 // 项目预算已用尽
@@ -191,7 +199,7 @@ var kinds = map[Kind]kindInfo{
 	KindBalanceAlert:      {"balance_alert", CatFunds, "余额预警"},
 	KindDebtBlocked:       {"debt_blocked", CatFunds, "欠款并已拦截"},
 	KindBalanceAlertAuto:  {"balance_alert_auto", CatFunds, "余额预警已自动开启"},
-	KindKeySpike:          {"key_spike", CatBuy, "Key 用量突增"},
+	KindKeySpike:          {"key_spike", CatBuy, "Key 用量或来源异常"},
 	KindKeyDisabled:       {"key_disabled", CatBuy, "Key 被平台禁用"},
 	KindKeyQuotaLow:       {"key_quota_low", CatBuy, "Key 额度将用尽"},
 	KindDisputeAccepted:   {"dispute_accepted", CatBuy, "争议受理"},
@@ -203,6 +211,13 @@ var kinds = map[Kind]kindInfo{
 
 	KindKeyPeriodLow: {"key_period_quota_low", CatBuy, "Key 周期额度预警"},
 	KindKeyPeriodOut: {"key_period_quota_exhausted", CatBuy, "Key 周期额度已用尽"},
+
+	KindWatchSupply:     {"watch_supply", CatBuy, "自选模型恢复供应"},
+	KindWatchPriceDrop:  {"watch_price_drop", CatBuy, "自选模型降价"},
+	KindDemandOffer:     {"demand_offer", CatBuy, "求购收到报价"},
+	KindRepeatQuote:     {"repeat_quote", CatBuy, "复购报价变动"},
+	KindListingDelivery: {"listing_delivery", CatSell, "挂牌交付异常"},
+	KindDemandReady:     {"demand_ready", CatSell, "有求购可回应"},
 
 	KindProjectBudgetLow: {"project_budget_low", CatBuy, "项目预算预警"},
 	KindProjectBudgetOut: {"project_budget_exhausted", CatBuy, "项目预算已用尽"},

@@ -106,6 +106,7 @@ type ListingProbe struct {
 	ProbeSuccessRate7dPPM *int32 `json:"probe_success_rate_7d_ppm"`
 	ProbeTTFTP507dMS      *int32 `json:"probe_ttft_p50_7d_ms"`
 	ProbeN7d              int32  `json:"probe_n_7d"`
+	ProbeTTFTN7d          int32  `json:"probe_ttft_n_7d"` // 仅成功且测到首字的流式探测
 }
 
 func i32p(v *int64) *int32 {
@@ -122,17 +123,17 @@ func listingProbe(a24, a7 probeAgg, minSamples int64) ListingProbe {
 	s7, t7 := a7.gated(minSamples)
 	o.ProbeSuccessRate24hPPM, o.ProbeTTFTP5024hMS, o.ProbeN24h = i32p(s24), i32p(t24), int32(a24.n)
 	o.ProbeSuccessRate7dPPM, o.ProbeTTFTP507dMS, o.ProbeN7d = i32p(s7), i32p(t7), int32(a7.n)
+	o.ProbeTTFTN7d = int32(a7.ttftN)
 	return o
 }
 
-// probeWindows 是一个分组（挂牌 / 模型 / 卖家）近 24 小时与近 7 天的探测汇总。
+// probeWindows 是一个分组（挂牌 / 模型）近 24 小时与近 7 天的探测汇总。
 type probeWindows struct{ d1, d7 probeAgg }
 
 // 分组方式：SQL 里的分组表达式（内部常量，不接外部输入）
 const (
 	probeByListing = "p.listing_id::text"
 	probeByModel   = "l.model_code"
-	probeBySeller  = "l.seller_id::text"
 )
 
 // loadProbeWindows 按分组汇总近 24 小时、近 7 天的探测；只算在售挂牌，不含卖家自测。listingIDs 为 nil 取全部在售挂牌。

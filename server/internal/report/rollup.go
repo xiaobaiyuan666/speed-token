@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"speedtoken/server/internal/billing"
 	"speedtoken/server/internal/platform/clock"
 	"speedtoken/server/internal/platform/db"
 	"speedtoken/server/internal/platform/enum"
@@ -15,7 +16,7 @@ import (
 
 // 汇总口径：
 //   - usage_hourly：usage_records 按 (UTC 整点, 买家, Key, 挂牌, 模型) 汇总；没有 Key / 挂牌的用 0。
-//   - req_n = 全部请求（含失败、拦截）；success_n = billing_state 为 charged 或 platform_paid 的请求。
+//   - req_n = 全部请求（含失败、拦截）；success_n = charged 或 platform_paid 且完整交付的请求。
 //   - estimated_n = usage_source 为 estimated / platform_estimated；platform_billed_n = usage_source 为 platform（计量偏差改判）。
 //   - usage_daily：usage_hourly 按北京时间自然日汇总（北京时间是整点偏移，小时桶不跨日）。
 //   - 两张表只由本模块整段重算（删除区间后插入），幂等；任务之间用 advisory lock 串行。
@@ -61,7 +62,7 @@ func (r *Rollup) RollupHours(ctx context.Context, from, to time.Time) error {
 			       duration_ms_sum, duration_n, ttft_ms_sum, ttft_n, estimated_n, platform_billed_n, ref_cost, ref_base, updated_at)
 			SELECT date_trunc('hour', request_time AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', user_id, COALESCE(api_key_id, 0), COALESCE(listing_id, 0),
 			       COALESCE(max(seller_id), 0), u.model_code,
-			       count(*), count(*) FILTER (WHERE billing_state IN ($3, $4)),
+			       count(*), count(*) FILTER (WHERE billing_state IN ($3, $4) AND `+billing.CompleteResponseSQL+`),
 			       sum(in_tokens), sum(out_tokens), sum(cache_read_tokens), sum(cache_write_tokens),
 			       sum(buyer_cost), sum(platform_fee), sum(seller_income),
 			       COALESCE(sum(duration_ms) FILTER (WHERE duration_ms IS NOT NULL), 0), count(duration_ms),

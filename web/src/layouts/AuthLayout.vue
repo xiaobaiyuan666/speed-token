@@ -40,9 +40,8 @@ async function openAgreement(kind: 'user_service' | 'privacy') {
     <header class="st-auth__top">
       <BrandLogo :admin="isAdmin" :to="isAdmin ? '/admin/login' : '/hall'" />
       <nav v-if="!isAdmin" class="st-auth__nav" aria-label="平台导航">
-        <router-link to="/hall">模型</router-link>
+        <router-link to="/hall">模型市场</router-link>
         <router-link to="/pricing">实时价格</router-link>
-        <router-link :to="{ path: '/hall', query: { view: 'market' } }">市场</router-link>
         <a :href="DOCS_URL" target="_blank" rel="noopener">文档</a>
         <router-link to="/help/billing">计费细则</router-link>
       </nav>
@@ -52,8 +51,8 @@ async function openAgreement(kind: 'user_service' | 'privacy') {
       <div class="st-auth__visual">
         <TokenRoutes />
         <div v-if="aside" class="st-auth__aside">
-          <h2>一个 Key，调用主流大模型</h2>
-          <p>挂牌通过平台验真后才上架，按实际用量计费</p>
+          <h2>一个 Key，按需选择模型服务</h2>
+          <p>服务商自主报价，平台验真。每笔调用都能查到卖家和费用。</p>
         </div>
       </div>
       <section class="st-auth__card">

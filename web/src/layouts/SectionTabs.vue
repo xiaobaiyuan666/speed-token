@@ -16,7 +16,8 @@ const current = computed(() => sectionOf(route.path, !!sellerTodos.data?.is_supp
 
 const visible = computed(() => {
   const c = current.value
-  if (!c) return []
+  // 两个同级列表在标题行互相跳转，导入、编辑和详情页仍保留分栏。
+  if (!c || route.path === '/sell/listings' || route.path === '/sell/platforms') return []
   const isSupplier = !!sellerTodos.data?.is_supplier
   const ctx = { isSupplier, hasCases: sellerTodos.hasCases, kycLevel: session.kycLevel, selfOperated: isSelfOperated(session.account) }
   return c.section.tabs.filter((t) => t === c.tab || tabVisible(t, ctx))

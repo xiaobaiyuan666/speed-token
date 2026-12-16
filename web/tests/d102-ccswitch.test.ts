@@ -85,17 +85,20 @@ test('入口：创建 / 重置成功弹窗、快速开始有明文时给导入�
   assert.match(read('src/components/CcSwitchImport.vue'), /window\.location\.href = link/)
 })
 
-test('转化漏斗：每步占注册的比例、较上一步的转化率；留存按注册满 7 天的人算', async () => {
+test('转化漏斗：单独统计先调用后首次充值；留存按注册满 7 天的人算', async () => {
   const { funnelRows, minutesText } = await import('../src/views/admin/Overview/funnel.ts')
   const rows = funnelRows([
     { key: 'registered', label: '注册', count: 10, base: 10 },
     { key: 'first_call', label: '首次成功调用', count: 4, base: 10 },
-    { key: 'first_recharge', label: '首次充值', count: 2, base: 10 },
+    { key: 'first_recharge', label: '首次充值', count: 6, base: 10, after_first_call_count: 2 },
     { key: 'retained_7d', label: '7 日留存', count: 1, base: 5 },
   ])
   assert.equal(rows[0].barPct, 100)
   assert.equal(rows[1].sub, '占注册 40%')
-  assert.equal(rows[2].sub, '占注册 20%，较上一步 50%')
+  assert.equal(rows[2].sub, '占注册 60%。成功调用的 4 人中，2 人随后首次充值（50%）')
+  assert.equal(funnelRows([rows[0], rows[1], { ...rows[2], after_first_call_count: undefined }])[2].sub, '占注册 60%')
+  assert.equal(funnelRows([rows[0], rows[1], { ...rows[2], after_first_call_count: 0 }])[2].sub, '占注册 60%。成功调用的 4 人中，0 人随后首次充值（0%）')
+  assert.equal(funnelRows([rows[0], { ...rows[1], count: 0 }, rows[2]])[2].sub, '占注册 60%')
   assert.equal(rows[3].sub, '注册满 7 天的 5 人中 20% 仍在调用')
   assert.equal(minutesText(45), '45 分钟')
   assert.equal(minutesText(210), '3.5 小时')

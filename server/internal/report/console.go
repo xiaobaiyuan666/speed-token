@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"speedtoken/server/internal/app"
+	"speedtoken/server/internal/billing"
 	"speedtoken/server/internal/dispute"
 	"speedtoken/server/internal/market"
 	"speedtoken/server/internal/payment"
@@ -19,13 +22,15 @@ import (
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
 	"speedtoken/server/internal/platform/settings"
+	"speedtoken/server/internal/risk/riskcore"
 	"speedtoken/server/internal/settlement"
 	"speedtoken/server/internal/wallet"
 )
 
 type handlers struct {
-	d     *app.Deps
-	todos *todosCache // 员工待办短缓存（todos_cache.go）；nil 表示不缓存（测试、员工通知任务）
+	delivery singleflight.Group // 同模型、同在售集合的公开履约查询合并读库
+	d        *app.Deps
+	todos    *todosCache // 员工待办短缓存（todos_cache.go）；nil 表示不缓存（测试、员工通知任务）
 }
 
 func (h *handlers) now() time.Time {
@@ -222,7 +227,7 @@ var groupExprs = map[string]string{"day": "u.day", "model": "u.model_code", "key
 const tagGroupLimit = 200
 
 // rawUsageSource 是按标签分组 / 筛选时用的明细子查询：汇总表 usage_hourly / usage_daily 没有标签维度，
-// 直接读 usage_records（列与 span.source 一致，另多 usage_tag；口径同汇总表：req_n 含失败与拦截、success_n 为 charged / platform_paid）。
+// 直接读 usage_records（列与 span.source 一致，另多 usage_tag；口径同汇总表：req_n 含失败与拦截、success_n 为已完整交付的 charged / platform_paid）。
 // 区间为北京时间自然日 [From, To]，参数占 $1–$4（$1、$2 为起止时刻，$3、$4 不用，保持与 span.source 同样从 $5 起的过滤参数）；
 // 查询总有 user_id 条件，走 usage_records_user_idx / usage_records_tag_idx，单次最长 31 天。
 func rawUsageSource(filter string) string {
@@ -231,22 +236,22 @@ func rawUsageSource(filter string) string {
 	}
 	return `(SELECT (request_time AT TIME ZONE 'Asia/Shanghai')::date AS day, user_id, COALESCE(api_key_id, 0) AS api_key_id,
 	           COALESCE(listing_id, 0) AS listing_id, COALESCE(seller_id, 0) AS seller_id, model_code, usage_tag, COALESCE(project_id, 0) AS project_id,
-	           1 AS req_n, (billing_state IN (1, 4))::int AS success_n, in_tokens, out_tokens, cache_read_tokens, cache_write_tokens,
+	           1 AS req_n, (billing_state IN (1, 4) AND ` + billing.CompleteResponseSQL + `)::int AS success_n, in_tokens, out_tokens, cache_read_tokens, cache_write_tokens,
 	           buyer_cost, platform_fee, seller_income, COALESCE(duration_ms, 0) AS duration_ms_sum, (duration_ms IS NOT NULL)::int AS duration_n,
 	           COALESCE(ttft_ms, 0) AS ttft_ms_sum, (ttft_ms IS NOT NULL)::int AS ttft_n,
 	           (usage_source IN (2, 4))::int AS estimated_n, (usage_source = 3)::int AS platform_billed_n,
 	           ` + refCostExpr + ` AS ref_cost, CASE WHEN billing_state = 1 AND mc.has_ref THEN buyer_cost ELSE 0 END AS ref_base
-	      FROM usage_records ur ` + refJoin + ` WHERE request_time >= $1 AND request_time < $2 AND $3::text IS NULL AND $4::text IS NULL AND (` + filter + `)) u`
+	      FROM usage_records u ` + refJoin + ` WHERE request_time >= $1 AND request_time < $2 AND $3::text IS NULL AND $4::text IS NULL AND (` + filter + `)) u`
 }
 
 // refJoin、refCostExpr：明细行按当前官方参考价估算的成本（口径同汇总表 ref_cost：只算 charged 且模型有参考价的，逐条四舍五入到微元）。
 // 使用处要把 usage_records 别名为 ur。
 const refJoin = `LEFT JOIN LATERAL (SELECT c.ref_price_in, c.ref_price_out, c.ref_price_cache_read, c.ref_price_cache_write,
 	         (c.ref_price_in + c.ref_price_out + c.ref_price_cache_read + c.ref_price_cache_write) > 0 AS has_ref
-	    FROM models_catalog c WHERE c.model_code = ur.model_code) mc ON true`
+	    FROM models_catalog c WHERE c.model_code = u.model_code) mc ON true`
 
-const refCostExpr = `CASE WHEN ur.billing_state = 1 AND mc.has_ref THEN round((ur.in_tokens::numeric * mc.ref_price_in + ur.out_tokens::numeric * mc.ref_price_out
-	           + ur.cache_read_tokens::numeric * mc.ref_price_cache_read + ur.cache_write_tokens::numeric * mc.ref_price_cache_write) / 1000000)::bigint ELSE 0 END`
+const refCostExpr = `CASE WHEN u.billing_state = 1 AND mc.has_ref THEN round((u.in_tokens::numeric * mc.ref_price_in + u.out_tokens::numeric * mc.ref_price_out
+	           + u.cache_read_tokens::numeric * mc.ref_price_cache_read + u.cache_write_tokens::numeric * mc.ref_price_cache_write) / 1000000)::bigint ELSE 0 END`
 
 func rawUsageArgs(s span) []any {
 	return []any{s.From.UTC(), s.To.AddDate(0, 0, 1).UTC(), nil, nil}
@@ -813,22 +818,25 @@ func degradedCount(ctx context.Context, q db.Querier, seller int64, minS int64) 
 
 // QualityItem 是质量报告的一行（「质量概况」）。
 type QualityItem struct {
-	ListingID      string                 `json:"listing_id"`
-	ShortCode      string                 `json:"short_code"`
-	ModelCode      string                 `json:"model_code"`
-	AssetName      string                 `json:"asset_name"`
-	SourceTag      enum.SourceTag         `json:"source_tag"`
-	Status         enum.ListingStatus     `json:"status"`
-	PauseReason    *string                `json:"pause_reason"`
-	VerifyStatus   enum.VerifyStatus      `json:"verify_status"`
-	LastVerifiedAt *time.Time             `json:"last_verified_at"`
-	QualityTier    string                 `json:"quality_tier"`
-	RouteTier      enum.RouteTier         `json:"route_tier"`
-	Weight         int32                  `json:"weight"`
-	Metrics        []market.WindowMetrics `json:"metrics"`
-	ModelMedian24h ModelMedian            `json:"model_median_24h"`
-	Errors24h      []ErrorBucket          `json:"errors_24h"`
-	Verification   *market.VerifySummary  `json:"verification"`
+	StreamWarning  *riskcore.StreamEvidence `json:"stream_warning,omitempty"`
+	ListingID      string                   `json:"listing_id"`
+	AssetID        string                   `json:"asset_id,omitempty"`
+	ShortCode      string                   `json:"short_code"`
+	ModelCode      string                   `json:"model_code"`
+	AssetName      string                   `json:"asset_name"`
+	SourceTag      enum.SourceTag           `json:"source_tag"`
+	Status         enum.ListingStatus       `json:"status"`
+	PauseReason    *string                  `json:"pause_reason"`
+	VerifyStatus   enum.VerifyStatus        `json:"verify_status"`
+	LastVerifiedAt *time.Time               `json:"last_verified_at"`
+	QualityTier    string                   `json:"quality_tier"`
+	RouteTier      enum.RouteTier           `json:"route_tier"`
+	Weight         int32                    `json:"weight"`
+	Metrics        []market.WindowMetrics   `json:"metrics"`
+	Recent         *market.RecentQuality    `json:"recent"`
+	ModelMedian24h ModelMedian              `json:"model_median_24h"`
+	Errors24h      []ErrorBucket            `json:"errors_24h"`
+	Verification   *market.VerifySummary    `json:"verification"`
 	// MeterBias7d 是近 7 天计量偏差均值（样本不足不出数，见 MeterBias）
 	MeterBias7d MeterBias `json:"meter_bias_7d"`
 }
@@ -854,7 +862,9 @@ func (h *handlers) sellQuality(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	now := h.now()
 	minS := market.MinSamples(ctx, h.d.Settings)
-	rows, err := h.d.DB.Query(ctx, `SELECT l.id, l.short_code, l.model_code, a.name, l.source_tag, l.status, l.pause_reason, l.verify_status,
+	// 仅自有资产可从质量页进入管理。采购挂牌关联的供应商资产不向平台卖家开放。
+	rows, err := h.d.DB.Query(ctx, `SELECT l.id, CASE WHEN a.seller_id = $1 AND l.po_item_id IS NULL THEN a.id END,
+			l.short_code, l.model_code, a.name, l.source_tag, l.status, l.pause_reason, l.verify_status,
 			l.last_verified_at, l.route_tier, l.weight
 		  FROM listings l JOIN assets a ON a.id = l.asset_id
 		 WHERE l.seller_id = $1 AND l.status NOT IN ($2, $3) ORDER BY l.model_code, l.short_code`, uid, enum.ListingDraft, enum.ListingDelisted)
@@ -866,10 +876,14 @@ func (h *handlers) sellQuality(w http.ResponseWriter, r *http.Request) error {
 	for rows.Next() {
 		var it QualityItem
 		var id int64
+		var aid *int64
 		var tag, status, verify, tier int16
-		if err := rows.Scan(&id, &it.ShortCode, &it.ModelCode, &it.AssetName, &tag, &status, &it.PauseReason, &verify, &it.LastVerifiedAt, &tier, &it.Weight); err != nil {
+		if err := rows.Scan(&id, &aid, &it.ShortCode, &it.ModelCode, &it.AssetName, &tag, &status, &it.PauseReason, &verify, &it.LastVerifiedAt, &tier, &it.Weight); err != nil {
 			rows.Close()
 			return err
+		}
+		if aid != nil {
+			it.AssetID = ids.Format(ids.Asset, *aid)
 		}
 		it.ListingID, it.SourceTag, it.Status, it.VerifyStatus, it.RouteTier = ids.Format(ids.Listing, id), enum.SourceTag(tag),
 			enum.ListingStatus(status), enum.VerifyStatus(verify), enum.RouteTier(tier)
@@ -892,11 +906,28 @@ func (h *handlers) sellQuality(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	metrics, err := market.LoadWindowMetricsBatch(ctx, h.d.DB, lids, minS)
+	if err != nil {
+		return err
+	}
+	verification, err := market.LoadVerifySummaries(ctx, h.d.DB, lids)
+	if err != nil {
+		return err
+	}
+	recent, err := market.LoadRecentQuality(ctx, h.d.DB, lids, now, minS)
+	if err != nil {
+		return err
+	}
+	warnings, err := sellerStreamWarnings(ctx, h.d.DB, uid, lids, now)
+	if err != nil {
+		return err
+	}
 	for i := range items {
 		it := &items[i]
-		if it.Metrics, err = market.LoadWindowMetrics(ctx, h.d.DB, lids[i], minS); err != nil {
-			return err
-		}
+		it.StreamWarning = warnings[lids[i]]
+		it.Metrics = metrics[lids[i]]
+		it.Verification = verification[lids[i]]
+		it.Recent = recent[lids[i]]
 		var sr *int32
 		var n1 int32
 		for _, m := range it.Metrics {
@@ -911,13 +942,11 @@ func (h *handlers) sellQuality(w http.ResponseWriter, r *http.Request) error {
 		if it.Errors24h == nil {
 			it.Errors24h = []ErrorBucket{}
 		}
-		if it.Verification, err = market.LoadVerifySummary(ctx, h.d.DB, lids[i]); err != nil {
-			return err
-		}
 	}
 	if items == nil {
 		items = []QualityItem{}
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.OK(w, map[string]any{"min_samples": minS, "computed_at": now, "items": items})
 	return nil
 }

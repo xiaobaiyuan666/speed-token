@@ -311,7 +311,7 @@ func (f *fx) postpayOn() (id int64, it *Item, lid int64) {
 	f.exec(`INSERT INTO listings (id, asset_id, seller_id, model_code, upstream_model, protocol, source_tag, short_code, status, verify_status,
 		rpm_limit, tpm_limit, engine_state) VALUES ($1, $2, $3, 'deepseek-chat', 'deepseek-chat', 1, 2, 'opn003', 4, 1, 100, 1000000, 2)`, src, aid, f.supplier)
 	f.exec(`INSERT INTO listing_prices (id, listing_id, price_in, price_out, price_cache_read, price_cache_write, effective_from)
-		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, now() - interval '30 days')`, pid, src)
+		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, $3)`, pid, src, f.clk.Now().AddDate(0, 0, -30))
 	f.exec(`UPDATE listings SET current_price_id = $2 WHERE id = $1`, src, pid)
 	b := strings.Replace(postpayExclusiveBody(f), `"exclusive":true`, `"exclusive":false`, 1)
 	b = strings.Replace(b, `"sale_in_micros_per_m":1500000`, `"sale_in_micros_per_m":2000000`, 1)

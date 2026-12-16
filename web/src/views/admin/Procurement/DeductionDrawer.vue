@@ -2,10 +2,10 @@
 /**
  * 扣款单详情与操作：计算依据、证据、申辩、生效分摊（预付 / 应付 / 追偿应收）、追偿台账、供应商追偿概况。
  * 操作（后端同样校验角色与状态）：
- *   财务：确认（待财务确认：只剩系统转人工的例外——身份组失败的掉包、大额或反复出现的可用率扣款）、申辩裁定（已申辩）、
+ *   财务：复核（多人发起或系统转人工的例外）、申辩裁定（已申辩）、
  *         撤销（已通知供应商、还没申辩）、以暂挂收入抵扣 / 以履约保证金抵扣 / 追偿收款登记（已生效且有未收回的追偿应收）
  *   运营：撤回（只限自己发起、还没通知供应商的；之后由财务裁定撤销）
- * 申辩期满未申辩的由系统自动生效（规则内置）；超管审批一步与上线前暂挂抵扣核对清单已取消。
+ * 多人模式超审批线须超管审批，通知供应商后申辩期满未申辩的由系统自动生效。
  * 暂挂：供应商有未结追偿应收时，其开放市场应结收入按金额自动暂挂（hold_flags = po_recovery），收回后自动解除；
  * 财务可把已过账的暂挂收入直接抵扣追偿，一位财务操作即生效、写审计。
  * 逾期：追偿过了付款期限仍未收回 → 标「已逾期」，系统每天自动抵扣（暂挂收入 → 已结束采购单的保证金），
@@ -18,6 +18,7 @@ import dayjs from 'dayjs'
 import Money from '@/components/Money.vue'
 import { useAdminSessionStore } from '@/stores/admin-session'
 import {
+  approveDeduction,
   decideDeduction,
   getDeduction,
   getRecoverySummary,
@@ -35,8 +36,9 @@ import LabelTag from '../admin2/LabelTag.vue'
 import FileLink from '../admin2/FileLink.vue'
 import ReasonModal from '@/components/ReasonModal.vue'
 import AdminUpload from '../admin2/AdminUpload.vue'
+import { deductionDecision } from './approvals'
 import DecideModal from './DecideModal.vue'
-import { breachText, DED_RULE, DED_RULE_SYSTEM, DED_STATUS, microsToYuanInput, PO_PAYMENT_REVIEW_THRESHOLD, ppmPct, RECOVERY_KIND, yuanFenToMicros } from './labels'
+import { breachText, DED_RULE, DED_RULE_SYSTEM, DED_STATUS, microsToYuanInput, ppmPct, RECOVERY_KIND, yuanFenToMicros } from './labels'
 
 const props = defineProps<{ visible: boolean; deductionId: string | null }>()
 const emit = defineEmits<{ 'update:visible': [boolean]; changed: [] }>()
@@ -55,22 +57,23 @@ function openRefundBatch() {
 const loading = ref(false)
 
 async function load() {
-  if (!props.deductionId) return
+  const id = props.deductionId
+  if (!id) return
   loading.value = true
+  if (d.value?.id !== id) d.value = null
+  summary.value = null
   try {
-    d.value = await getDeduction(props.deductionId)
-    summary.value = null
-    if (d.value.supplier?.id) {
-      try {
-        summary.value = await getRecoverySummary(d.value.supplier.id, { silent: true })
-      } catch {
-        summary.value = null
-      }
+    const result = await getDeduction(id)
+    if (id !== props.deductionId) return
+    d.value = result
+    if (result.supplier?.id) {
+      const data = await getRecoverySummary(result.supplier.id, { silent: true }).catch(() => null)
+      if (id === props.deductionId) summary.value = data
     }
   } catch {
-    d.value = null
+    if (id === props.deductionId) d.value = null
   } finally {
-    loading.value = false
+    if (id === props.deductionId) loading.value = false
   }
 }
 watch(
@@ -91,10 +94,10 @@ function after(x: PODeduction, msg: string) {
 const st = computed(() => d.value?.status ?? '')
 const outstanding = computed(() => d.value?.outstanding_micros ?? 0)
 const mine = computed(() => !!d.value?.created_by && d.value.created_by === admin.staff?.id)
+const decision = computed(() => d.value && deductionDecision(admin, d.value))
 const can = computed(() => ({
-  // 存量的「待超管审批」由系统一次性退回「待财务确认」，单管理员模式下确认即通知供应商
-  review: isFinance.value && (st.value === 'pending_review' || st.value === 'pending_super'),
-  decide: isFinance.value && (st.value === 'appealed' || st.value === 'notified'),
+  review: !!decision.value,
+  decide: isFinance.value && !admin.blockedBySelf(d.value?.created_by) && (st.value === 'appealed' || st.value === 'notified'),
   withdraw: isOps.value && st.value === 'pending_review' && mine.value,
   recover: isFinance.value && st.value === 'effective' && outstanding.value > 0,
 }))
@@ -105,9 +108,10 @@ function openDecide() {
   dv.value = true
 }
 async function doDecide(approve: boolean, note: string) {
-  if (!d.value) return
+  if (!d.value || !decision.value || d.value.id !== props.deductionId) return
+  const fn = decision.value === 'approve' ? approveDeduction : reviewDeduction
   try {
-    const x = await reviewDeduction(d.value.id, { approve, note }, { silent: true })
+    const x = await fn(d.value.id, { approve, note }, { silent: true })
     after(x, approve ? (x.status === 'pending_super' ? '已复核，待超管审批' : '已通过，已通知供应商（申辩期内）') : '已驳回')
   } catch (e) {
     toastErr(e)
@@ -230,7 +234,7 @@ async function doReceipt() {
       { amount_micros: m!, bank_ref: rf.bank_ref.trim(), paid_on: rf.paid_on, voucher_key: rfiles.value[0]?.key, note: rf.note.trim() || undefined },
       { silent: true },
     )
-    after(x, m! > PO_PAYMENT_REVIEW_THRESHOLD ? fourEyesText('已登记，金额超过复核线，待另一名财务复核后生效', '已登记，金额超过复核线，复核通过后生效') : '已登记追偿收款')
+    after(x, fourEyesText('已登记追偿收款，超过复核线的批次待另一名财务复核', '已登记追偿收款'))
     return true
   } catch (e) {
     toastErr(e)
@@ -257,7 +261,7 @@ const t = (v: string | null | undefined) => formatTime(v, 'YYYY-MM-DD HH:mm')
     <a-spin :loading="loading" class="dd-spin">
       <template v-if="d">
         <div class="dd-actions">
-          <a-button v-if="can.review" type="primary" size="small" @click="openDecide()">财务确认</a-button>
+          <a-button v-if="can.review" type="primary" size="small" @click="openDecide()">{{ decision === 'approve' ? '超管审批' : admin.singleAdmin ? '财务确认' : '财务复核' }}</a-button>
           <a-button v-if="can.decide" :type="st === 'appealed' ? 'primary' : 'secondary'" size="small" @click="openJudge">{{ st === 'appealed' ? '申辩裁定' : '撤销扣款' }}</a-button>
           <a-button v-if="can.recover" size="small" @click="openOffset('hold')">以暂挂收入抵扣</a-button>
           <a-button v-if="can.recover" size="small" @click="openOffset('deposit')">以保证金抵扣</a-button>
@@ -373,8 +377,8 @@ const t = (v: string | null | undefined) => formatTime(v, 'YYYY-MM-DD HH:mm')
 
     <DecideModal
       v-model:visible="dv"
-      title="财务确认扣款"
-      :tip="d?.needs_super && !admin.singleAdmin ? '金额超过 5 万元，复核通过后须经超管审批。' : fourEyesText('通过后通知供应商，进入申辩期，期满未申辩自动生效。复核人不能是发起人。', '通过后通知供应商，进入申辩期，期满未申辩自动生效。')"
+      :title="decision === 'approve' ? '超管审批扣款' : '财务确认扣款'"
+      :tip="decision === 'approve' || admin.singleAdmin ? '通过后通知供应商，进入申辩期，期满未申辩自动生效。' : '复核通过后，超过审批线的扣款由超管审批，其余直接通知供应商。'"
       reject-text="驳回"
       :submit="doDecide"
     />
@@ -416,7 +420,7 @@ const t = (v: string | null | undefined) => formatTime(v, 'YYYY-MM-DD HH:mm')
     </a-modal>
 
     <a-modal :mask-closable="false" v-model:visible="rv" title="登记追偿收款" :width="560" ok-text="确认已到账" :ok-loading="rLoading" :on-before-ok="doReceipt" unmount-on-close>
-      <a-alert class="dd-gap">供应商把扣款付回平台。系统生成一笔「追偿收款」付款批次并登记；{{ fourEyesText('单笔超过 ¥50,000 进待复核，由另一名财务在审批中心复核后生效。', '单笔超过 ¥50,000 进待复核，在审批中心复核通过后生效。') }}</a-alert>
+      <a-alert class="dd-gap">供应商把扣款付回平台。系统生成一笔「追偿收款」付款批次并登记；{{ fourEyesText('单笔超过复核线须由另一名财务在审批中心复核后生效。', '') }}</a-alert>
       <a-form layout="vertical" :model="rf">
         <a-form-item label="到账金额（元）" required :validate-status="rerr.amount ? 'error' : undefined" :help="rerr.amount || undefined">
           <a-input v-model="rf.amount" />

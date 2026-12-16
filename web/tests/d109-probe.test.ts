@@ -46,7 +46,7 @@ const row = (o: Partial<PickRow>): PickRow => ({
 })
 
 test('卖家归纳：买家样本不足时按平台探测评选', () => {
-  const a = row({ short_code: 'a', is_lowest: true, probe_n_7d: 2990, probe_success_rate_7d_ppm: 990_000, probe_ttft_p50_7d_ms: 2200 })
+  const a = row({ short_code: 'a', is_lowest: true, probe_n_7d: 2990, probe_ttft_n_7d: 300, probe_success_rate_7d_ppm: 990_000, probe_ttft_p50_7d_ms: 2200 })
   const b = row({ short_code: 'b', composite_micros_per_m: 120, probe_n_7d: 2980, probe_success_rate_7d_ppm: 999_000, probe_ttft_p50_7d_ms: 2500 })
   // c 买家样本够：用买家口径（即使探测更好看）
   const c = row({ short_code: 'c', composite_micros_per_m: 130, sample_n_7d: 80, success_rate_7d_ppm: 970_000, ttft_p50_7d_ms: 800, probe_n_7d: 3000, probe_success_rate_7d_ppm: 1_000_000, probe_ttft_p50_7d_ms: 3000 })

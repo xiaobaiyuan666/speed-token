@@ -18,6 +18,11 @@ test('没写 tab 时按带的参数落页签', () => {
   assert.deepEqual(initialTab({ tab: 'transfers', invoice: 'sr_1' }), { tab: 'payouts', kind: 'transfers' })
 })
 
+test('同一卖家的多条报价不展示竞争排名', () => {
+  const market = { in: 10, out: 40, listing: 'k1', sellerCount: 1 }
+  assert.deepEqual(priceVerdict({ in: 10, out: 40, shortCode: 'k1' }, market, { in: 1, out: 1 }), { text: '仅 1 家在售', tone: 'none' })
+})
+
 test('价格位置结论', () => {
   const w = { in: 0.3, out: 0.7 }
   assert.equal(priceVerdict({ in: 10, out: 40, shortCode: 'k1' }, { in: 10, out: 40, listing: 'k1' }, w).text, '最低价 ✓')

@@ -13,6 +13,7 @@ import { IconExclamationCircle, IconInfoCircle } from '@arco-design/web-vue/es/i
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SourceTag from '@/components/SourceTag.vue'
+import SellerRecord from './ModelDetail/SellerRecord.vue'
 import GradeTag from '@/components/GradeTag.vue'
 import KeyCheckPanel from '@/components/KeyCheckPanel.vue'
 import { CAP_KEYS, CAP_LABELS, capStateText, capStateColor, formatTokenCount, ttftPromiseText } from '@/utils/caps'
@@ -63,7 +64,9 @@ const loading = ref(true)
 const notFound = ref(false)
 const loadError = ref('')
 
+let loadID = 0
 async function load() {
+  const id = ++loadID
   loading.value = true
   notFound.value = false
   loadError.value = ''
@@ -71,13 +74,15 @@ async function load() {
   const m = method.value ? Promise.resolve(method.value) : getMethodology({ silent: true }).catch(() => null)
   try {
     const [r, mm] = await Promise.all([getTrustReport(short.value, { silent: true }), m])
+    if (id !== loadID) return
     rep.value = r
     method.value = mm
   } catch (e) {
+    if (id !== loadID) return
     if (isApiError(e) && e.status === 404) notFound.value = true
     else loadError.value = isApiError(e) ? e.display : '加载失败'
   } finally {
-    loading.value = false
+    if (id === loadID) loading.value = false
   }
 }
 watch(short, () => short.value && load(), { immediate: true })
@@ -332,7 +337,10 @@ function goAppeal() {
             <a-tag v-if="rep.status === 'paused'" size="small" color="orangered">{{ buyerPauseText(rep.status, rep.pause_reason) }}</a-tag>
           </div>
           <div class="tr__meta">
-            <span>{{ rep.group_name ? SELLER_GROUP_TITLE : '卖家' }}：{{ sellerGroupLabel(rep) }}</span>
+            <span>{{ rep.group_name ? SELLER_GROUP_TITLE : '卖家' }}：
+              <router-link v-if="rep.seller_ref && rep.status === 'listed'" :to="{ name: 'seller-storefront', params: { sellerRef: rep.seller_ref } }" title="查看卖家店铺">{{ sellerGroupLabel(rep) }}</router-link>
+              <template v-else>{{ sellerGroupLabel(rep) }}</template>
+            </span>
             <span v-if="rep.self_operated && rep.supplier">{{ supplierLine(rep.supplier) }}</span>
             <span>模型：<router-link :to="`/hall/${encodeURIComponent(rep.model_code)}`">{{ rep.model_display_name || rep.model_code }}</router-link></span>
             <span>短码：{{ rep.short_code }}</span>
@@ -345,8 +353,9 @@ function goAppeal() {
         </div>
         <div class="tr__head-side">
           <div class="tr__computed">统计于 {{ timeText(rep.computed_at) }}（5 分钟更新）</div>
-          <div class="tr__computed">样本少于 {{ rep.min_samples }} 次的指标不出数字</div>
+          <div class="tr__computed">买家请求不足 {{ rep.min_samples }} 次时隐藏成功率</div>
         </div>
+        <SellerRecord class="tr__record" :record="rep.seller_record" :grade="rep.seller_grade" />
       </div>
 
       <!-- 五项概览（把下面各组已有的结论摆到最前面，不做综合打分） -->
@@ -504,6 +513,7 @@ function goAppeal() {
 }
 .tr { max-width: 1120px; width: 100%; margin: 0 auto; box-sizing: border-box; min-width: 0; }
 .tr__head { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; }
+.tr__record { flex: 1 0 100%; border-top: 1px solid var(--st-table-line); padding-top: 14px; }
 .tr__head-main { min-width: 0; flex: 1 1 320px; display: flex; flex-direction: column; gap: 6px; }
 .tr__name { font-size: 16px; font-weight: 600; word-break: break-all; }
 .tr__tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

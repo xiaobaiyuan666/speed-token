@@ -476,7 +476,7 @@ func (s *Service) handleSubmit(w http.ResponseWriter, r *http.Request) error {
 				return "", err
 			}
 		}
-		if err := s.toSupplier(ctx, tx, p, st, now); err != nil {
+		if err := s.toSupplier(ctx, tx, p, st, now, ""); err != nil {
 			return "", err
 		}
 		rule := "purchase_order.review"
@@ -521,7 +521,7 @@ type decideReq struct {
 }
 
 // toSupplier 审批全部通过：进入待供应商确认（7 天期限）并通知供应商。
-func (s *Service) toSupplier(ctx context.Context, tx pgx.Tx, p *PO, st staff, now time.Time) error {
+func (s *Service) toSupplier(ctx context.Context, tx pgx.Tx, p *PO, st staff, now time.Time, note string) error {
 	if err := snapshotPayout(ctx, tx, p); err != nil {
 		return err
 	}
@@ -530,7 +530,7 @@ func (s *Service) toSupplier(ctx context.Context, tx pgx.Tx, p *PO, st staff, no
 	if _, err := tx.Exec(ctx, `UPDATE purchase_orders SET confirm_deadline = $2 WHERE id = $1`, p.ID, dl); err != nil {
 		return err
 	}
-	if err := moveStatus(ctx, tx, p, enum.POSupplierConfirming, "approved", enum.ActorStaff, st.ID, "", now); err != nil {
+	if err := moveStatus(ctx, tx, p, enum.POSupplierConfirming, "approved", enum.ActorStaff, st.ID, note, now); err != nil {
 		return err
 	}
 	_, err := notify.Send(ctx, tx, notify.Message{UserID: p.SupplierID, Kind: notify.KindPOToConfirm, Title: "收到平台采购单，待你确认",
@@ -582,7 +582,7 @@ func (s *Service) handleReview(w http.ResponseWriter, r *http.Request) error {
 		if err := event(ctx, tx, p.ID, 0, 0, "reviewed", enum.ActorStaff, st.ID, req.Note); err != nil {
 			return "", err
 		}
-		return "purchase_order.review", s.toSupplier(ctx, tx, p, st, now)
+		return "purchase_order.review", s.toSupplier(ctx, tx, p, st, now, "")
 	})
 }
 
@@ -626,7 +626,7 @@ func (s *Service) handleApprove(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, `UPDATE purchase_orders SET approved_by = $2, approved_at = $3 WHERE id = $1`, p.ID, st.ID, now); err != nil {
 			return "", err
 		}
-		return "purchase_order.approve", s.toSupplier(ctx, tx, p, st, now)
+		return "purchase_order.approve", s.toSupplier(ctx, tx, p, st, now, req.Note)
 	})
 }
 
@@ -894,9 +894,22 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) error {
 	case "decide": // 单管理员模式：待复核与待审批合并为一个队列
 		add("p.status = ?", enum.POApproving)
 	case "payment":
-		add("EXISTS (SELECT 1 FROM po_payments x WHERE x.po_id = p.id AND x.status IN (2, 3))", true)
+		conds = append(conds, "EXISTS (SELECT 1 FROM po_payments x WHERE x.po_id = p.id AND x.status IN (2, 3))")
 	default:
 		return httpx.BadParam("todo 取 review、approve、decide、payment")
+	}
+	if q.Get("for_me") == "1" {
+		st, err := staffOf(r)
+		if err != nil {
+			return err
+		}
+		if st.Role != enum.RoleSuper && (st.Role != enum.RoleFinance || q.Get("todo") != "review") {
+			conds = append(conds, "false")
+		}
+		// 与 draftedBy 及工作台同口径，先排除我经办过的单子再分页。
+		add(fmt.Sprintf(`p.created_by IS DISTINCT FROM ? AND p.reviewed_by IS DISTINCT FROM ?
+			AND NOT EXISTS (SELECT 1 FROM po_events e WHERE e.po_id = p.id AND e.actor_type = %d
+			AND e.actor_id = ? AND e.action IN ('created','updated','submitted'))`, enum.ActorStaff), st.ID)
 	}
 	where := strings.Join(conds, " AND ")
 	ctx := r.Context()

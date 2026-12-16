@@ -7,7 +7,7 @@ import {
   localMergeable,
   mergeWatchlists,
   parseStoredWatch,
-  replayToggles,
+  reconcileWatchlist,
   sameWatchlist,
   toggleWatch,
   toggleWatchCapped,
@@ -164,16 +164,17 @@ test('自选：上限、归属、合并在途时的切换重放（审查修正�
   assert.equal(toggleWatchCapped(capWatchlist(full), 'new'), null)
   assert.deepEqual(toggleWatchCapped(capWatchlist(full), 'm0')?.length, MAX_WATCHLIST - 1)
   assert.deepEqual(toggleWatchCapped(['a'], 'b'), ['a', 'b'])
-  // 游客时加的（无归属）与本账号的副本能并；别的账号的副本不并
+  // 本机只显示游客或当前账号的副本。
   assert.ok(localMergeable(null, 'u1'))
   assert.ok(localMergeable('u1', 'u1'))
   assert.ok(!localMergeable('u0', 'u1'))
-  // 在途时加了 c、去掉了 a：服务端返回 [a, b] → [b, c]，要再写一次
-  assert.deepEqual(replayToggles(['a', 'b'], ['b', 'c'], ['c', 'a']), { list: ['b', 'c'], changed: true })
-  // 没有在途切换：原样采用服务端结果
-  assert.deepEqual(replayToggles(['a', 'b'], ['x'], []), { list: ['a', 'b'], changed: false })
-  // 切换两次回到原状：与服务端一致，不用再写
-  assert.deepEqual(replayToggles(['a'], ['a'], ['a', 'a']), { list: ['a'], changed: false })
+  // 请求在途时新增 c、取消 a，保留两条待写入的改动。
+  const edits = new Map([['c', true], ['a', false]])
+  assert.deepEqual(reconcileWatchlist(['a', 'b'], edits, new Map()), { list: ['b', 'c'], remaining: edits })
+  assert.deepEqual(reconcileWatchlist(['a', 'b'], new Map(), new Map()), { list: ['a', 'b'], remaining: new Map() })
+  // 发送勾选后又取消、重新勾选，最终意图已被该次写入确认。
+  const saved = new Map([['a', true]])
+  assert.deepEqual(reconcileWatchlist(['a'], saved, saved), { list: ['a'], remaining: new Map() })
 })
 
 test('对比：向量 / 重排模型的输出价不适用、不算「更优」（审查修正）', () => {

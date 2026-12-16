@@ -1,52 +1,83 @@
 <script setup lang="ts">
 /**
- * 请求详情抽屉（右侧 560px）：基本信息、路由、计量、计费、结果；底部「发起争议」。
+ * 请求详情抽屉（右侧 560px）：交付回执、基本信息、计量、计费、结果；底部「发起争议」。
  * 接口：GET /api/console/buy/logs/{request_id}。平台不存正文，只有元数据（内容安全命中的那一次加密留存 6 个月，不在这里展示）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Money from '@/components/Money.vue'
 import UnitPrice from '@/components/UnitPrice.vue'
-import SourceTag from '@/components/SourceTag.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import CopyText from '@/components/CopyText.vue'
-import { getLog, type CallLogDetail, type LogLineItem } from '@/api/console/usage'
-import { errorText } from '@/api/errors'
+import { getLog, type CallLogDetail, type ChargeCheck, type LogLineItem } from '@/api/console/usage'
+import { disputeTagValue } from '@/api/console/disputes'
+import { checkMatches, responseIssue } from './chargeCheck'
+import { beijingShort } from '@/utils/keyBudget'
+import { errorText, isApiError } from '@/api/errors'
 import { BODY_RETENTION_NOTE } from '@/utils/legal'
 import { CONTENT_BLOCKED_HINT, CONTENT_BLOCKED_LABEL, isContentBlocked } from '@/utils/content-safety'
 import { formatFromNow, formatMs, formatTime, formatTokens } from '@/utils/format'
 import { billingTag, errMsg } from './util'
 import { endpointOf } from '@/utils/apiExamples'
+import DeliveryReceipt from './DeliveryReceipt.vue'
 import { cacheSavedMicros } from '@/utils/routePrefs'
 
 const router = useRouter()
-const props = defineProps<{ visible: boolean; requestId: string | null }>()
-const emit = defineEmits<{ 'update:visible': [v: boolean]; dispute: [d: CallLogDetail] }>()
+const props = defineProps<{ visible: boolean; requestId: string | null; recent?: boolean; check?: ChargeCheck }>()
+const emit = defineEmits<{ 'update:visible': [v: boolean]; dispute: [d: CallLogDetail]; posted: [] }>()
 
 const detail = ref<CallLogDetail | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 
-async function load() {
-  if (!props.requestId) return
-  loading.value = true
-  loadError.value = ''
-  detail.value = null
-  try {
-    detail.value = await getLog(props.requestId, { silent: true })
-  } catch (e) {
-    loadError.value = errMsg(e, '加载失败，请重试')
-  } finally {
-    loading.value = false
-  }
+// 只对刚结束的试调等待入账。关闭或切换请求时立即停止轮询。
+const waiting = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+let active: AbortController | undefined
+function cancelLoad() {
+  clearTimeout(timer)
+  active?.abort()
+  active = undefined
+  waiting.value = false
 }
+onBeforeUnmount(cancelLoad)
 
-watch(
-  () => [props.visible, props.requestId] as const,
-  ([v]) => {
-    if (v) load()
-  },
-)
+function load() {
+  cancelLoad()
+  const id = props.requestId
+  detail.value = null
+  loadError.value = ''
+  loading.value = !!id && props.visible
+  if (!id || !props.visible) return
+  active = new AbortController()
+  const { signal } = active
+  const delays = props.recent ? [800, 1500, 2500, 3500] : []
+  const read = async () => {
+    try {
+      const result = await getLog(id, { silent: true, signal })
+      if (signal.aborted) return
+      detail.value = result
+      if (waiting.value) emit('posted')
+    } catch (e) {
+      if (signal.aborted) return
+      if (props.recent && isApiError(e) && e.status === 404) {
+        const delay = delays.shift()
+        if (delay !== undefined) {
+          waiting.value = true
+          timer = setTimeout(read, delay)
+          return
+        }
+        loadError.value = '暂未查到这次调用的账单，请稍后重试。'
+      } else {
+        loadError.value = errMsg(e, '加载失败，请重试')
+      }
+    }
+    loading.value = false
+    waiting.value = false
+  }
+  void read()
+}
+watch(() => [props.visible, props.requestId, props.recent] as const, load, { immediate: true })
 
 const ITEM_LABEL: Record<LogLineItem['item'], string> = {
   input: '输入 token',
@@ -73,40 +104,44 @@ const d = computed(() => detail.value)
 const estimated = computed(() => d.value?.usage_source === 'estimated' || d.value?.usage_source === 'platform_estimated')
 const platformCounted = computed(() => d.value?.usage_source === 'platform')
 const endpoint = computed(() => endpointOf(d.value?.call_type))
-const attempts = computed(() => (Array.isArray(d.value?.attempts) ? d.value!.attempts! : []))
-const payFrom = computed(() => {
-  if (!d.value) return []
-  const out: { label: string; v: number }[] = []
-  if (d.value.paid_by_cash_micros) out.push({ label: '充值余额', v: d.value.paid_by_cash_micros })
-  if (d.value.paid_by_gift_micros) out.push({ label: '赠送余额', v: d.value.paid_by_gift_micros })
-  return out
-})
-
-function attemptText(a: { listing_short_code: string | null; status_code: number | null; error_code?: string | null }, last: boolean) {
-  const who = a.listing_short_code ?? '挂牌'
-  if (last && (a.status_code ?? 0) < 400) return `${who} 成功`
-  return `${who} ${a.status_code ?? a.error_code ?? '失败'}`
+function paymentSources(recharge: number, transfer: number, gift: number) {
+  return [{ label: '充值余额', v: recharge }, { label: '收入转入', v: transfer }, { label: '赠送余额', v: gift }].filter(p => p.v)
 }
+const payFrom = computed(() => d.value ? paymentSources(d.value.paid_by_cash_refundable_micros ?? d.value.paid_by_cash_micros,
+  d.value.paid_by_cash_transferred_micros, d.value.paid_by_gift_micros) : [])
+const returnedTo = computed(() => {
+  const ref = d.value?.refund
+  return ref ? paymentSources(ref.cash_refundable_micros, ref.cash_transferred_micros, ref.gift_micros) : []
+})
 </script>
 
 <template>
   <a-drawer
     :visible="visible"
-    :width="560"
+    width="min(560px, 100vw)"
     title="请求详情"
     :footer="!!d?.can_dispute"
     unmount-on-close
     @cancel="emit('update:visible', false)"
   >
-    <div class="ld__privacy">{{ BODY_RETENTION_NOTE }}请求内容经「路由」中所列卖家接口处理。</div>
-
-    <a-alert v-if="loadError" type="error">
+    <a-alert v-if="waiting" type="info" role="status">正在等待账单入账，页面会自动更新。</a-alert>
+    <a-alert v-else-if="loadError" type="error">
       {{ loadError }}
       <template #action><a-button size="mini" @click="load">重试</a-button></template>
     </a-alert>
     <a-skeleton v-else-if="loading" animation><a-skeleton-line :rows="10" /></a-skeleton>
 
     <template v-else-if="d">
+      <div v-if="d.latest_dispute" class="ld__case">
+        <span>{{ d.latest_dispute.active ? '进行中的争议' : '最近一笔争议' }}</span>
+        <StatusTag kind="dispute" :value="disputeTagValue(d.latest_dispute.status)" />
+        <router-link :to="{ path: '/buy/disputes', query: { id: d.latest_dispute.id } }">查看 {{ d.latest_dispute.dispute_no }}</router-link>
+      </div>
+      <div v-else-if="check" class="ld__case">
+        {{ checkMatches(check, d) ? check.detail : '账单或争议状态有变化，请以当前账单为准。' }}
+      </div>
+      <DeliveryReceipt :detail="d" />
+      <div class="ld__privacy">{{ BODY_RETENTION_NOTE }}</div>
       <section class="ld__sec">
         <div class="ld__title">基本信息</div>
         <a-descriptions :column="1" size="small" :label-style="{ width: '96px' }">
@@ -120,25 +155,6 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
           <a-descriptions-item v-if="d.client_request_id" label="自定义请求 ID"><CopyText :text="d.client_request_id" mono /></a-descriptions-item>
           <a-descriptions-item v-if="d.tag" label="标签">{{ d.tag }}</a-descriptions-item>
           <a-descriptions-item label="耗时 / 首 Token">{{ formatMs(d.duration_ms) }} / {{ formatMs(d.ttft_ms) }}</a-descriptions-item>
-        </a-descriptions>
-      </section>
-
-      <section class="ld__sec">
-        <div class="ld__title">路由</div>
-        <a-descriptions :column="1" size="small" :label-style="{ width: '96px' }">
-          <a-descriptions-item label="模型"><span class="st-num">{{ d.model_code }}</span></a-descriptions-item>
-          <a-descriptions-item label="卖家">
-            <span v-if="d.seller_name" class="ld__seller">{{ d.seller_name }} <SourceTag :source="d.source_tag" :self-operated="d.self_operated" /></span>
-            <span v-else class="ld__muted">未命中挂牌</span>
-          </a-descriptions-item>
-          <a-descriptions-item label="挂牌短码">
-            <CopyText v-if="d.listing_short_code" :text="d.listing_short_code" />
-            <span v-else>—</span>
-          </a-descriptions-item>
-          <a-descriptions-item label="路由方式">{{ d.route_mode === 'pinned' ? '指定挂牌' : '智能路由' }}</a-descriptions-item>
-          <a-descriptions-item v-if="attempts.length > 1" label="尝试链路">
-            <span class="st-num">{{ attempts.map((a, i) => attemptText(a, i === attempts.length - 1)).join(' → ') }}</span>
-          </a-descriptions-item>
         </a-descriptions>
       </section>
 
@@ -198,7 +214,12 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
             </tr>
           </tbody>
         </table>
-        <div v-else class="ld__muted">未计费，费用 <Money :value="d.cost_micros" detail /></div>
+        <div v-else class="ld__muted">{{ d.billing_state.startsWith('charged') ? '原扣费' : '未计费' }} <Money :value="d.cost_micros" detail /></div>
+        <div v-if="d.price_id || d.price_effective_from" class="ld__pay">
+          <span class="ld__k">成交价格</span>
+          <span v-if="d.price_effective_from">{{ formatTime(d.price_effective_from) }} 生效</span>
+          <CopyText v-if="d.price_id" :text="d.price_id" mono />
+        </div>
         <div v-if="cacheSaved > 0" class="ld__pay">
           <span class="ld__k">缓存为你节省</span>
           <Money :value="cacheSaved" detail />
@@ -208,6 +229,10 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
           <span class="ld__k">计费状态</span>
           <StatusTag v-if="billingTag(d.billing_state)" kind="billing" :value="billingTag(d.billing_state)" />
           <span v-else>平台承担</span>
+        </div>
+        <div v-if="returnedTo.length" class="ld__pay">
+          <span class="ld__k">退回账户</span>
+          <span v-for="p in returnedTo" :key="p.label" class="ld__payitem">{{ p.label }} <Money :value="p.v" detail /></span>
         </div>
         <div v-if="payFrom.length" class="ld__pay">
           <span class="ld__k">支付来源</span>
@@ -222,6 +247,7 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
             <a-tooltip v-if="isContentBlocked(d.error_code)" :content="CONTENT_BLOCKED_HINT">
               <a-tag size="small" class="st-tag st-tag--orange">{{ CONTENT_BLOCKED_LABEL }}</a-tag>
             </a-tooltip>
+            <a-tag v-else-if="responseIssue(d)" size="small" class="st-tag st-tag--orange">{{ responseIssue(d) }}</a-tag>
             <a-tag v-else size="small" class="st-tag" :class="d.success ? 'st-tag--green' : 'st-tag--red'">{{ d.success ? '成功' : '失败' }}</a-tag>
             <span class="st-num ld__code">{{ d.status_code ?? '—' }}</span>
           </a-descriptions-item>
@@ -239,7 +265,7 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
 
     <template #footer>
       <div v-if="d?.can_dispute" class="ld__foot">
-        <span class="ld__muted">争议期至 {{ formatTime(d.dispute_deadline, 'MM-DD HH:mm') }}（{{ formatFromNow(d.dispute_deadline) }}截止）</span>
+        <span v-if="d.dispute_deadline" class="ld__muted">争议期至 {{ beijingShort(d.dispute_deadline) }}（北京时间，{{ formatFromNow(d.dispute_deadline) }}截止）</span>
         <a-button type="primary" @click="emit('dispute', d)">发起争议</a-button>
       </div>
     </template>
@@ -251,7 +277,6 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
 .ld__sec { margin-bottom: 20px; }
 .ld__title { font-size: 14px; font-weight: 600; border-left: 3px solid var(--st-primary-fill); padding-left: 10px; margin-bottom: 10px; color: var(--st-text-1); }
 .ld__muted { color: var(--st-text-3); font-size: 12px; }
-.ld__seller { display: inline-flex; gap: 6px; align-items: center; }
 .ld__warn { margin-top: 8px; font-size: 12px; color: var(--st-warning); background: var(--st-warning-light); padding: 6px 10px; border-radius: 4px; }
 .ld__table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ld__table th { text-align: left; font-weight: 600; color: var(--st-text-2); padding: 6px 8px; border-bottom: 1px solid var(--st-table-line); }
@@ -264,5 +289,12 @@ function attemptText(a: { listing_short_code: string | null; status_code: number
 .ld__k { color: var(--st-text-3); width: 64px; }
 .ld__payitem { display: inline-flex; gap: 4px; }
 .ld__code { margin-left: 6px; }
+.ld__case { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; background: var(--st-info-light); color: var(--st-text-2); border-radius: 6px; line-height: 1.6; overflow-wrap: anywhere; }
+.ld__case a { color: var(--st-primary); margin-left: auto; }
 .ld__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@media (max-width: 500px) {
+  .ld__table { font-size: 12px; }
+  .ld__table td, .ld__table th { padding: 6px 3px; overflow-wrap: anywhere; }
+  .ld__foot { flex-wrap: wrap; gap: 6px; }
+}
 </style>

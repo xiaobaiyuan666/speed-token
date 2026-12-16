@@ -36,6 +36,7 @@ import (
 const periodUsedTTL = 5 * time.Second
 
 var (
+	errRateKeySpike  = newErr(httpx.CodeRateLimitExceeded, "该 API Key 因近期消费突增触发临时 RPM 上限，请核对用量或稍后重试")
 	errRateKeyCustom = newErr(httpx.CodeRateLimitExceeded, "超过该 API Key 设置的每分钟请求数上限（RPM），请降低请求频率")
 	errRateKeyTPM    = newErr(httpx.CodeRateLimitExceeded, "超过该 API Key 设置的每分钟 token 上限（TPM），请降低请求频率或稍后重试")
 )
@@ -129,13 +130,21 @@ func (g *Gateway) minuteSlot() (string, int64) {
 	return strconv.FormatInt(sec/60, 10), 60 - sec%60
 }
 
-// keyRPM 返回单 Key 生效的每分钟请求上限与超限时的错误：平台默认与 Key 自定义取更小。
+// keyRPM 返回单 Key 生效的每分钟请求上限与超限时的错误：平台、用户和临时上限取最小正值。
 func (g *Gateway) keyRPM(ctx context.Context, c *caller) (int64, *apiErr) {
 	limit := g.setInt(ctx, "gateway_key_rpm", defaultKeyRPM)
+	reason := errRateKey
 	if c.RPMLimit != nil && *c.RPMLimit > 0 && (limit <= 0 || int64(*c.RPMLimit) < limit) {
-		return int64(*c.RPMLimit), errRateKeyCustom
+		limit, reason = int64(*c.RPMLimit), errRateKeyCustom
 	}
-	return limit, errRateKey
+	if c.SpikeRPM > 0 {
+		// 管理员可提前关掉或收紧限速。已生效的一小时内，即使调高阈值也不放宽原临时上限。
+		cap := min(c.SpikeRPM, g.setInt(ctx, "key_spike_rpm", c.SpikeRPM))
+		if cap > 0 && (limit <= 0 || cap < limit) {
+			return cap, errRateKeySpike
+		}
+	}
+	return limit, reason
 }
 
 // setRetryAfter 写 Retry-After（到下一分钟的秒数），writeErr 看到已有值就不再写默认的 1。

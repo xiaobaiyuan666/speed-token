@@ -93,13 +93,23 @@ export function showWorkbenchSwitch(acc: SellState | null | undefined, path: str
   return !neverSold(acc) || inSellPath(path)
 }
 
-/**
- * 模型列表（原交易大厅）、模型详情「我要卖」、头像菜单「开通卖家中心」、游客页脚「成为卖家」的去向：已开通卖出进上架资产（带上模型 `?model=`），
- * 未开通（含已冻结）进卖家中心 /sell 的开通引导或卖家概览。未登录由调用方先跳登录。
- */
-export function sellEntry(canSell: boolean, model?: string): RouteLocationRaw {
-  if (!canSell) return { path: WORKSPACE_HOME.seller }
-  return model ? { path: '/sell/new', query: { model } } : { path: '/sell/new' }
+/** 指定模型的卖出入口在开通前后保留目标。没有指定模型时让卖家自主选择接入方式。 */
+export function sellEntry(canSell: boolean, model?: string, trial?: string): RouteLocationRaw {
+  if (!model) return { path: WORKSPACE_HOME.seller, query: { entry: 'choose' } }
+  const query = trial ? { model, trial } : { model }
+  if (!canSell) return { path: WORKSPACE_HOME.seller, query: { entry: 'single', ...query } }
+  return { path: '/sell/new', query }
+}
+
+/** 只允许恢复这两条上架路径，不从查询参数接收跳转地址。 */
+export function resumeSellEntry(query: { entry?: unknown; model?: unknown; trial?: unknown }): RouteLocationRaw | null {
+  const trial = typeof query.trial === 'string' ? query.trial : undefined
+  const model = typeof query.model === 'string' ? query.model.trim() : ''
+  if (query.entry === 'platform') return trial && model
+    ? { path: '/sell/platforms/import', query: { model, trial } }
+    : { path: '/sell/platforms/import' }
+  if (query.entry !== 'single') return null
+  return model ? sellEntry(true, model, trial) : { path: '/sell/new' }
 }
 
 export const useWorkbenchStore = defineStore('workbench', () => {

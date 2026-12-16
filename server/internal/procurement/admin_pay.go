@@ -56,14 +56,39 @@ func (s *Service) handlePayments(w http.ResponseWriter, r *http.Request) error {
 		}
 		add("x.po_id = ?", id)
 	}
-	where := strings.Join(conds, " AND ")
 	ctx := r.Context()
+	th := settingInt(ctx, s.d.Settings, "po_review_threshold", 50_000_000_000)
+	switch q.Get("todo") {
+	case "":
+	case "payment", "topup":
+		st, err := staffOf(r)
+		if err != nil {
+			return err
+		}
+		if st.Role != enum.RoleSuper && st.Role != enum.RoleFinance {
+			conds = append(conds, "false")
+		}
+		if q.Get("todo") == "payment" {
+			add("x.status = ?", enum.POPayPendingReview)
+			add("x.registered_by IS DISTINCT FROM ?", st.ID)
+		} else {
+			// 普通分批预付也处于计划中。筛选放在分页前，避免漏掉后面几页的追加申请。
+			add("x.status = ? AND x.requested_by IS NOT NULL AND x.approved_at IS NULL", enum.POPayPlanned)
+			add("x.requested_by <> ?", st.ID)
+			if st.Role != enum.RoleSuper {
+				add("p.prepay_total + x.amount <= ? AND p.related_hit IS NULL", th)
+			}
+		}
+	default:
+		return httpx.BadParam("todo 取 payment、topup")
+	}
+	from := " FROM po_payments x JOIN purchase_orders p ON p.id = x.po_id WHERE " + strings.Join(conds, " AND ")
 	var total int64
-	if err := s.d.DB.QueryRow(ctx, `SELECT count(*) FROM po_payments x WHERE `+where, args...).Scan(&total); err != nil {
+	if err := s.d.DB.QueryRow(ctx, `SELECT count(*)`+from, args...).Scan(&total); err != nil {
 		return err
 	}
 	args = append(args, pg.PageSize, pg.Offset())
-	rows, err := s.d.DB.Query(ctx, `SELECT `+prefixed(payCols, "x.")+`, p.po_no FROM po_payments x JOIN purchase_orders p ON p.id = x.po_id WHERE `+where+
+	rows, err := s.d.DB.Query(ctx, `SELECT `+prefixed(payCols, "x.")+`, p.po_no, p.prepay_total, p.related_hit IS NOT NULL`+from+
 		fmt.Sprintf(` ORDER BY x.status, COALESCE(x.due_at, x.created_at) DESC, x.id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		return err
@@ -72,12 +97,17 @@ func (s *Service) handlePayments(w http.ResponseWriter, r *http.Request) error {
 	out := []PaymentDTO{}
 	for rows.Next() {
 		var no string
-		x, err := scanPayment(scanFunc(func(dest ...any) error { return rows.Scan(append(dest, &no)...) }))
+		var prepay int64
+		var related bool
+		x, err := scanPayment(scanFunc(func(dest ...any) error { return rows.Scan(append(dest, &no, &prepay, &related)...) }))
 		if err != nil {
 			return err
 		}
 		o := paymentDTO(x, true)
 		o.PONo = no
+		if o.TopUpPending {
+			o.PrepayTotal, o.TopUpRelated, o.TopUpSuper = &prepay, related, related || prepay+x.Amount > th
+		}
 		out = append(out, o)
 	}
 	if err := rows.Err(); err != nil {
@@ -208,6 +238,9 @@ func (s *Service) handleTopUpApprove(w http.ResponseWriter, r *http.Request) err
 			}
 		}
 		if !req.Approve {
+			if strings.TrimSpace(req.Note) == "" {
+				return httpx.BadRequest("驳回请写原因")
+			}
 			if _, err := tx.Exec(ctx, `UPDATE po_payments SET status = $2, fail_reason = $3 WHERE id = $1`, x.ID, enum.POPayCanceled, nullIfEmpty(req.Note)); err != nil {
 				return err
 			}
@@ -273,7 +306,11 @@ func (s *Service) approveTopUp(ctx context.Context, tx pgx.Tx, p *PO, x *Payment
 		return err
 	}
 	p.PrepayTotal += x.Amount
-	if err := event(ctx, tx, p.ID, 0, 0, "top_up_approved", enum.ActorStaff, st.ID, paymentLabel(x)); err != nil {
+	label := paymentLabel(x)
+	if !oneStep && strings.TrimSpace(note) != "" {
+		label += "：" + note
+	}
+	if err := event(ctx, tx, p.ID, 0, 0, "top_up_approved", enum.ActorStaff, st.ID, label); err != nil {
 		return err
 	}
 	return s.topUpDeposit(ctx, tx, p, now)

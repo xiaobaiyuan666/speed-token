@@ -12,6 +12,7 @@ const props = withDefaults(
     tip?: string
     approveText?: string
     rejectText?: string
+    requiredNoteLength?: number
     submit: (approve: boolean, note: string) => Promise<unknown>
     /** 打开时预填的意见（系统预检 / 核对清单全部通过时的建议意见） */
     defaultNote?: string
@@ -37,7 +38,12 @@ watch(
 )
 
 async function onOk() {
+  if (loading.value) return false
   const t = note.value.trim()
+  if (approve.value && props.requiredNoteLength && [...t].length < props.requiredNoteLength) {
+    error.value = `请写明继续采购的理由，至少 ${props.requiredNoteLength} 个字`
+    return false
+  }
   if (!approve.value && !t) {
     error.value = `${props.rejectText}请写明原因`
     return false
@@ -59,13 +65,13 @@ async function onOk() {
   <a-modal :mask-closable="false"
     :visible="visible"
     :title="title"
-    :width="560"
+    width="min(560px, 100vw)"
     :ok-text="approve ? approveText : rejectText"
     :ok-loading="loading"
     :ok-button-props="approve ? undefined : { status: 'danger' }"
     :on-before-ok="onOk"
     unmount-on-close
-    @cancel="emit('update:visible', false)"
+    @cancel="!loading && emit('update:visible', false)"
   >
     <a-alert v-if="tip" class="dm-tip">{{ tip }}</a-alert>
     <slot />
@@ -76,7 +82,7 @@ async function onOk() {
           <a-radio :value="false">{{ rejectText }}</a-radio>
         </a-radio-group>
       </a-form-item>
-      <a-form-item :label="approve ? '意见（选填）' : '原因'" :required="!approve" :validate-status="error ? 'error' : undefined" :help="error || undefined">
+      <a-form-item :label="approve ? requiredNoteLength ? '审批意见' : '意见（选填）' : '原因'" :required="!approve || !!requiredNoteLength" :validate-status="error ? 'error' : undefined" :help="error || undefined">
         <a-textarea v-model="note" :max-length="500" show-word-limit :auto-size="{ minRows: 3, maxRows: 6 }" @input="error = ''" />
       </a-form-item>
     </a-form>

@@ -563,6 +563,10 @@ func (fe *fakeEngine) serveChat(w http.ResponseWriter, model string, body map[st
 	w.Header().Set("Content-Type", "text/event-stream")
 	fl := w.(http.Flusher)
 	send := func(s string) { fmt.Fprintf(w, "data: %s\n\n", s); fl.Flush() }
+	if beh == "empty-stream" {
+		fmt.Fprint(w, ": keepalive\n\n")
+		return
+	}
 	if beh == "firsterr" {
 		send(`{"error":{"message":"litellm.APIError: SECRET-INTERNAL-DETAIL","type":"api_error","code":"500"}}`)
 		return
@@ -577,7 +581,20 @@ func (fe *fakeEngine) serveChat(w http.ResponseWriter, model string, body map[st
 			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": p, "provider_specific_fields": nil}}}})
 		send(string(b))
 	}
+	if beh == "early-eof" {
+		return
+	}
+	if beh == "choice-eof" {
+		send(`{"choices":[{"index":1,"delta":{"content":"unfinished"}}]}`)
+	}
 	send(`{"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+	if beh == "usage-eof" {
+		send(`{"choices":[{"index":0,"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":6,"completion_tokens":11,"total_tokens":17}}`)
+		return
+	}
+	if beh == "choice-eof" || beh == "reason-only" {
+		return
+	}
 	var so struct {
 		IncludeUsage bool `json:"include_usage"`
 	}
@@ -617,6 +634,9 @@ func (fe *fakeEngine) serveMessages(w http.ResponseWriter, model string, stream 
 		}
 		b, _ := json.Marshal(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": p}})
 		ev("content_block_delta", string(b))
+	}
+	if beh == "early-eof" {
+		return
 	}
 	ev("content_block_stop", `{"type":"content_block_stop","index":0}`)
 	ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":%d}}`, 20*mult))

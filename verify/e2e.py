@@ -3,6 +3,7 @@
 
   python3 verify/e2e.py up       构建服务，执行迁移和开发种子，申请验真密钥并启动进程
   python3 verify/e2e.py run      执行全部步骤，也可用 run k l m 等命令选取步骤
+  python3 verify/e2e.py compare  单独演示两家卖家同题比价，重复执行只核对已入账的请求
   python3 verify/e2e.py down     停止本脚本启动的进程
   python3 verify/e2e.py all      依次启动、测试和停止
 
@@ -39,6 +40,7 @@ API = os.environ.get("E2E_API", "http://127.0.0.1:18080")
 ENGINE = "http://127.0.0.1:14000"
 MOCK = "http://127.0.0.1:19100"
 MOCK_IN_DOCKER = "http://mockupstream:9100/v1"
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME") or "speedtoken"
 VERIFY_KEY_FILE = os.path.join(RUN_DIR, "verify_internal_key")
 VERIFY_USER = "st_verify_internal"
 PROCS = ["api", "worker", "probe"]
@@ -205,6 +207,26 @@ def stop_proc(name):
     os.remove(pf)
 
 
+def wait_engine(timeout=120):
+    """开发容器启动后端口可能已开放，引擎仍在加载。只重试只读的就绪检查。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with urllib.request.urlopen(ENGINE + "/health/liveliness", timeout=3) as response:
+                if response.status == 200:
+                    return
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code < 500:
+                raise
+        except OSError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SystemExit("本地 LiteLLM 启动超时，请检查 litellm 和 litellm-db 容器日志")
+        time.sleep(min(2, remaining))
+
+
 def up(skip_tests=True):
     os.makedirs(LOG_DIR, exist_ok=True)
     os.makedirs(RUN_DIR, exist_ok=True)
@@ -215,6 +237,7 @@ def up(skip_tests=True):
         sh(["go", "test", "./..."], timeout=1800)
     sh([BIN, "migrate"])
     sh([BIN, "seed"])
+    wait_engine()
     vkey = ensure_verify_key()
     for name in PROCS:
         start_proc(name, vkey)
@@ -911,7 +934,7 @@ def bal(w):
 
 def recharge(c, amount_micros, channel="wechat"):
     o = c.post("/api/console/wallet/recharge-orders", {"amount_micros": amount_micros, "channel": channel})
-    check(o.get("pay_url"), f"no pay_url: {o}")
+    check(o.get("pay_url") == "/api/dev/mockpay/" + o["order_no"], "开发环境只允许本机 mockpay")
     st, page = c.req("GET", o["pay_url"], raw=True)
     check(st == 200, f"mockpay page {st}: {str(page)[:300]}")
     no = o["order_no"]
@@ -2902,7 +2925,7 @@ def step_g():
 MOCK_TLS_IN_DOCKER = "https://mockupstream:9443/v1"   # 假上游的 TLS 监听（证书由开发 CA 签发；反代模式只连 https 上游）
 DEVPROXY_LOG = "http://127.0.0.1:13130/_log"          # tools/devproxy 记录每次连接的协议、目标、账号是否正确与结果
 DEV_PROXY_USER, DEV_PROXY_PASS = "dev", "devpass"     # 开发假代理的测试账号（deploy/docker-compose.yml）
-EGRESS_CONTAINER = "speedtoken-egress-1"
+EGRESS_CONTAINER = f"{COMPOSE_PROJECT}-egress-1"
 
 
 def devproxy_log():
@@ -7758,7 +7781,7 @@ def step_r():
 
 CS_MARKER = "ST-MODERATION-HIT"      # 开发词库与假护栏都命中（moderation.MarkerHit；devseed 把它规范化后放进词库）
 CS_GUARD_MARKER = "ST-GUARD-HIT"     # 只有假护栏命中、词库里没有（moderation.MarkerGuardHit）：区分两层
-CS_DOCKER_LOGS = ("speedtoken-litellm-1", "speedtoken-egress-1")   # 1a-26：引擎与出站代理的容器日志
+CS_DOCKER_LOGS = (f"{COMPOSE_PROJECT}-litellm-1", EGRESS_CONTAINER)
 
 
 def s_hit_row(rid):
@@ -7802,7 +7825,10 @@ def s_scan_stream(cmd, needles, what):
 
 
 # 本机 pg_dump 连不上或权限不够时（引擎库那条连接是只读账号），退回到 compose 容器里用库主账号导出
-CS_DB_CONTAINERS = {"ST_DB_URL": ("speedtoken-biz-db-1", "speedtoken", "speedtoken"), "ST_ENGINE_SPENDLOG_DSN": ("speedtoken-litellm-db-1", "litellm", "litellm")}
+CS_DB_CONTAINERS = {
+    "ST_DB_URL": (f"{COMPOSE_PROJECT}-biz-db-1", "speedtoken", "speedtoken"),
+    "ST_ENGINE_SPENDLOG_DSN": (f"{COMPOSE_PROJECT}-litellm-db-1", "litellm", "litellm"),
+}
 
 
 def s_pg_dump(url_env, needles):
@@ -8570,6 +8596,153 @@ def step_t():
     return out
 
 
+# 独立于 a～t 的双供应商演示。只走产品接口写入，账务用只读 SQL 交叉检查。
+COMPARE_PROMPT = "请用两句话说明，为什么同一个模型会有不同报价？"
+COMPARE_OFFERS = (
+    ("云帆模型服务", GPT_PRICE),
+    ("远山推理服务", {"price_in_micros_per_m": 12_000_000, "price_out_micros_per_m": 38_000_000}),
+)
+
+
+def compare_preflight():
+    check(ENV.get("ST_ENV") == "dev" and os.environ.get("ST_ENV", "dev") == "dev", "比价演示只允许 ST_ENV=dev")
+    for name, scheme in (("E2E_API", "http"), ("ST_DB_URL", "postgres"), ("ST_REDIS_URL", "redis"),
+                         ("ST_ENGINE_BASE_URL", "http"), ("ST_ENGINE_SPENDLOG_DSN", "postgres"),
+                         ("ST_EGRESS_UPSTREAM_PROXY", "http")):
+        url = API if name == "E2E_API" else ENV.get(name, "")
+        u = urllib.parse.urlsplit(url)
+        check(u.scheme == scheme and u.hostname in ("localhost", "127.0.0.1", "::1")
+              and u.query in ("", "sslmode=disable") and os.environ.get(name, url) == url,
+              f"{name} 必须使用本地开发配置")
+    check(all(e.get("ST_MODERATION_PROVIDER", "") in ("", "fake") for e in (os.environ, ENV)),
+          "本地演示仅使用模拟内容检查")
+
+
+def compare_user(slot, nickname):
+    # 各角色有独立的开发测试号，重跑时保留同一身份及账单。号码冲突时不接管其他用户。
+    phone = f"1990000{slot:04d}"
+    existing = pg1("SELECT id, nickname FROM users WHERE phone = %s", phone)
+    if existing:
+        check(existing[1] == nickname, f"{nickname} 的演示号码已被占用，请使用独立新库")
+        user = o_login(phone, f"compare-{slot}")
+        user.uid = user.get("/api/console/me")["id"]
+        check(db_id(user.uid) == int(existing[0]), "本地 API 与演示库的账号不一致")
+        user.phone = phone
+    else:
+        user = register(phone)
+        user.patch("/api/console/account", {"nickname": nickname})
+    return user
+
+
+def compare_listing(seller, adm, name, price):
+    if not seller.get("/api/console/account/kyc").get("can_sell"):
+        if "agreements" not in CTX:
+            CTX["agreements"] = seller.get("/api/agreements/current")
+        open_seller(seller, adm)
+    offers = my_listings(seller)
+    if not offers:
+        quick_list(seller, "openai", [{"model_code": "gpt-4o", "upstream_model": "mock-gpt-4o", **price}], name)
+        offers = my_listings(seller)
+    check(len(offers) == 1 and offers[0]["model_code"] == "gpt-4o", f"{name} 应有唯一的 gpt-4o 挂牌")
+    offer = offers[0]
+    check(offer["status"] in ("verifying", "pending_review", "listed"), f"{name} 的挂牌状态为 {offer['status']}，不重复上架")
+    target = pg1("SELECT a.base_url, l.upstream_model FROM assets a JOIN listings l ON l.asset_id = a.id "
+                 "WHERE l.id = %s AND l.seller_id = %s AND a.pending_base_url IS NULL", db_id(offer["id"]), db_id(seller.uid))
+    check(target == [MOCK_IN_DOCKER, "mock-gpt-4o"], f"{name} 的挂牌未指向模拟上游")
+    if offer["status"] != "listed":
+        listed, _ = wait_listings_listed(seller, adm, [offer["id"]], name)
+        offer = listed[0]
+    quote = wait_until(lambda: next((q for q in j_quotes("gpt-4o") if q["short_code"] == offer["short_code"]), None),
+                       timeout=90, interval=2, what=f"{name} 出现在市场报价")
+    check(quote["seller_name"] == name and all(quote[k] == v for k, v in price.items()), f"{name} 的市场报价与预期不同")
+    return offer
+
+
+def compare_receipt(buyer, ref):
+    # ref 是用户追踪号，不具备网关幂等语义。所有已扣费明细与卖家分账必须一一对应。
+    rows = pg("""
+        SELECT COALESCE(u.base_request_id, u.litellm_call_id), u.listing_id, u.seller_id, u.buyer_cost,
+               u.platform_fee, u.seller_income, u.fee_rate_ppm, e.seller_id, e.gross_amount, e.platform_fee, e.seller_income
+          FROM usage_records u
+          LEFT JOIN settlement_entries e ON e.usage_record_id = u.id AND e.reverses_entry_id IS NULL
+         WHERE u.user_id = %s AND u.client_request_id = %s AND u.usage_tag = 'playground' AND u.billing_state = 1
+    """, db_id(buyer.uid), ref)
+    check(len(rows) <= 1, f"{ref} 出现重复扣款或分账")
+    return rows[0] if rows else None
+
+
+def compare_call(buyer, offer, ref):
+    receipt = compare_receipt(buyer, ref)
+    if receipt:
+        return receipt
+    # 发出请求后即使断网或进程退出，下一次也先查账，不能盲目重发。
+    pending = os.path.join(RUN_DIR, ref + ".pending")
+    if os.path.exists(pending):
+        return wait_until(lambda: compare_receipt(buyer, ref), timeout=60, what=f"{ref} 上次请求的结果未确认，未重复调用")
+    with open(pending, "x") as f:
+        f.write(offer["short_code"])
+    code, raw = buyer.req("POST", "/api/console/playground/chat", {
+        "model": "gpt-4o@" + offer["short_code"], "messages": [{"role": "user", "content": COMPARE_PROMPT}],
+        "max_tokens": 64, "ref": ref,
+    }, headers={"Accept": "text/event-stream"}, raw=True, timeout=120)
+    events = sse_events(raw)
+    check(code == 200 and events and events[-1][0] == "done" and any(e == "delta" for e, _ in events),
+          f"{ref} 在线体验未成功，HTTP {code}，请检查本地服务与引擎")
+    receipt = wait_until(lambda: compare_receipt(buyer, ref), timeout=90, what=f"{ref} 入账")
+    check(events[-1][1]["request_id"] == receipt[0], "返回的请求 ID 与账单不同")
+    os.remove(pending)
+    return receipt
+
+
+def compare_bill(buyer, seller, offer, name, price):
+    ref = "pg-compare-" + seller.uid
+    row = compare_call(buyer, offer, ref)
+    rid, listing, owner, gross, fee, income, ppm, *entry = row
+    bill = buyer.get("/api/console/buy/logs/" + urllib.parse.quote(rid, safe=""))
+    check(bill["request_id"] == rid and bill["model_code"] == "gpt-4o" and bill["listing_id"] == offer["id"]
+          and bill["seller_id"] == seller.uid and int(listing) == db_id(offer["id"]) and int(owner) == db_id(seller.uid),
+          f"{name} 请求未命中指定挂牌")
+    usage = {"in": bill["input_tokens"], "out": bill["output_tokens"], "cr": bill["cache_read_tokens"], "cw": bill["cache_write_tokens"]}
+    check(usage == {"in": 7, "out": 20, "cr": 0, "cw": 0}, f"{name} 模拟用量异常 {usage}")
+    cost = cost_of(usage, price)
+    service = half_up_div(cost * int(ppm), 1_000_000)
+    check(bill["cost_micros"] == bill["paid_by_cash_micros"] == int(gross) == cost
+          and int(fee) == service and int(income) == cost - service
+          and entry == [owner, gross, fee, income], f"{name} 买家实付、卖家收入和平台服务费不一致")
+    print(f"{name}  gpt-4o@{offer['short_code']}  {rid}  实付 ¥{cost/1e6:.6f}  应结 ¥{int(income)/1e6:.6f}  服务费 ¥{service/1e6:.6f}")
+    return {"seller": name, "short_code": offer["short_code"], "request_id": rid, "usage": usage, "price": price,
+            "buyer_cost_micros": cost, "seller_income_micros": int(income), "platform_fee_micros": service}
+
+
+def compare():
+    import fcntl
+    compare_preflight()
+    os.makedirs(RUN_DIR, exist_ok=True)
+    os.makedirs(LOG_DIR, exist_ok=True)
+    with open(os.path.join(RUN_DIR, "compare.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        adm = admin_login()
+        buyer = compare_user(1, "比价演示买家")
+        if not pg1("SELECT 1 FROM recharge_orders WHERE user_id = %s", db_id(buyer.uid)):
+            recharge(buyer, 100_000_000)
+        wait_until(lambda: buyer.get("/api/console/me").get("engine_ready"), timeout=90, what="买家引擎同步")
+        if not buyer.get("/api/console/playground/key").get("key"):
+            buyer.post("/api/console/playground/key", {"disclosure_ack": True})
+        ensure_baseline(adm, "gpt-4o", "chatcmpl-")
+        print(f"买家 {buyer.phone}   同题比价 · {COMPARE_PROMPT}", flush=True)
+        bills = []
+        for slot, (name, price) in enumerate(COMPARE_OFFERS, 2):
+            seller = compare_user(slot, name)
+            print(f"准备 {name} {seller.phone} 的模拟报价…", flush=True)
+            offer = compare_listing(seller, adm, name, price)
+            bills.append(compare_bill(buyer, seller, offer, name, price))
+        diff = bills[0]["buyer_cost_micros"] - bills[1]["buyer_cost_micros"]
+        check(bills[0]["request_id"] != bills[1]["request_id"] and diff == 26, "两条线路应各有一笔请求，相差 26 微元")
+        with open(os.path.join(LOG_DIR, "compare-result.json"), "w", encoding="utf-8") as f:
+            json.dump({"prompt": COMPARE_PROMPT, "bills": bills, "difference_micros": diff}, f, ensure_ascii=False, indent=2)
+        print(f"PASS 同题比价与对账 · 远山少付 ¥{diff/1e6:.6f} · server/var/log/compare-result.json")
+
+
 STEPS = [step_a, step_b, step_c, step_d, step_e, step_f, step_g, step_h, step_i, step_j, step_k, step_l, step_m, step_n, step_o, step_p, step_q, step_r, step_s, step_t]
 
 
@@ -8610,6 +8783,8 @@ if __name__ == "__main__":
         up(skip_tests="--test" not in sys.argv)
     elif cmd == "down":
         down()
+    elif cmd == "compare":
+        compare()
     elif cmd == "run":
         sys.exit(0 if run(sys.argv[2:] or None) else 1)
     elif cmd == "all":

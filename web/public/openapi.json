@@ -49,6 +49,9 @@
           },
           {
             "$ref": "#/components/parameters/X-ST-Fallback"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Expected-Price"
           }
         ],
         "requestBody": {
@@ -70,6 +73,9 @@
               },
               "X-ST-Listing": {
                 "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Price-Id": {
+                "$ref": "#/components/headers/X-ST-Price-Id"
               },
               "X-ST-Source": {
                 "$ref": "#/components/headers/X-ST-Source"
@@ -145,6 +151,16 @@
           },
           "404": {
             "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "指定价格版本已失效或与当前挂牌不符（quote_changed）。未转发、未扣费，请核对现价后再试。",
             "content": {
               "application/json": {
                 "schema": {
@@ -229,6 +245,9 @@
           },
           {
             "$ref": "#/components/parameters/anthropic-version"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Expected-Price"
           }
         ],
         "requestBody": {
@@ -250,6 +269,9 @@
               },
               "X-ST-Listing": {
                 "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Price-Id": {
+                "$ref": "#/components/headers/X-ST-Price-Id"
               },
               "X-ST-Source": {
                 "$ref": "#/components/headers/X-ST-Source"
@@ -325,6 +347,16 @@
           },
           "404": {
             "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnthropic"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "指定价格版本已失效或与当前挂牌不符（quote_changed）。未转发、未扣费，请核对现价后再试。",
             "content": {
               "application/json": {
                 "schema": {
@@ -524,6 +556,9 @@
           },
           {
             "$ref": "#/components/parameters/X-ST-Fallback"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Expected-Price"
           }
         ],
         "requestBody": {
@@ -545,6 +580,9 @@
               },
               "X-ST-Listing": {
                 "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Price-Id": {
+                "$ref": "#/components/headers/X-ST-Price-Id"
               },
               "X-ST-Source": {
                 "$ref": "#/components/headers/X-ST-Source"
@@ -628,6 +666,16 @@
               }
             }
           },
+          "409": {
+            "description": "指定价格版本已失效或与当前挂牌不符（quote_changed）。未转发、未扣费，请核对现价后再试。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
           "413": {
             "description": "请求体过大（request_too_large）",
             "content": {
@@ -698,6 +746,9 @@
           },
           {
             "$ref": "#/components/parameters/X-ST-Fallback"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Expected-Price"
           }
         ],
         "requestBody": {
@@ -719,6 +770,9 @@
               },
               "X-ST-Listing": {
                 "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Price-Id": {
+                "$ref": "#/components/headers/X-ST-Price-Id"
               },
               "X-ST-Source": {
                 "$ref": "#/components/headers/X-ST-Source"
@@ -788,6 +842,16 @@
           },
           "404": {
             "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "指定价格版本已失效或与当前挂牌不符（quote_changed）。未转发、未扣费，请核对现价后再试。",
             "content": {
               "application/json": {
                 "schema": {
@@ -866,6 +930,9 @@
           },
           {
             "$ref": "#/components/parameters/X-ST-Fallback"
+          },
+          {
+            "$ref": "#/components/parameters/X-ST-Expected-Price"
           }
         ],
         "requestBody": {
@@ -887,6 +954,9 @@
               },
               "X-ST-Listing": {
                 "$ref": "#/components/headers/X-ST-Listing"
+              },
+              "X-ST-Price-Id": {
+                "$ref": "#/components/headers/X-ST-Price-Id"
               },
               "X-ST-Source": {
                 "$ref": "#/components/headers/X-ST-Source"
@@ -956,6 +1026,16 @@
           },
           "404": {
             "description": "模型或挂牌不存在（model_not_found / not_found）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOpenAI"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "指定价格版本已失效或与当前挂牌不符（quote_changed）。未转发、未扣费，请核对现价后再试。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1389,6 +1469,14 @@
         },
         "description": "「模型名@短码」指定的挂牌失败时改走默认选路一次"
       },
+      "X-ST-Expected-Price": {
+        "name": "X-ST-Expected-Price",
+        "in": "header",
+        "schema": {
+          "type": "string"
+        },
+        "description": "指定挂牌时核对报价表的 price_id 或上次响应的 X-ST-Price-Id。不能与自动换线同时使用。"
+      },
       "anthropic-version": {
         "name": "anthropic-version",
         "in": "header",
@@ -1413,6 +1501,12 @@
           "type": "string"
         },
         "description": "实际服务的挂牌短码"
+      },
+      "X-ST-Price-Id": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "本次命中挂牌在请求开始时的价格版本。"
       },
       "X-ST-Source": {
         "schema": {

@@ -107,7 +107,7 @@ func poHoldExhausted(ctx context.Context, q db.Querier, l *Listing) (bool, error
 	}
 	before := stateSnap{Status: enum.ListingStatus(l.Status), PauseReason: l.PauseReason, Note: l.PauseNote}
 	reason, note := enum.PausePOExhausted, "采购单预付已用完，续付后自动恢复"
-	if _, err := q.Exec(ctx, `UPDATE listings SET pause_reason = $2, pause_note = $3, paused_by = $4 WHERE id = $1`, l.ID, reason, note, enum.PausedBySystem); err != nil {
+	if err := takeOverSystemPause(ctx, q, l.ID, reason, &note); err != nil {
 		return false, err
 	}
 	if err := audit.Write(ctx, q, audit.Entry{ActorType: enum.ActorSystem, Action: "listing.po_hold", ObjectType: "listing", ObjectID: ids.Format(ids.Listing, l.ID),

@@ -89,6 +89,13 @@ func SMSConfig(c chancfg.Config, e Env) (alisms.Config, error) {
 	if err != nil {
 		return cfg, labelErr(chancfg.SMS, err)
 	}
+	for _, key := range []string{"notice_balance", "notice_quota", "notice_statement"} {
+		if t := c.Get(key); t != "" {
+			if err := cfg.CheckNoticeTemplate(t); err != nil {
+				return cfg, err
+			}
+		}
+	}
 	cfg.Logger = e.log()
 	return cfg, nil
 }

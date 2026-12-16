@@ -21,6 +21,7 @@ import (
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/risk/riskcore"
 	"speedtoken/server/internal/settlement"
 )
 
@@ -108,9 +109,9 @@ func eventViewCond(view string) (string, error) {
 	case "", "all":
 		return "", nil
 	case "review":
-		return `status = 1 AND action IN (3, 4, 5)`, nil
+		return `status = 1 AND (action IN (3, 4, 5) OR ` + riskcore.StreamReviewSQL + `)`, nil
 	case "alert":
-		return `status = 1 AND action IN (1, 2)`, nil
+		return `status = 1 AND action IN (1, 2) AND NOT ` + riskcore.StreamReviewSQL, nil
 	}
 	return "", httpx.BadParam("view 取 review、alert 或 all")
 }

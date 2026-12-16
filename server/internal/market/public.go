@@ -31,9 +31,10 @@ const PrivacyNoticeRelay = "relay_privacy"
 
 // 质量档位（近 1 小时窗口，降权系数：成功率 ≥ 95% 正常，80%–95% 降权，< 80% 兜底层；route_tier = 2 即兜底层）。
 const (
-	TierNormal   = "normal"
-	TierDegraded = "degraded"
-	TierFallback = "fallback"
+	TierNormal       = "normal"
+	TierDegraded     = "degraded"
+	TierFallback     = "fallback"
+	normalSuccessPPM = 950_000
 )
 
 // QualityTier 按近 1 小时成功率与路由层级给出质量档位；样本不足时只看路由层级。
@@ -45,7 +46,7 @@ func QualityTier(routeTier int16, success1h *int32, sample1h int32, minSamples i
 		switch {
 		case *success1h < 800_000:
 			return TierFallback
-		case *success1h < 950_000:
+		case *success1h < normalSuccessPPM:
 			return TierDegraded
 		}
 	}
@@ -88,6 +89,7 @@ type TickerRow struct {
 	RefPriceInMicrosPerM  int64       `json:"ref_price_in_micros_per_m"`
 	RefPriceOutMicrosPerM int64       `json:"ref_price_out_micros_per_m"`
 	ListingCount          int32       `json:"listing_count"`
+	SellerCount           *int32      `json:"seller_count,omitempty"` // 同一卖家多条在售报价只算一家。汇总与实时挂牌不同步时省略。
 	OfficialCount         int32       `json:"official_count"`
 	RelayCount            int32       `json:"relay_count"`
 	SuccessRate24hPPM     *int32      `json:"success_rate_24h_ppm"`
@@ -168,20 +170,26 @@ func LoadTicker(ctx context.Context, q db.Querier, now time.Time, minSamples int
 		SELECT mc.model_code, mc.display_name, mc.vendor, mc.origin, s.min_price_in, s.min_price_out, l.short_code,
 		       mc.ref_price_in, mc.ref_price_out, s.listing_count, s.official_count,
 		       s.success_rate_24h_ppm, s.ttft_p50_24h_ms, s.volume_24h_tokens, s.sample_n_24h, s.computed_at, mc.context_length,
-		       EXISTS (SELECT 1 FROM listings sl JOIN seller_profiles ssp ON ssp.user_id = sl.seller_id
-		                WHERE sl.model_code = mc.model_code AND sl.status = $2 AND ssp.is_self_operated), mc.kind,
+		       supply.has_self, mc.kind,
 		       EXISTS (SELECT 1 FROM listings rl JOIN assets ra ON ra.id = rl.asset_id
 		                WHERE rl.model_code = mc.model_code AND rl.status = $2 AND rl.protocol = $4
 		                  AND (COALESCE(ra.responses_native, false) OR rl.cap_responses = 2 OR EXISTS (SELECT 1 FROM official_endpoints oe
 		                       WHERE oe.id = ra.endpoint_id AND ra.source_tag = $5 AND lower(oe.vendor) = 'openai'))),
 		       mc.ref_currency, mc.ref_fx_rate::text, mc.ref_source, to_char(mc.ref_date, 'YYYY-MM-DD'), mc.filing_no,
-		       mc.ref_price_cache_read, cp.cache_read, s.out_tps_24h_milli, s.tput_n_24h
+		       mc.ref_price_cache_read, cp.cache_read, s.out_tps_24h_milli, s.tput_n_24h,
+               CASE WHEN supply.listings = s.listing_count THEN supply.sellers END
 		  FROM market_model_stats s
 		  JOIN models_catalog mc ON mc.model_code = s.model_code
 		  LEFT JOIN listings l ON l.id = s.min_price_listing_id
+          CROSS JOIN LATERAL (
+            SELECT count(*) AS listings, count(DISTINCT sl.seller_id)::int AS sellers, COALESCE(bool_or(sp.is_self_operated), false) AS has_self
+              FROM listings sl LEFT JOIN seller_profiles sp ON sp.user_id = sl.seller_id
+             WHERE sl.model_code = s.model_code AND sl.status = $2
+          ) supply
 		  LEFT JOIN LATERAL (
 		    SELECT CASE WHEN lp.cache_supported THEN lp.price_cache_read END cache_read FROM listing_prices lp
-		     WHERE lp.listing_id = s.min_price_listing_id AND lp.effective_from <= $3 AND (lp.effective_to IS NULL OR lp.effective_to > $3)
+		     WHERE lp.listing_id = s.min_price_listing_id AND lp.canceled_at IS NULL
+		       AND lp.effective_from <= $3 AND (lp.effective_to IS NULL OR lp.effective_to > $3)
 		     ORDER BY lp.effective_from DESC LIMIT 1) cp ON true
 		 WHERE mc.status = $1 AND s.listing_count > 0
 		 ORDER BY s.volume_24h_tokens DESC, mc.model_code`, enum.CatalogEnabled, enum.ListingListed, now, enum.ProtocolOpenAI, enum.SourceOfficial)
@@ -199,7 +207,7 @@ func LoadTicker(ctx context.Context, q db.Querier, now time.Time, minSamples int
 			&r.RefPriceInMicrosPerM, &r.RefPriceOutMicrosPerM, &r.ListingCount, &r.OfficialCount,
 			&r.SuccessRate24hPPM, &r.TTFTP5024hMS, &r.Volume24hTokens, &r.SampleN24h, &computed, &r.ContextLength, &r.SelfOperated, &kind, &r.ResponsesNative,
 			&r.RefCurrency, &r.RefFxRate, &r.RefSource, &r.RefDate, &r.FilingNo,
-			&r.RefPriceCacheReadMicrosPerM, &r.MinPriceCacheReadMicrosPerM, &r.OutTPS24hMilli, &r.TputN24h); err != nil {
+			&r.RefPriceCacheReadMicrosPerM, &r.MinPriceCacheReadMicrosPerM, &r.OutTPS24hMilli, &r.TputN24h, &r.SellerCount); err != nil {
 			return nil, err
 		}
 		if k := enum.ModelKind(kind); k.Valid() {
@@ -486,6 +494,7 @@ func (h *handlers) model(w http.ResponseWriter, r *http.Request) error {
 
 // Quote 是报价表的一行。不含卖家实名信息和接口地址。
 type Quote struct {
+	PriceID           string `json:"price_id"` // 当前价格版本。指定挂牌时可要求网关仅按这个版本转发。
 	ListingID         string `json:"listing_id"`
 	ShortCode         string `json:"short_code"`
 	ModelParam        string `json:"model_param"` // 指定挂牌时的 model 写法：模型名@短码
@@ -497,6 +506,7 @@ type Quote struct {
 	SellerName    string  `json:"seller_name"`
 	GroupName     *string `json:"group_name"`
 	SellerFoldKey string  `json:"seller_fold_key"`
+	SellerRef     string  `json:"seller_ref"`
 
 	SellerKYCType             enum.KYCType      `json:"seller_kyc_type"`
 	SelfOperated              bool              `json:"self_operated"`
@@ -734,6 +744,13 @@ func buildQuoteOverhead(in overheadSrc) QuoteOverhead {
 type quoteRow struct {
 	Quote
 	SellerID int64 `json:"seller_id_internal"`
+	OwnerID  int64 `json:"owner_id_internal"` // 仅供内部缓存识别资产所有人，不进入公开 Quote
+	priceEnd *time.Time
+}
+
+// 与网关 Listing.OwnedBy 一致。采购挂牌的卖家是平台，资产属于供货人，双方都不能购买。
+func ownsListing(uid, sellerID, ownerID int64) bool {
+	return uid != 0 && (uid == sellerID || uid == ownerID)
 }
 
 // Quotes 是 GET /api/market/models/{code}/quotes 的响应。
@@ -757,6 +774,7 @@ type PriceRange struct {
 
 type quotesCache struct {
 	ComputedAt time.Time  `json:"computed_at"`
+	ValidUntil time.Time  `json:"valid_until"`
 	Rows       []quoteRow `json:"rows"`
 }
 
@@ -765,8 +783,8 @@ type quotesCache struct {
 func loadQuotes(ctx context.Context, q db.Querier, now time.Time, code string, w Weights, minSamples, refTokens int64, unstableAbs, unstablePPM int64, toolMin, toolStable int64) ([]quoteRow, error) {
 	rows, err := q.Query(ctx, `
 		SELECT l.id, l.short_code, `+poAssetName+`, COALESCE(NULLIF(u.nickname, ''), `+poAssetName+`), `+sellerNameCol+`, `+groupNameCol+`, u.kyc_type, COALESCE(sp.is_self_operated, false), l.source_tag, l.protocol,
-		       p.price_in, p.price_out, p.price_cache_read, p.price_cache_write, p.cache_supported,
-		       l.route_tier, l.verify_status, l.last_verified_at, l.seller_id,
+		       p.price_in, p.price_out, p.price_cache_read, p.price_cache_write, p.cache_supported, p.effective_to, p.id,
+		       l.route_tier, l.verify_status, l.last_verified_at, l.seller_id, COALESCE(a.seller_id, l.seller_id),
 		       m1.success_rate_ppm, COALESCE(m1.sample_n, 0),
 		       m24.success_rate_ppm, m24.ttft_p50_ms, COALESCE(m24.sample_n, 0), m24.meter_dev_ratio_ppm,
 		       m7.success_rate_ppm, m7.ttft_p50_ms, COALESCE(m7.sample_n, 0),
@@ -782,8 +800,9 @@ func loadQuotes(ctx context.Context, q db.Querier, now time.Time, code string, w
 		  LEFT JOIN seller_profiles sp ON sp.user_id = l.seller_id
 		  LEFT JOIN seller_grades g ON g.seller_id = l.seller_id
 		  JOIN LATERAL (
-		    SELECT lp.price_in, lp.price_out, lp.price_cache_read, lp.price_cache_write, lp.cache_supported FROM listing_prices lp
-		     WHERE lp.listing_id = l.id AND lp.effective_from <= $2 AND (lp.effective_to IS NULL OR lp.effective_to > $2)
+		    SELECT lp.price_in, lp.price_out, lp.price_cache_read, lp.price_cache_write, lp.cache_supported, lp.effective_to, lp.id FROM listing_prices lp
+		     WHERE lp.listing_id = l.id AND lp.canceled_at IS NULL
+		       AND lp.effective_from <= $2 AND (lp.effective_to IS NULL OR lp.effective_to > $2)
 		     ORDER BY lp.effective_from DESC LIMIT 1) p ON true
 		  LEFT JOIN listing_metrics m1 ON m1.listing_id = l.id AND m1.time_window = $4
 		  LEFT JOIN listing_metrics m24 ON m24.listing_id = l.id AND m24.time_window = $5
@@ -796,15 +815,15 @@ func loadQuotes(ctx context.Context, q db.Querier, now time.Time, code string, w
 	out := []quoteRow{}
 	for rows.Next() {
 		var x quoteRow
-		var id int64
+		var id, pid int64
 		var kyc, tag, proto, tier, verify int16
 		var cr, cw int64
 		var s1 *int32
 		var n1 int32
 		oh := overheadSrc{RefTokens: refTokens, UnstableAbs: unstableAbs, UnstablePPM: unstablePPM}
 		dest := []any{&id, &x.ShortCode, &x.AssetName, &x.SellerDisplayName, &x.SellerName, &x.GroupName, &kyc, &x.SelfOperated, &tag, &proto,
-			&x.PriceInMicrosPerM, &x.PriceOutMicrosPerM, &cr, &cw, &x.CacheSupported,
-			&tier, &verify, &x.LastVerifiedAt, &x.SellerID,
+			&x.PriceInMicrosPerM, &x.PriceOutMicrosPerM, &cr, &cw, &x.CacheSupported, &x.priceEnd, &pid,
+			&tier, &verify, &x.LastVerifiedAt, &x.SellerID, &x.OwnerID,
 			&s1, &n1, &x.SuccessRate24hPPM, &x.TTFTP5024hMS, &x.SampleN24h, &x.MeterDevRatio24hPPM,
 			&x.SuccessRate7dPPM, &x.TTFTP507dMS, &x.SampleN7d}
 		var supName *string
@@ -832,6 +851,7 @@ func loadQuotes(ctx context.Context, q db.Querier, now time.Time, code string, w
 		x.CacheHitRate7dPPM = cacheHitRate(x.cacheRead7d, x.cacheInput7d, x.CacheReqN7d, minSamples, x.CacheSupported)
 		x.Supplier = quoteSupplier(supName, supType)
 		x.ListingID = ids.Format(ids.Listing, id)
+		x.PriceID = ids.Format(ids.ListingPrice, pid)
 		x.ModelParam = code + "@" + x.ShortCode
 		x.SellerKYCType, x.SourceTag, x.Protocol, x.VerifyStatus = enum.KYCType(kyc), enum.SourceTag(tag), enum.Protocol(proto), enum.VerifyStatus(verify)
 		if tag == enum.SourceRelay {
@@ -939,10 +959,24 @@ func cmpInt(a, b int64) int {
 	return 0
 }
 
-// cachedQuotes 读报价表（Redis 缓存 15 秒，所有查看者共用；「我的」标记在出参时按查看者算）。
+// 已排期的调价按最早的生效时刻截断缓存。缓存写入后新提交的降价最早在下个整分钟生效。
+func quoteExpiry(now time.Time, rows []quoteRow) time.Time {
+	until := now.Add(QuotesTTL)
+	if minute := now.Truncate(time.Minute).Add(time.Minute); minute.Before(until) {
+		until = minute
+	}
+	for i := range rows {
+		if end := rows[i].priceEnd; end != nil && end.Before(until) {
+			until = *end
+		}
+	}
+	return until
+}
+
+// cachedQuotes 读报价表（Redis 最多缓存 15 秒，所有查看者共用；「我的」标记在出参时按查看者算）。
 func (h *handlers) cachedQuotes(ctx context.Context, code string, w Weights, minSamples int64) (quotesCache, error) {
 	var qc quotesCache
-	if b, ok := h.cache.get(ctx, h.cache.quotesKey(code)); ok && json.Unmarshal(b, &qc) == nil && qc.Rows != nil {
+	if b, ok := h.cache.get(ctx, h.cache.quotesKey(code)); ok && json.Unmarshal(b, &qc) == nil && qc.Rows != nil && h.now().Before(qc.ValidUntil) {
 		return qc, nil
 	}
 	now := h.now()
@@ -952,9 +986,11 @@ func (h *handlers) cachedQuotes(ctx context.Context, code string, w Weights, min
 	if err != nil {
 		return qc, err
 	}
-	qc = quotesCache{ComputedAt: now, Rows: rows}
+	qc = quotesCache{ComputedAt: now, ValidUntil: quoteExpiry(now, rows), Rows: rows}
 	if b, err := json.Marshal(qc); err == nil {
-		h.cache.set(ctx, h.cache.quotesKey(code), b, QuotesTTL)
+		if ttl := qc.ValidUntil.Sub(h.now()); ttl > 0 {
+			h.cache.set(ctx, h.cache.quotesKey(code), b, ttl)
+		}
 	}
 	return qc, nil
 }
@@ -983,7 +1019,7 @@ func smartRange(rows []quoteRow, viewer int64, officialOnly, allowOverhead bool)
 // smartEligible 判断智能路由能否命中这一行（排除本人、只用官方直连、未开偏好时排除 buyer 挂牌）。
 func smartEligible(x quoteRow, viewer int64, officialOnly, allowOverhead bool) bool {
 	switch {
-	case viewer != 0 && x.SellerID == viewer:
+	case ownsListing(viewer, x.SellerID, x.OwnerID):
 		return false
 	case officialOnly && x.SourceTag != enum.SourceTag(enum.SourceOfficial):
 		return false
@@ -1054,9 +1090,10 @@ func (h *handlers) quotes(w http.ResponseWriter, r *http.Request) error {
 		if gradeFilter != nil && !gradeFilter[x.SellerGrade.Grade] {
 			continue
 		}
-		x.Mine = me != 0 && x.SellerID == me
+		x.Mine = ownsListing(me, x.SellerID, x.OwnerID)
 		x.CanBuy = !x.Mine
 		x.SellerFoldKey = SellerFoldKey(h.d.Hasher, x.SellerID)
+		x.SellerRef = SellerRef(x.SellerID)
 		out.Items = append(out.Items, x.Quote)
 	}
 	httpx.OK(w, out)
@@ -1323,6 +1360,7 @@ func nonNilStr(v []string) []string {
 
 // PriceVersion 是挂牌的一个价格版本。
 type PriceVersion struct {
+	priceID                   string     // 仅供刷新公开报价缓存时比较版本
 	PriceInMicrosPerM         int64      `json:"price_in_micros_per_m"`
 	PriceOutMicrosPerM        int64      `json:"price_out_micros_per_m"`
 	PriceCacheReadMicrosPerM  *int64     `json:"price_cache_read_micros_per_m"`
@@ -1351,16 +1389,30 @@ type WindowMetrics struct {
 
 // LoadWindowMetrics 读挂牌的各窗口指标（按窗口顺序）。
 func LoadWindowMetrics(ctx context.Context, q db.Querier, listingID int64, minSamples int64) ([]WindowMetrics, error) {
-	rows, err := q.Query(ctx, `SELECT time_window, success_rate_ppm, ttft_p50_ms, rate_429_ppm, estimated_usage_ratio_ppm, meter_dev_ratio_ppm,
-			volume_tokens, sample_n, computed_at, out_tps_milli, tput_n FROM listing_metrics WHERE listing_id = $1 ORDER BY time_window`, listingID)
+	out, err := LoadWindowMetricsBatch(ctx, q, []int64{listingID}, minSamples)
+	return out[listingID], err
+}
+
+// LoadWindowMetricsBatch 一次读取多条挂牌，保留单条读取的展示门槛及空数组约定。
+func LoadWindowMetricsBatch(ctx context.Context, q db.Querier, listingIDs []int64, minSamples int64) (map[int64][]WindowMetrics, error) {
+	out := make(map[int64][]WindowMetrics, len(listingIDs))
+	if len(listingIDs) == 0 {
+		return out, nil
+	}
+	for _, id := range listingIDs {
+		out[id] = []WindowMetrics{}
+	}
+	rows, err := q.Query(ctx, `SELECT listing_id, time_window, success_rate_ppm, ttft_p50_ms, rate_429_ppm, estimated_usage_ratio_ppm, meter_dev_ratio_ppm,
+			volume_tokens, sample_n, computed_at, out_tps_milli, tput_n FROM listing_metrics WHERE listing_id = ANY($1::bigint[]) ORDER BY listing_id, time_window`, listingIDs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []WindowMetrics{}
+
 	for rows.Next() {
+		var id int64
 		var m WindowMetrics
-		if err := rows.Scan(&m.Window, &m.SuccessRatePPM, &m.TTFTP50MS, &m.Rate429PPM, &m.EstimatedRatioPPM, &m.MeterDevRatioPPM,
+		if err := rows.Scan(&id, &m.Window, &m.SuccessRatePPM, &m.TTFTP50MS, &m.Rate429PPM, &m.EstimatedRatioPPM, &m.MeterDevRatioPPM,
 			&m.VolumeTokens, &m.SampleN, &m.ComputedAt, &m.OutTPSMilli, &m.TputN); err != nil {
 			return nil, err
 		}
@@ -1370,7 +1422,7 @@ func LoadWindowMetrics(ctx context.Context, q db.Querier, listingID int64, minSa
 		m.EstimatedRatioPPM = gate(m.EstimatedRatioPPM, m.SampleN, minSamples)
 		m.MeterDevRatioPPM = gate(m.MeterDevRatioPPM, m.SampleN, minSamples)
 		m.OutTPSMilli = gateTPS(m.OutTPSMilli, m.TputN, minSamples)
-		out = append(out, m)
+		out[id] = append(out[id], m)
 	}
 	return out, rows.Err()
 }
@@ -1433,27 +1485,46 @@ func parseVerifyGroups(items []byte) map[string]string {
 
 // LoadVerifySummary 读挂牌最近一次已完成的验真（没有返回 nil）。
 func LoadVerifySummary(ctx context.Context, q db.Querier, listingID int64) (*VerifySummary, error) {
-	var s VerifySummary
-	var items []byte
-	var verdict int16
-	err := q.QueryRow(ctx, `SELECT trigger, verdict, finished_at, items FROM verification_reports
-		WHERE listing_id = $1 AND verdict IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1`, listingID).
-		Scan(&s.Trigger, &verdict, &s.FinishedAt, &items)
-	if db.IsNoRows(err) {
-		return nil, nil
+	out, err := LoadVerifySummaries(ctx, q, []int64{listingID})
+	return out[listingID], err
+}
+
+// LoadVerifySummaries 每条挂牌只查最近一次已完成的验真，避免单独往返数据库。
+func LoadVerifySummaries(ctx context.Context, q db.Querier, listingIDs []int64) (map[int64]*VerifySummary, error) {
+	out := make(map[int64]*VerifySummary, len(listingIDs))
+	if len(listingIDs) == 0 {
+		return out, nil
 	}
+	rows, err := q.Query(ctx, `SELECT l.id, r.trigger, r.verdict, r.finished_at, r.items
+    FROM unnest($1::bigint[]) AS l(id)
+    CROSS JOIN LATERAL (
+      SELECT trigger, verdict, finished_at, items FROM verification_reports
+      WHERE listing_id = l.id AND verdict IS NOT NULL AND finished_at IS NOT NULL
+      ORDER BY finished_at DESC, id DESC LIMIT 1
+    ) r`, listingIDs)
 	if err != nil {
 		return nil, err
 	}
-	s.Verdict = enum.Verdict(verdict)
-	s.Groups = parseVerifyGroups(items)
-	return &s, nil
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var s VerifySummary
+		var items []byte
+		var verdict int16
+		if err := rows.Scan(&id, &s.Trigger, &verdict, &s.FinishedAt, &items); err != nil {
+			return nil, err
+		}
+		s.Verdict = enum.Verdict(verdict)
+		s.Groups = parseVerifyGroups(items)
+		out[id] = &s
+	}
+	return out, rows.Err()
 }
 
 func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	short := r.PathValue("short_code")
-	var id, seller int64
+	var id, seller, owner int64
 	var model, asset, sellerDisplay, sellerName string
 	var groupName, groupNote *string
 	var status, tag, proto, kyc, verify, routeTier int16
@@ -1469,20 +1540,21 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	var gNew *bool
 	var gAt *time.Time
 	var gManual bool
+	var gMetrics []byte
 	err := h.d.DB.QueryRow(ctx, `
-		SELECT l.id, l.seller_id, l.model_code, `+poAssetName+`, COALESCE(NULLIF(u.nickname, ''), `+poAssetName+`), `+sellerNameCol+`,
+		SELECT l.id, l.seller_id, COALESCE(a.seller_id, l.seller_id), l.model_code, `+poAssetName+`, COALESCE(NULLIF(u.nickname, ''), `+poAssetName+`), `+sellerNameCol+`,
 		       `+groupNameCol+`, `+groupNoteCol+`, l.status, l.source_tag, l.protocol, u.kyc_type, l.verify_status, l.route_tier,
 		       COALESCE(sp.is_self_operated, false), l.last_verified_at, l.pause_reason,
 		       `+overheadCols+`, mc.context_length, sup.name, sup.typ, mc.ref_price_in, mc.ref_price_out, `+dataPolicyCols+`,
-		       `+gradeBadgeCols+`
+		       `+gradeBadgeCols+`, g.metrics
 		  FROM listings l JOIN assets a ON a.id = l.asset_id JOIN users u ON u.id = l.seller_id`+poSupplierJoin+poTermsJoin+platformJoin+`
 		  JOIN models_catalog mc ON mc.model_code = l.model_code
 		  LEFT JOIN seller_profiles sp ON sp.user_id = l.seller_id
 		  LEFT JOIN seller_grades g ON g.seller_id = l.seller_id
 		 WHERE l.short_code = $1 AND l.status IN ($2, $3) AND mc.status = $4`,
 		short, enum.ListingListed, enum.ListingPaused, enum.CatalogEnabled).
-		Scan(append(append([]any{&id, &seller, &model, &asset, &sellerDisplay, &sellerName, &groupName, &groupNote, &status, &tag, &proto, &kyc, &verify, &routeTier, &self, &lastVerified, &pausedReason},
-			oh.dest()...), append(append([]any{&oh.ContextLen, &supName, &supType, &refIn, &refOut}, dp.dest()...), &gGrade, &gNew, &gAt, &gManual)...)...)
+		Scan(append(append([]any{&id, &seller, &owner, &model, &asset, &sellerDisplay, &sellerName, &groupName, &groupNote, &status, &tag, &proto, &kyc, &verify, &routeTier, &self, &lastVerified, &pausedReason},
+			oh.dest()...), append(append([]any{&oh.ContextLen, &supName, &supType, &refIn, &refOut}, dp.dest()...), &gGrade, &gNew, &gAt, &gManual, &gMetrics)...)...)
 	if db.IsNoRows(err) {
 		return httpx.NotFound("挂牌不存在或未在售")
 	}
@@ -1491,23 +1563,30 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := h.now()
 	minS := MinSamples(ctx, h.d.Settings)
-	rows, err := h.d.DB.Query(ctx, `SELECT price_in, price_out, price_cache_read, price_cache_write, cache_supported, effective_from, effective_to
-		FROM listing_prices WHERE listing_id = $1 ORDER BY effective_from DESC LIMIT 20`, id)
+	// 作废的调价和首次挂牌前已经失效的草稿价都不是公开报价，先排除再截取最近版本。
+	// 草稿期就已录入的首价，从首次上架才算公开生效。
+	rows, err := h.d.DB.Query(ctx, `SELECT p.price_in, p.price_out, p.price_cache_read, p.price_cache_write, p.cache_supported,
+			greatest(p.effective_from, l.listed_at), p.effective_to, p.id
+		FROM listing_prices p JOIN listings l ON l.id = p.listing_id
+		WHERE p.listing_id = $1 AND p.canceled_at IS NULL
+		  AND (p.effective_to IS NULL OR l.listed_at IS NULL OR p.effective_to > l.listed_at)
+		ORDER BY p.effective_from DESC LIMIT 20`, id)
 	if err != nil {
 		return err
 	}
 	prices := []PriceVersion{}
 	for rows.Next() {
 		var p PriceVersion
-		var cr, cw int64
+		var cr, cw, pid int64
 		var cache bool
-		if err := rows.Scan(&p.PriceInMicrosPerM, &p.PriceOutMicrosPerM, &cr, &cw, &cache, &p.EffectiveFrom, &p.EffectiveTo); err != nil {
+		if err := rows.Scan(&p.PriceInMicrosPerM, &p.PriceOutMicrosPerM, &cr, &cw, &cache, &p.EffectiveFrom, &p.EffectiveTo, &pid); err != nil {
 			rows.Close()
 			return err
 		}
 		if cache {
 			p.PriceCacheReadMicrosPerM, p.PriceCacheWriteMicrosPerM = &cr, &cw
 		}
+		p.priceID = ids.Format(ids.ListingPrice, pid)
 		p.Scheduled = p.EffectiveFrom.After(now)
 		p.Current = !p.Scheduled && (p.EffectiveTo == nil || p.EffectiveTo.After(now))
 		prices = append(prices, p)
@@ -1536,7 +1615,7 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	me := viewer(r)
+	mine := ownsListing(viewer(r), seller, owner)
 	var notice *string
 	if tag == enum.SourceRelay {
 		c := PrivacyNoticeRelay
@@ -1544,8 +1623,10 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	}
 	// 附加提示词公示（M4）：按当前生效价格算每次固定成本与有效综合单价
 	var curIn, curOut, curCR int64
+	var current *PriceVersion
 	for _, p := range prices {
 		if p.Current {
+			current = &p
 			curIn, curOut, curCR = p.PriceInMicrosPerM, p.PriceOutMicrosPerM, p.PriceInMicrosPerM
 			if p.PriceCacheReadMicrosPerM != nil {
 				curCR = *p.PriceCacheReadMicrosPerM
@@ -1557,6 +1638,7 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 	oh.RefTokens = RefRequestTokens(ctx, h.d.Settings)
 	oh.UnstableAbs, oh.UnstablePPM = h.d.Settings.OverheadUnstableParams(ctx)
 	q := buildQuoteOverhead(oh)
+	h.cache.recheckQuote(ctx, model, id, status, verify, current, q, now)
 	up, err := loadUptime(ctx, h.d.DB, []int64{id}, now)
 	if err != nil {
 		return err
@@ -1567,7 +1649,7 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 		disc = DiscountTenths(LoadWeights(ctx, h.d.Settings), refIn, refOut, quoteCompareComposite(oh.Composite, q))
 	}
 	pol := buildDataPolicy(dp, now)
-	httpx.OK(w, map[string]any{
+	data := map[string]any{
 		"save_vs_ref_ppm": save, "discount_tenths": disc, "uptime_24h": up[id],
 		"data_policy": pol.DataPolicy, "data_policy_pending": pol.DataPolicyPending, "data_policy_effective_at": pol.DataPolicyEffectiveAt,
 		"data_policy_updated_at": pol.DataPolicyUpdatedAt, "data_policy_source": pol.DataPolicySource,
@@ -1579,15 +1661,24 @@ func (h *handlers) listing(w http.ResponseWriter, r *http.Request) error {
 		"overhead_bearer_effective_at": q.OverheadBearerEffectiveAt, "available_context_tokens": q.AvailableContextTokens,
 		"listing_id": ids.Format(ids.Listing, id), "short_code": short, "model_code": model, "model_param": model + "@" + short,
 		"asset_name": asset, "status": enum.ListingStatus(status), "pause_reason": pausedReason,
-		"seller_display_name": sellerDisplay, "seller_name": sellerName, "group_name": groupName, "group_note": groupNote, "seller_fold_key": SellerFoldKey(h.d.Hasher, seller),
+		"seller_display_name": sellerDisplay, "seller_name": sellerName, "group_name": groupName, "group_note": groupNote, "seller_fold_key": SellerFoldKey(h.d.Hasher, seller), "seller_ref": SellerRef(seller),
 		"source_tag": enum.SourceTag(tag), "protocol": enum.Protocol(proto), "seller_kyc_type": enum.KYCType(kyc), "self_operated": self,
 		"supplier":      quoteSupplier(supName, supType),
 		"verify_status": enum.VerifyStatus(verify), "last_verified_at": lastVerified, "fingerprint_exempt": tag == enum.SourceOfficial,
 		"quality_tier": QualityTier(routeTier, s1, n1, minS), "privacy_notice_code": notice,
-		"mine": me != 0 && me == seller, "can_buy": status == enum.ListingListed && (me == 0 || me != seller),
+		"mine": mine, "can_buy": status == enum.ListingListed && !mine,
 		"prices": prices, "metrics": wm, "quality_7d": fillSeries(pts[id], from, now, 6*time.Hour), "verification": vs,
-		"seller_grade": gradeBadge(gGrade, gNew, gAt, gManual), "trust_report_url": "/api/market/listings/" + short + "/trust-report",
-	})
+		"seller_record": publicRecord(gMetrics, minS),
+		"seller_grade":  gradeBadge(gGrade, gNew, gAt, gManual), "trust_report_url": "/api/market/listings/" + short + "/trust-report",
+	}
+	if r.URL.Query().Get("history") == "1" {
+		history, err := loadOfferHistory(ctx, h.d.DB, id, minS, now)
+		if err != nil {
+			return err
+		}
+		data["history"] = history
+	}
+	httpx.OK(w, data)
 	return nil
 }
 
@@ -1617,7 +1708,32 @@ func (h *handlers) filters(w http.ResponseWriter, r *http.Request) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// 目录与 publicModel 同样只开放已启用的模型，供搜索和自选使用。厂商计数和行情仍只看在售。
+	type catalogRow struct {
+		ModelCode   string      `json:"model_code"`
+		DisplayName string      `json:"display_name"`
+		Vendor      string      `json:"vendor"`
+		Origin      enum.Origin `json:"origin"`
+	}
+	models, err := h.d.DB.Query(ctx, `SELECT model_code, display_name, vendor, origin FROM models_catalog
+		WHERE status = $1 ORDER BY vendor, model_code`, enum.CatalogEnabled)
+	if err != nil {
+		return err
+	}
+	defer models.Close()
+	items := []catalogRow{}
+	for models.Next() {
+		var m catalogRow
+		if err := models.Scan(&m.ModelCode, &m.DisplayName, &m.Vendor, &m.Origin); err != nil {
+			return err
+		}
+		items = append(items, m)
+	}
+	if err := models.Err(); err != nil {
+		return err
+	}
 	httpx.OK(w, map[string]any{
+		"catalog":     items,
 		"vendors":     vendors,
 		"source_tags": enum.SourceTagCodes(),
 		"origins":     enum.OriginCodes(),

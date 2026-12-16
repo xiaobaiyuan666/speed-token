@@ -84,7 +84,7 @@ test('管理端 robots.txt 带静态页安全头', () => {
   assert.match(tpl, /location = \/robots\.txt \{\s*\n\s*include \/etc\/nginx\/snippets\/headers-static\.conf;/)
 })
 
-test('自营毛利：成本全部未知时显示「—」并说明原因；没有平台默认服务费率另提示', () => {
+test('自营毛利：区分未知成本与按采购单核算的成本；没有平台默认服务费率另提示', () => {
   const yuan = (v: number) => `¥${(v / 1e6).toFixed(2)}`
   const c = {
     third_party_gross_micros: 0, self_gross_micros: 1_000_000, self_costed_gross_micros: 0, self_cost_micros: 0,
@@ -92,9 +92,11 @@ test('自营毛利：成本全部未知时显示「—」并说明原因；没�
     self_cost_unknown_by_reason: { not_upstream: 600_000, po_item: 400_000 },
   }
   assert.equal(selfProfitValue(c), null)
-  assert.equal(selfProfitFoot(c), '成本未知，暂无法计算')
+  assert.equal(selfProfitFoot(c), '部分成本未知，采购另计')
   const tip = selfProfitTip(c, yuan)
-  assert.match(tip, /自营成交额 ¥1\.00 的挂牌成本都未知（挂牌不属于上游平台 ¥0\.60；平台采购挂牌 ¥0\.40）/)
+  assert.match(tip, /自营成交额 ¥0\.60 的挂牌成本未知（挂牌不属于上游平台 ¥0\.60）/)
+  assert.match(tip, /平台采购成交额 ¥0\.40，采购成本按实际调用入账/)
+  assert.doesNotMatch(tip, /成本都未知/)
   assert.doesNotMatch(tip, /服务费率/)
   assert.match(selfProfitTip({ ...c, self_no_fee_rule: true }, yuan), /没有生效的平台默认服务费率/)
   // 没有分列时列出全部可能原因

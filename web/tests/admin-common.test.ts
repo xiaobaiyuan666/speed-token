@@ -266,7 +266,7 @@ test('页签数字统一用 TabCount：件数红色徽标、总数灰色胶囊',
     }
   }
   assert.deepEqual(radioBad, [])
-  for (const [f, n] of [['src/views/admin/RechargeOrders.vue', 4], ['src/views/admin/Settlements/RequestsTab.vue', 5], ['src/views/admin/Procurement.vue', 1], ['src/views/admin/Procurement/ApprovalTab.vue', 5], ['src/views/admin/Models/EnginePricesTab.vue', 3]] as const) {
+  for (const [f, n] of [['src/views/admin/RechargeOrders.vue', 4], ['src/views/admin/Settlements/RequestsTab.vue', 5], ['src/views/admin/Procurement.vue', 1], ['src/views/admin/Procurement/ApprovalTab.vue', 6], ['src/views/admin/Models/EnginePricesTab.vue', 3]] as const) {
     const radios = [...read(f).matchAll(/<a-radio\b[^>]*>[^<]*<TabCount :count="[^"]+" \/><\/a-radio>/g)]
     assert.equal(radios.length, n, f)
   }

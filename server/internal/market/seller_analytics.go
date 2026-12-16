@@ -7,19 +7,20 @@ package market
 //     本人在售 / 暂停的挂牌（以及统计期内有数据的已下架挂牌）逐个给出：路由份额、同模型价格位置、请求数、成功率、首字延迟、
 //     成交收入、失败原因分布、经营提示；另按模型汇总，并给出所选范围的按日趋势。model 可选，只看该模型。
 //   GET /api/console/sell/analytics/listings/{id}?days=7|30
-//     单个挂牌的同样指标 + 按日趋势；不是本人的挂牌一律 404（不暴露是否存在）。
+//     单个挂牌的同样指标、按日趋势和调价前后比较。不是本人的挂牌一律 404（不暴露是否存在）。
 //
 // 口径：
 //   - 统计期：北京时间自然日，含今天，往前共 days 天（默认 7，最多 30，与 listing_stats_5m 保留 35 天对齐）。
 //   - 路由份额 = selected_n ÷ candidate_n（listing_route_daily，网关在每次选路时给候选集里的每个挂牌记一次候选、最终转发的记一次选中；
 //     只记买家请求）。同模型平均份额 = 该模型全部挂牌 Σselected ÷ Σcandidate（每个请求恰好选中一个，所以它也等于「每个请求平均候选数」的倒数，
 //     是「大家平分」时的份额基准）。市场占比 = 本人在该模型被选中次数 ÷ 该模型全部被选中次数（只给比例，不给全市场的绝对量）。
-//   - 价格位置：同模型在售（LISTED）挂牌按当前生效价格（current_price_id）的综合单价比较（比例同 composite_price_weights，默认 3:1），
+//   - 价格位置：同模型在售（LISTED）挂牌按当前生效价格（未撤销的有效区间）的综合单价比较（比例同 composite_price_weights，默认 3:1），
 //     cheaper = 比你便宜的其他在售挂牌数，total = 其他在售挂牌数 + 1（含你自己，暂停的挂牌也按「假如恢复在售」放进去比）；
 //     位置 pos = cheaper ÷ (total − 1)，0 表示最便宜、1 表示最贵；total < 3 时不分档。
 //   - 请求数、成功率、首字延迟：listing_stats_5m（与行情、质量报告同一口径：有效请求 = req_n − reversed_related_n；
 //     成功率 = 有效成功 ÷（有效请求 − 429）；首字延迟 = 各桶 P50 按请求数加权平均）。同模型中位数取 listing_metrics 7 天 / 30 天窗口、
 //     样本数 ≥ market_min_samples 的在售挂牌。
+//   - 扣费买家按账号去重，复购买家至少两个北京自然日有正扣费，按查询范围、模型和挂牌分别计算。
 //   - 成交收入：usage_records 已计费（billing_state = 1）的 seller_income 按请求时刻的北京日汇总；不含验真补偿、冲正与调整，以对账单为准。
 //   - 失败原因：usage_records 未计费（失败，billing_state = 2）的记录按状态码 / 错误码 / 是否买家断开归类（failClass）；
 //     与成功率同口径，买家侧错误（400、413、403）不计。智能路由整组失败的兜底归因（listing_id 为空、只记在 attributed_listing_ids）
@@ -37,6 +38,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"speedtoken/server/internal/app"
 	"speedtoken/server/internal/platform/auth"
@@ -206,6 +209,9 @@ type Quality struct {
 
 // AnalyticsListing 是一个挂牌的经营分析。
 type AnalyticsListing struct {
+	Recent       *RecentQuality     `json:"recent,omitempty"`
+	AssetID      string             `json:"asset_id,omitempty"`
+	Buyers       BuyerCounts        `json:"buyers"`
 	ListingID    string             `json:"listing_id"`
 	ShortCode    string             `json:"short_code"`
 	AssetName    string             `json:"asset_name"`
@@ -225,6 +231,7 @@ type AnalyticsListing struct {
 
 // AnalyticsModel 是本人某个模型全部挂牌的合计。
 type AnalyticsModel struct {
+	Buyers         BuyerCounts  `json:"buyers"`
 	ModelCode      string       `json:"model_code"`
 	ListingN       int          `json:"listing_n"`
 	Route          RouteShare   `json:"route"`
@@ -238,6 +245,7 @@ type AnalyticsModel struct {
 
 // AnalyticsDay 是一天的趋势点。
 type AnalyticsDay struct {
+	PaidBuyers     int64  `json:"paid_buyers"`
 	Day            string `json:"day"`
 	CandidateN     int64  `json:"candidate_n"`
 	SelectedN      int64  `json:"selected_n"`
@@ -255,27 +263,32 @@ type AnalyticsDay struct {
 
 // AnalyticsResp 是概览接口的返回。
 type AnalyticsResp struct {
-	Days     int                `json:"days"`
-	From     string             `json:"from"`
-	To       string             `json:"to"`
-	Model    string             `json:"model,omitempty"`
-	Weights  Weights            `json:"composite_weights"`
-	Listings []AnalyticsListing `json:"listings"`
-	Models   []AnalyticsModel   `json:"models"`
-	Trend    []AnalyticsDay     `json:"trend"`
-	Failures []FailBucket       `json:"failures"`
-	Notice   string             `json:"notice"`
+	Demands         demandOutcomes     `json:"demands"`
+	Buyers          BuyerCounts        `json:"buyers"`
+	Truncated       bool               `json:"truncated"`
+	AvailableModels []string           `json:"available_models,omitempty"`
+	Days            int                `json:"days"`
+	From            string             `json:"from"`
+	To              string             `json:"to"`
+	Model           string             `json:"model,omitempty"`
+	Weights         Weights            `json:"composite_weights"`
+	Listings        []AnalyticsListing `json:"listings"`
+	Models          []AnalyticsModel   `json:"models"`
+	Trend           []AnalyticsDay     `json:"trend"`
+	Failures        []FailBucket       `json:"failures"`
+	Notice          string             `json:"notice"`
 }
 
 // AnalyticsListingResp 是单挂牌接口的返回。
 type AnalyticsListingResp struct {
-	Days    int              `json:"days"`
-	From    string           `json:"from"`
-	To      string           `json:"to"`
-	Weights Weights          `json:"composite_weights"`
-	Listing AnalyticsListing `json:"listing"`
-	Trend   []AnalyticsDay   `json:"trend"`
-	Notice  string           `json:"notice"`
+	PriceChanges []PriceEffect    `json:"price_changes"`
+	Days         int              `json:"days"`
+	From         string           `json:"from"`
+	To           string           `json:"to"`
+	Weights      Weights          `json:"composite_weights"`
+	Listing      AnalyticsListing `json:"listing"`
+	Trend        []AnalyticsDay   `json:"trend"`
+	Notice       string           `json:"notice"`
 }
 
 // successPPM 按行情口径算成功率：成功 ÷（请求 − 429）。
@@ -303,14 +316,18 @@ func avgPtr(w, n int64) *int64 {
 
 // HintInput 是生成经营提示的输入。
 type HintInput struct {
-	Listed   bool
-	Days     int
-	Route    RouteShare
-	Price    *PricePos
-	Quality  Quality
-	FailN    int64
-	TopFail  string
-	RPMLimit int64
+	Recent       *RecentQuality
+	MinSamples   int64
+	ClientClosed int64
+	Timed        int64
+	Listed       bool
+	Days         int
+	Route        RouteShare
+	Price        *PricePos
+	Quality      Quality
+	FailN        int64
+	TopFail      string
+	RPMLimit     int64
 }
 
 // hintMinCandidates 是判断份额高低需要的最少候选次数（太少时份额波动大，只提示样本不足）。
@@ -321,6 +338,24 @@ func BuildHints(in HintInput) []string {
 	out := []string{}
 	if !in.Listed {
 		return append(out, "挂牌当前不在售（已暂停或已下架），不会作为路由候选，恢复在售后才会有份额。")
+	}
+	// 连续两小时存在异常时先查供给。此时不要同时建议降价引流。
+	if in.Recent != nil && len(in.Recent.Ongoing) > 0 {
+		for _, signal := range in.Recent.Ongoing {
+			switch signal.Issue {
+			case "interrupted":
+				out = append(out, "连续两小时有已计费断流，先核对流式调用的结束状态与上游超时。")
+			case "failure":
+				out = append(out, "连续两小时成功率偏低，查看近两小时的失败明细，排查上游报错。")
+			case "throttle":
+				out = append(out, "连续两小时触发限流提醒，检查上游可用额度与挂牌限额。")
+			case "latency":
+				out = append(out, "连续两小时首字较慢，核对输入长度、上游排队与线路延迟。")
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
 	}
 	r := in.Route
 	switch {
@@ -338,8 +373,10 @@ func BuildHints(in HintInput) []string {
 	front20 := in.Price != nil && in.Price.Band == "cheapest20" && in.Price.Same == 0
 	tiedLow := in.Price != nil && in.Price.Band == "tied_lowest"
 	q := in.Quality
-	lowSucc := q.SuccessRatePPM != nil && q.ModelSuccessPPM != nil && *q.SuccessRatePPM+20_000 < *q.ModelSuccessPPM
-	slow := q.TTFTP50Ms != nil && q.ModelTTFTP50Ms != nil && *q.ModelTTFTP50Ms > 0 && *q.TTFTP50Ms*2 > *q.ModelTTFTP50Ms*3
+	// 经营提醒只在足量样本下解释指标。发生客户端断开时不把损失全归因给卖家。
+	enough := q.ReqN-q.Err429N-in.ClientClosed >= in.MinSamples
+	lowSucc := enough && in.ClientClosed == 0 && q.SuccessRatePPM != nil && q.ModelSuccessPPM != nil && *q.SuccessRatePPM+20_000 < *q.ModelSuccessPPM
+	slow := in.Timed >= in.MinSamples && q.TTFTP50Ms != nil && q.ModelTTFTP50Ms != nil && *q.ModelTTFTP50Ms > 0 && *q.TTFTP50Ms*2 > *q.ModelTTFTP50Ms*3
 	if r.CandidateN >= hintMinCandidates && r.SharePPM != nil && r.ModelSharePPM != nil {
 		share, avg := *r.SharePPM, *r.ModelSharePPM
 		low := share*10 < avg*6 // 低于平均的 60%
@@ -364,7 +401,7 @@ func BuildHints(in HintInput) []string {
 				out = append(out, tiedLowHint(in.Price.Same))
 				said = true
 			}
-			if !said {
+			if !said && enough && in.ClientClosed == 0 {
 				out = append(out, "路由份额低于同模型平均，但价格与质量都不算落后；份额还受买家路由设置影响，可继续观察。")
 			}
 		case share >= avg && front20:
@@ -384,7 +421,7 @@ func BuildHints(in HintInput) []string {
 		}
 	}
 	// 失败原因：失败占比 ≥ 5% 且至少 10 条时，按最多的那类给方向
-	if in.FailN >= 10 && q.ReqN > 0 && in.FailN*20 >= q.ReqN {
+	if in.FailN >= 10 && q.ReqN >= in.MinSamples && q.ReqN > 0 && in.FailN*20 >= q.ReqN {
 		switch in.TopFail {
 		case FailRateLimited:
 			if in.RPMLimit > 0 {
@@ -397,11 +434,18 @@ func BuildHints(in HintInput) []string {
 		case FailRejected:
 			out = append(out, "失败以上游拒绝请求（4xx）为主，可检查上游 Key 的权限、模型名映射和上下文长度限制。")
 		case FailClientClosed:
-			out = append(out, "失败以买家中途断开为主，通常与首字延迟或输出速度偏慢有关。")
+			out = append(out, "失败以买家中途断开为主，单凭断开记录无法判定上游故障。")
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, "各项指标与同模型相比没有明显短板，可继续保持。")
+		switch {
+		case !enough:
+			out = append(out, "排除限流和客户端断开后，样本不足，暂不判断服务质量。")
+		case in.ClientClosed > 0:
+			out = append(out, "统计期内有客户端断开，可查看明细核对原因。")
+		default:
+			out = append(out, "各项指标与同模型相比没有明显短板，可继续保持。")
+		}
 	}
 	return out
 }
@@ -451,14 +495,28 @@ type AnalyticsFilter struct {
 	ListingID int64
 }
 
+type analyticsSelection struct {
+	list      []*alisting
+	buyers    buyerSeries
+	truncated bool
+}
+
+// 生效区间与公开市场一致。定时价格生效时，挂牌的 current_price_id 可能尚未切换。
+const analyticsPrice = ` LATERAL (
+    SELECT p.price_in, p.price_out FROM listing_prices p
+    WHERE p.listing_id=l.id AND p.canceled_at IS NULL AND p.effective_from <= $3
+      AND (p.effective_to IS NULL OR p.effective_to > $3)
+    ORDER BY p.effective_from DESC LIMIT 1
+) p ON true `
+
 // ComputeSellerAnalytics 算卖家 sellerID 在 [from, to]（北京日，含两端）的经营分析。
 // 返回按挂牌的结果（含每个挂牌的按日数据）；调用方再组装概览或单挂牌视图。
 func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, from, to, now time.Time, w Weights, minSamples int64,
-	f AnalyticsFilter) ([]*alisting, error) {
+	f AnalyticsFilter) (*analyticsSelection, error) {
 	start, end := from.UTC(), now.UTC()
 	dayList := daysBetween(from, to)
 	// 1. 本人挂牌
-	args := []any{sellerID, []int16{enum.ListingListed, enum.ListingPaused, enum.ListingDelisted}}
+	args := []any{sellerID, []int16{enum.ListingListed, enum.ListingPaused, enum.ListingDelisted}, now}
 	cond := ""
 	if f.Model != "" {
 		args = append(args, f.Model)
@@ -468,10 +526,13 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		args = append(args, f.ListingID)
 		cond += fmt.Sprintf(" AND l.id = $%d", len(args))
 	}
-	args = append(args, analyticsMaxListings)
-	rows, err := q.Query(ctx, `SELECT l.id, l.short_code, a.name, l.model_code, l.status, l.rpm_limit, p.price_in, p.price_out
+	args = append(args, analyticsMaxListings+1)
+	rows, err := q.Query(ctx, `SELECT l.id, l.short_code,
+        CASE WHEN a.seller_id=l.seller_id THEN a.name ELSE '采购挂牌' END,
+        CASE WHEN a.seller_id=l.seller_id AND l.po_item_id IS NULL THEN a.id END,
+        l.model_code, l.status, l.rpm_limit, p.price_in, p.price_out
 		FROM listings l JOIN assets a ON a.id = l.asset_id
-		LEFT JOIN listing_prices p ON p.id = l.current_price_id
+		LEFT JOIN `+analyticsPrice+`
 		WHERE l.seller_id = $1 AND l.status = ANY($2)`+cond+`
 		ORDER BY l.model_code, l.id LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
@@ -482,9 +543,13 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 	for rows.Next() {
 		x := &alisting{fails: map[string]int64{}, days: map[string]*AnalyticsDay{}}
 		var st int16
-		if err := rows.Scan(&x.id, &x.out.ShortCode, &x.out.AssetName, &x.out.ModelCode, &st, &x.rpm, &x.out.PriceIn, &x.out.PriceOut); err != nil {
+		var assetID *int64
+		if err := rows.Scan(&x.id, &x.out.ShortCode, &x.out.AssetName, &assetID, &x.out.ModelCode, &st, &x.rpm, &x.out.PriceIn, &x.out.PriceOut); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if assetID != nil {
+			x.out.AssetID = ids.Format(ids.Asset, *assetID)
 		}
 		x.out.ListingID = ids.Format(ids.Listing, x.id)
 		x.out.Status = enum.ListingStatus(st)
@@ -503,7 +568,11 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		return nil, err
 	}
 	if len(list) == 0 {
-		return list, nil
+		return &analyticsSelection{}, nil
+	}
+	truncated := len(list) > analyticsMaxListings
+	if truncated {
+		list = list[:analyticsMaxListings]
 	}
 	lids := make([]int64, len(list))
 	models := []string{}
@@ -591,51 +660,9 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		return nil, err
 	}
 
-	// 4. 成交收入与失败原因（usage_records_seller_idx，一次扫描）
-	rows, err = q.Query(ctx, `SELECT listing_id, ((request_time AT TIME ZONE 'Asia/Shanghai')::date)::text AS day, billing_state,
-		  CASE WHEN billing_state = $5 THEN COALESCE(status_code, 0) ELSE 0 END::int AS sc,
-		  CASE WHEN billing_state = $5 THEN COALESCE(error_code, '') ELSE '' END AS ec,
-		  CASE WHEN billing_state = $5 THEN client_disconnected ELSE false END AS cd,
-		  count(*)::bigint, COALESCE(sum(seller_income), 0)::bigint
-		FROM usage_records
-		WHERE seller_id = $1 AND request_time >= $2 AND request_time < $3 AND listing_id = ANY($4)
-		  AND (billing_state = $6 OR (billing_state = $5 AND COALESCE(status_code, 0) NOT IN (400, 403, 413)))
-		GROUP BY 1, 2, 3, 4, 5, 6`, sellerID, start, end.Add(time.Second), lids, enum.BillingFailed, enum.BillingCharged)
+	// 4. 成交收入、买家和失败原因共用一次用量扫描。
+	buyers, err := loadTrades(ctx, q, sellerID, start, end, lids, byID)
 	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var lid, n, inc int64
-		var day, ec string
-		var bs int16
-		var sc int
-		var cd bool
-		if err := rows.Scan(&lid, &day, &bs, &sc, &ec, &cd, &n, &inc); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		x := byID[lid]
-		if x == nil {
-			continue
-		}
-		x.hasData = true
-		d := x.days[day]
-		if bs == enum.BillingCharged {
-			x.out.IncomeMicros += inc
-			x.out.ChargedN += n
-			if d != nil {
-				d.IncomeMicros += inc
-			}
-			continue
-		}
-		x.fails[failClass(sc, ec, cd)] += n
-		x.out.FailN += n
-		if d != nil {
-			d.FailN += n
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -645,8 +672,8 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		c  int64
 	}{}
 	rows, err = q.Query(ctx, `SELECT l.id, l.model_code, p.price_in, p.price_out FROM listings l
-		JOIN listing_prices p ON p.id = l.current_price_id
-		WHERE l.model_code = ANY($1) AND l.status = $2`, models, enum.ListingListed)
+		JOIN `+analyticsPrice+`
+		WHERE l.model_code = ANY($1) AND l.status = $2`, models, enum.ListingListed, now)
 	if err != nil {
 		return nil, err
 	}
@@ -717,6 +744,18 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		return nil, err
 	}
 
+	// 经营周期和近两小时质量使用各自的窗口。只读取本人可在质量报告核查的挂牌。
+	active := make([]int64, 0, len(list))
+	for _, x := range list {
+		if int16(x.out.Status) != enum.ListingDelisted {
+			active = append(active, x.id)
+		}
+	}
+	recent, err := LoadRecentQuality(ctx, q, active, now, minSamples)
+	if err != nil {
+		return nil, err
+	}
+
 	// 8. 组装
 	kept := list[:0]
 	for _, x := range list {
@@ -724,6 +763,9 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 			continue // 已下架且统计期内没有数据的不列
 		}
 		o := &x.out
+		if r := recent[x.id]; r != nil && r.Status != "quiet" {
+			o.Recent = r
+		}
 		o.Route.SharePPM = ratioPPM(o.Route.SelectedN, o.Route.CandidateN)
 		if ms, ok := modelShare[o.ModelCode]; ok {
 			o.Route.ModelSharePPM = ratioPPM(ms[0], ms[1])
@@ -749,7 +791,7 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 		if len(o.Failures) > 0 {
 			top = o.Failures[0].Class
 		}
-		o.Hints = BuildHints(HintInput{Listed: int16(o.Status) == enum.ListingListed, Days: len(dayList), Route: o.Route, Price: o.Price,
+		o.Hints = BuildHints(HintInput{Recent: o.Recent, MinSamples: max(minSamples, 1), ClientClosed: x.fails[FailClientClosed], Timed: min(x.ttftN, o.Quality.SuccessN), Listed: int16(o.Status) == enum.ListingListed, Days: len(dayList), Route: o.Route, Price: o.Price,
 			Quality: o.Quality, FailN: o.FailN, TopFail: top, RPMLimit: x.rpm})
 		for _, d := range x.days {
 			finishDay(d)
@@ -760,7 +802,7 @@ func ComputeSellerAnalytics(ctx context.Context, q db.Querier, sellerID int64, f
 	for _, x := range kept {
 		x.modelSel = modelShare[x.out.ModelCode][0]
 	}
-	return kept, nil
+	return &analyticsSelection{list: kept, buyers: buyers, truncated: truncated}, nil
 }
 
 func finishDay(d *AnalyticsDay) {
@@ -778,13 +820,15 @@ func daysBetween(from, to time.Time) []string {
 	return out
 }
 
-// mergeTrend 把若干挂牌的按日数据相加。
-func mergeTrend(list []*alisting, from, to time.Time) []AnalyticsDay {
+// 按日买家在查询范围内去重，不能累加各挂牌的人数。
+func (scope *analyticsSelection) trend(from, to time.Time) []AnalyticsDay {
+	list := scope.list
 	dl := daysBetween(from, to)
 	out := make([]AnalyticsDay, len(dl))
 	for i, day := range dl {
 		t := &out[i]
 		t.Day = day
+		t.PaidBuyers = scope.buyers.days[day]
 		for _, x := range list {
 			d := x.days[day]
 			if d == nil {
@@ -874,12 +918,33 @@ func (h *handlers) sellerAnalytics(w http.ResponseWriter, r *http.Request) error
 	}
 	model := strings.TrimSpace(r.URL.Query().Get("model"))
 	wts := LoadWeights(ctx, h.d.Settings)
-	list, err := ComputeSellerAnalytics(ctx, h.d.DB, uid, from, to, now, wts, MinSamples(ctx, h.d.Settings), AnalyticsFilter{Model: model})
+	scope, err := ComputeSellerAnalytics(ctx, h.d.DB, uid, from, to, now, wts, MinSamples(ctx, h.d.Settings), AnalyticsFilter{Model: model})
 	if err != nil {
 		return err
 	}
-	out := AnalyticsResp{Days: days, From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Model: model, Weights: wts,
-		Listings: make([]AnalyticsListing, 0, len(list)), Models: buildModels(list), Trend: mergeTrend(list, from, to), Notice: AnalyticsNotice}
+	list := scope.list
+	out := AnalyticsResp{Buyers: scope.buyers.total, Truncated: scope.truncated, Days: days, From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Model: model, Weights: wts,
+		Listings: make([]AnalyticsListing, 0, len(list)), Models: buildModels(list), Trend: scope.trend(from, to), Notice: AnalyticsNotice}
+	out.Demands, err = h.sellerDemandOutcomes(ctx, uid, model, from, now)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	for i := range out.Models {
+		out.Models[i].Buyers = scope.buyers.models[out.Models[i].ModelCode]
+	}
+	// 模型下拉只补代码，避免切换统计范围时再扫一次所有挂牌的用量。
+	if model != "" || scope.truncated {
+		rows, err := h.d.DB.Query(ctx, `SELECT DISTINCT model_code FROM listings
+            WHERE seller_id=$1 AND status=ANY($2) ORDER BY model_code`, uid, []int16{enum.ListingListed, enum.ListingPaused, enum.ListingDelisted})
+		if err != nil {
+			return err
+		}
+		out.AvailableModels, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+	}
 	all := map[string]int64{}
 	for _, x := range list {
 		out.Listings = append(out.Listings, x.out)
@@ -909,15 +974,19 @@ func (h *handlers) sellerAnalyticsListing(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	wts := LoadWeights(ctx, h.d.Settings)
-	list, err := ComputeSellerAnalytics(ctx, h.d.DB, uid, from, to, now, wts, MinSamples(ctx, h.d.Settings), AnalyticsFilter{ListingID: lid})
+	scope, err := ComputeSellerAnalytics(ctx, h.d.DB, uid, from, to, now, wts, MinSamples(ctx, h.d.Settings), AnalyticsFilter{ListingID: lid})
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
+	if len(scope.list) == 0 {
 		return httpx.NotFound("挂牌不存在")
 	}
-	httpx.OK(w, AnalyticsListingResp{Days: days, From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Weights: wts,
-		Listing: list[0].out, Trend: mergeTrend(list, from, to), Notice: AnalyticsNotice})
+	effects, err := listingPriceEffects(ctx, h.d.DB, uid, lid, from, now)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, AnalyticsListingResp{Days: days, From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Weights: wts, PriceChanges: effects,
+		Listing: scope.list[0].out, Trend: scope.trend(from, to), Notice: AnalyticsNotice})
 	return nil
 }
 

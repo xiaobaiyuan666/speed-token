@@ -20,7 +20,7 @@ func (h *handlers) listingDisputeTodos(ctx context.Context, now time.Time, view 
 	// 计量、对账暂停只能运营复核解除；指纹、附加量暂停由系统自动重测，只有系统判了例外（listing_auto_retests.human_reason）才进待办
 	// （条件同 review.PausedNeedHumanSQL）；OldestAt = 暂停最久的那个（显示已暂停时长）
 	if err := q.QueryRow(ctx, `SELECT count(*), min(COALESCE(l.paused_at, l.status_changed_at)) FROM listings l WHERE l.status = $1
-		AND (l.pause_reason = ANY($2) OR (l.pause_reason = ANY($3) AND EXISTS (SELECT 1 FROM listing_auto_retests t WHERE t.listing_id = l.id AND t.human_reason IS NOT NULL)))`,
+		AND (l.pause_reason = ANY($2) OR (l.pause_reason = ANY($3) AND EXISTS (SELECT 1 FROM listing_auto_retests t WHERE t.listing_id = l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason AND (t.human_reason IS NOT NULL OR t.next_at IS NULL))))`,
 		enum.ListingPaused, []string{enum.PauseMetering, enum.PauseReconcile}, []string{enum.PauseFingerprint, enum.PauseOverhead}).Scan(&n, &oldest); err != nil {
 		return err
 	}

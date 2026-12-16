@@ -9,6 +9,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
+import { disputeProgress } from '@/utils/dispute-timeline'
+import { useDisputeClock } from '@/composables/dispute-clock'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Money from '@/components/Money.vue'
@@ -28,7 +30,7 @@ import {
 } from '@/api/console/disputes'
 import { getLog } from '@/api/console/usage'
 import { statusOptions } from '@/utils/status'
-import { formatFromNow, formatTime } from '@/utils/format'
+import { formatTime } from '@/utils/format'
 import { useSessionStore } from '@/stores/session'
 import DisputeDrawer from './Disputes/DisputeDrawer.vue'
 import { errMsg } from './Usage/util'
@@ -40,6 +42,8 @@ const session = useSessionStore()
 
 type Tab = 'mine' | 'received'
 const tab = computed<Tab>(() => (route.meta.workspace === 'seller' ? 'received' : 'mine'))
+const now = useDisputeClock()
+const queue = ref<'reply' | 'confirm'>()
 
 const STATUS_OPTIONS = statusOptions('dispute').map((o) => ({ label: o.label, value: o.value.toLowerCase() }))
 const REASON_OPTIONS = (Object.entries(DISPUTE_REASON_LABEL) as [DisputeReason, string][]).map(([value, label]) => ({ value, label }))
@@ -87,9 +91,14 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const q = { page: page.value, page_size: PAGE_SIZE, status: applied.status || undefined, reason: applied.reason || undefined }
+    const q = { page: page.value, page_size: PAGE_SIZE, queue: queue.value, status: applied.status || undefined, reason: applied.reason || undefined }
     const r = tab.value === 'mine' ? await listMyDisputes(q, { silent: true }) : await listReceivedDisputes(q, { silent: true })
     if (my !== seq) return
+    if (!r.items?.length && page.value > 1) {
+      page.value = Math.max(1, Math.ceil(r.total / PAGE_SIZE))
+      void load()
+      return
+    }
     rows.value = r.items ?? []
     total.value = r.total
     loaded.value = true
@@ -109,6 +118,7 @@ function search() {
   load()
 }
 function resetFilters() {
+  queue.value = undefined
   filters.status = ''
   filters.reason = ''
   search()
@@ -117,7 +127,12 @@ function onPage(p: number) {
   page.value = p
   load()
 }
-const filtered = computed(() => !!applied.status || !!applied.reason)
+const filtered = computed(() => !!queue.value || !!applied.status || !!applied.reason)
+function toggleQueue() {
+  queue.value = queue.value ? undefined : tab.value === 'mine' ? 'confirm' : 'reply'
+  filters.status = ''
+  search()
+}
 
 onMounted(() => {
   session.ensureLoaded()
@@ -147,9 +162,9 @@ function openFromQuery() {
     .catch(() => Message.warning('没有找到这笔争议'))
 }
 function onChanged(d: Dispute) {
-  const i = rows.value.findIndex((r) => r.id === d.id)
-  if (i >= 0) rows.value[i] = { ...rows.value[i], ...d }
-  current.value = rows.value[i] ?? d
+  current.value = d
+  // 回应、撤回会移出当前队列。重提会另开新案，原案也须同步重提资格。
+  void load()
 }
 
 function confirmWithdraw(d: Dispute) {
@@ -173,9 +188,9 @@ function confirmWithdraw(d: Dispute) {
   })
 }
 
-const ACTIVE = new Set(['open', 'seller_reply', 'arbitrating'])
-const needReply = (d: Dispute) =>
-  d.status === 'seller_reply' && !d.seller_reply && !!d.seller_reply_deadline && new Date(d.seller_reply_deadline) > new Date()
+const displayRows = computed(() => rows.value.map(d => ({
+  ...d, progress: disputeProgress(d, tab.value === 'mine' ? 'buyer' : 'seller', now.value, session.canSell),
+})))
 </script>
 
 <template>
@@ -195,7 +210,8 @@ const needReply = (d: Dispute) =>
     <div class="st-card">
 
       <div class="dp__filters">
-        <a-select v-model="filters.status" :options="STATUS_OPTIONS" placeholder="状态" allow-clear style="width: 150px" />
+        <a-button :type="queue ? 'primary' : 'outline'" :aria-pressed="!!queue" @click="toggleQueue">{{ tab === 'mine' ? '待我确认退款' : '待我回应' }}</a-button>
+        <a-select v-model="filters.status" :disabled="!!queue" :options="STATUS_OPTIONS" placeholder="状态" allow-clear style="width: 150px" />
         <a-select v-model="filters.reason" :options="REASON_OPTIONS" placeholder="原因" allow-clear style="width: 170px" />
         <div class="dp__filters-right">
           <a-button type="primary" @click="search">查询</a-button>
@@ -204,7 +220,7 @@ const needReply = (d: Dispute) =>
       </div>
 
       <a-alert v-if="tab === 'received'" type="info" class="dp__tip">
-        这里只列出指向你挂牌的争议，不显示买家身份。平台初筛后会通知你回应：期限内可回应一次并上传材料；期限过后进入待裁决，不会自动判任何一方胜。
+        每笔争议可在期限内回应一次。超期后由平台处理，符合条件的按证据自动退款。
       </a-alert>
 
       <a-alert v-if="loadError" type="error" class="dp__tip">
@@ -214,8 +230,9 @@ const needReply = (d: Dispute) =>
 
       <a-table
         v-else
-        :data="rows"
+        :data="displayRows"
         :loading="loading"
+        :scroll="{ x: tab === 'mine' ? 1090 : 970 }"
         row-key="id"
         :bordered="false"
         :pagination="total > PAGE_SIZE ? { current: page, pageSize: PAGE_SIZE, total, showTotal: true } : false"
@@ -232,10 +249,10 @@ const needReply = (d: Dispute) =>
           <EmptyState v-else title="没有收到争议" description="买家对你挂牌的扣费有疑问时，争议会出现在这里。" />
         </template>
         <template #columns>
-          <a-table-column title="争议号" :width="210">
+          <a-table-column title="争议号" :width="190">
             <template #cell="{ record }"><CopyText :text="record.dispute_no" /></template>
           </a-table-column>
-          <a-table-column title="请求 ID" :width="190">
+          <a-table-column title="请求 ID" :width="166">
             <template #cell="{ record }">
               <template v-if="record.items.length">
                 <a-tooltip :content="record.items.map((i: { request_id: string }) => i.request_id).join('\n')">
@@ -247,10 +264,10 @@ const needReply = (d: Dispute) =>
               <span v-else>—</span>
             </template>
           </a-table-column>
-          <a-table-column v-if="tab === 'mine'" title="卖家" :width="140">
+          <a-table-column v-if="tab === 'mine'" title="卖家" :width="120">
             <template #cell="{ record }">{{ sellerOf(record) ?? '—' }}</template>
           </a-table-column>
-          <a-table-column title="原因" :width="120">
+          <a-table-column title="原因" :width="97">
             <template #cell="{ record }">{{ DISPUTE_REASON_LABEL[record.reason as DisputeReason] ?? record.reason }}</template>
           </a-table-column>
           <a-table-column title="争议金额" :width="120" align="right">
@@ -259,21 +276,23 @@ const needReply = (d: Dispute) =>
               <div v-if="record.refund_amount_micros" class="dp__refund">退 <Money :value="record.refund_amount_micros" detail /></div>
             </template>
           </a-table-column>
-          <a-table-column title="状态" :width="130">
+          <a-table-column title="处理进度" :width="155">
             <template #cell="{ record }">
-              <StatusTag kind="dispute" :value="disputeTagValue(record.status)" />
-              <div v-if="tab === 'received' && needReply(record)" class="dp__due">{{ formatFromNow(record.seller_reply_deadline) }}截止回应</div>
-              <div v-else-if="record.can_appeal" class="dp__muted">可申请复核</div>
+              <a-tag v-if="record.progress.badge" size="small" class="st-tag st-tag--orange">{{ record.progress.badge }}</a-tag>
+              <StatusTag v-else kind="dispute" :value="disputeTagValue(record.status)" />
+              <div v-if="record.progress.note" :class="record.progress.canConfirm || record.progress.canReply || record.progress.pending ? 'dp__due' : 'dp__muted'">{{ record.progress.note }}</div>
             </template>
           </a-table-column>
-          <a-table-column title="提交时间" :width="150">
-            <template #cell="{ record }"><span class="st-num">{{ formatTime(record.created_at, 'YYYY-MM-DD HH:mm') }}</span></template>
+          <a-table-column title="提交时间" :width="122">
+            <template #cell="{ record }">
+              <span class="st-num">{{ formatTime(record.created_at, 'YYYY-MM-DD') }}</span>
+              <div class="dp__muted">{{ formatTime(record.created_at, 'HH:mm:ss') }}</div>
+            </template>
           </a-table-column>
           <a-table-column title="操作" :width="120" fixed="right">
             <template #cell="{ record }">
-              <a-button type="text" size="small" @click="openDetail(record)">查看</a-button>
-              <a-button v-if="tab === 'mine' && ACTIVE.has(record.status)" type="text" size="small" status="danger" @click="confirmWithdraw(record)">撤回</a-button>
-              <a-button v-if="tab === 'received' && needReply(record)" type="text" size="small" @click="openDetail(record)">回应</a-button>
+              <a-button type="text" size="small" @click="openDetail(record)">{{ record.progress.canConfirm ? '确认退款' : record.progress.canReply ? '查看并回应' : '查看' }}</a-button>
+              <a-button v-if="record.progress.canWithdraw && !record.progress.canConfirm" type="text" size="small" status="danger" @click="confirmWithdraw(record)">撤回</a-button>
             </template>
           </a-table-column>
         </template>

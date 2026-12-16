@@ -41,6 +41,7 @@ test('路由配置「高级设置」：默认收起（?adv=1 展开），收起�
   assert.equal(advancedSummary({}), '')
   assert.equal(advancedSummary({ self_only: true, allow_overhead: true }), '只用自营 · 允许附加提示词')
   const prefs = {
+    allow_sellers: null,
     exclude_sellers: [{ ref: 'aaaaaa', display_name: 'A' }],
     max_price_in_micros_per_m: 2_000_000,
     max_price_out_micros_per_m: null,

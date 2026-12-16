@@ -389,15 +389,26 @@ func TestOverheadSamplingRecheck(t *testing.T) {
 		if !strings.Contains(body, "22000") || !strings.Contains(body, "27000") {
 			t.Fatalf("notice %q", body)
 		}
-		// 暂停中卖家申请重新验真：附加量回落也不自动恢复（运营复核）
+		// 本次暂停的时间必须有效。无人工接管或其他例外时，附加量回落且全量验真通过可恢复。
+		var started time.Time
+		if err := pool.QueryRow(ctx, "SELECT paused_at FROM listings WHERE id=$1", f.listingID).Scan(&started); err != nil || started.IsZero() {
+			t.Fatalf("missing pause timestamp: %v", err)
+		}
 		s2, _ := newTestService(t, pool, &fakeProber{prices: f.prices, overhead: 22000})
 		if _, err := Start(ctx, pool, StartInput{ListingID: f.listingID, Trigger: enum.TriggerManual, Scope: ScopeFull, RequestedByType: enum.ActorUser,
 			RequestedBy: f.sellerID}); err != nil {
 			t.Fatal(err)
 		}
 		runAll(t, s2)
-		if o := readOverhead(t, f); o.status != enum.ListingPaused || o.pauseReason != enum.PauseOverhead {
-			t.Fatalf("auto resumed %+v", o)
+		if r := latestReport(t, pool, f.listingID); r.State != StateFinished || r.Verdict == nil || *r.Verdict != enum.VerdictPass {
+			t.Fatalf("failed to complete overhead recheck, state=%d verdict=%v", r.State, r.Verdict)
+		}
+		if o := readOverhead(t, f); o.status != enum.ListingListed || o.pauseReason != "" {
+			t.Fatalf("normal overhead not restored %+v", o)
+		}
+		var fresh bool
+		if err := pool.QueryRow(ctx, "SELECT paused_at IS NULL AND status_changed_at >= $2 FROM listings WHERE id=$1", f.listingID, started).Scan(&fresh); err != nil || !fresh {
+			t.Fatalf("restored listing inherited stale cycle: %v", err)
 		}
 	})
 

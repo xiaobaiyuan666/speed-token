@@ -153,6 +153,7 @@ func (x *exchange) relayResponses(resp *http.Response, lst *Listing, m *Meter, t
 		return &attemptFail{err: errUpstream, retryable: true}
 	}
 	if int64(len(b)) > limit {
+		m.responseLimit = true
 		g.log.Warn("gateway: response too large", "request_id", m.RequestID)
 		m.StatusCode, m.ErrorCode = 502, string(httpx.CodeUpstreamError)
 		return &attemptFail{err: errUpstream}
@@ -417,20 +418,18 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 				if o := og.Finish(); o != nil { // response.completed 带全文：先查最后一段
 					return safetyStop(o)
 				}
-				if first {
-					commit()
-					first = false
-				}
-				if !native && !bld.done {
+				// 直通必须等到响应级结束事件，条目级 *.done 不能代替整条响应。
+				if !first && !native && cnt.streamFinished() {
 					var out []byte
 					bld.end(&out)
-					if !write(out) {
-						return nil
+					if write(out) {
+						finish(http.StatusOK, "")
 					}
+					return nil
 				}
-				finish(http.StatusOK, "")
-				return nil
+				err = io.ErrUnexpectedEOF
 			}
+			m.responseLimit = errors.Is(err, errChunkTooLarge)
 			g.log.Warn("gateway: stream read failed", "request_id", m.RequestID, "err", err)
 			if first {
 				finish(502, string(httpx.CodeUpstreamError))
@@ -442,6 +441,7 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 		idle.Reset(g.idleTimeout)
 		total += int64(len(ev.raw))
 		if total > maxTotal {
+			m.responseLimit = true
 			g.log.Warn("gateway: stream too large", "request_id", m.RequestID)
 			if first {
 				finish(502, string(httpx.CodeUpstreamError))
@@ -486,6 +486,13 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 			midFail(e)
 			return nil
 		}
+		if first && ev.heartbeat() {
+			continue
+		}
+		if !native && first && string(d) == "[DONE]" {
+			finish(502, string(httpx.CodeUpstreamError))
+			return &attemptFail{err: errUpstream, retryable: true}
+		}
 		// 文本增量先过词库、取回护栏结论；会带出全文或结束响应的事件（*.done、response.completed、[DONE]）前做结束前检查
 		if og != nil {
 			var o *csOutcome
@@ -514,11 +521,13 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 		}
 		var out []byte
 		hasContent := false
+		complete := false
 		if native {
 			out = ev.raw
 			if len(rev.Response) > 0 {
 				switch rev.Type {
 				case "response.completed", "response.incomplete":
+					complete = rev.Response[0] == '{'
 					nativeUsage = responseUsage(rev.Response)
 				}
 			}
@@ -530,6 +539,7 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 			}
 		} else if string(d) == "[DONE]" {
 			bld.end(&out)
+			complete = true
 		} else if len(d) > 0 && d[0] == '{' {
 			su.Feed(sev)
 			hasContent = countChatChunk(cnt, d)
@@ -539,6 +549,9 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 					return safetyStop(o)
 				}
 			}
+		}
+		if len(out) == 0 {
+			continue
 		}
 		if first {
 			commit()
@@ -550,6 +563,10 @@ func (x *exchange) relayResponsesStream(resp *http.Response, lst *Listing, m *Me
 			m.TTFTMs = &t
 		}
 		if !write(out) {
+			return nil
+		}
+		if complete {
+			finish(http.StatusOK, "")
 			return nil
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,7 @@ func (s *Service) backoff(ctx context.Context) []time.Duration {
 type AutoRetestStatus struct {
 	Enabled      bool       `json:"enabled"`
 	Attempts     int        `json:"attempts"`
+	LastResult   string     `json:"last_result,omitempty"`
 	NextAt       *time.Time `json:"next_at"`
 	LastAt       *time.Time `json:"last_at"`
 	BudgetStop   bool       `json:"budget_stopped_today"` // 今天探针预算用完，停止自动重测（明天继续）
@@ -107,7 +109,7 @@ func (s *Service) RunAutoRetest(ctx context.Context) (int, error) {
 	now := s.now()
 	// 1. 跟踪表与当前暂停对齐：新暂停（或换了一轮暂停）建行 / 重置，恢复、下架的删掉
 	if _, err := s.DB.Exec(ctx, `DELETE FROM listing_auto_retests t USING listings l WHERE l.id = t.listing_id
-		AND (l.status <> $1 OR l.paused_at IS NULL OR l.paused_at <> t.paused_at)`, enum.ListingPaused); err != nil {
+		AND (l.status <> $1 OR l.paused_at IS NULL OR l.paused_at <> t.paused_at OR l.pause_reason IS DISTINCT FROM t.pause_reason)`, enum.ListingPaused); err != nil {
 		return 0, err
 	}
 	bo := s.backoff(ctx)
@@ -129,7 +131,12 @@ func (s *Service) RunAutoRetest(ctx context.Context) (int, error) {
 	if err := s.releaseStaleOverheadHuman(ctx, p, now); err != nil {
 		return 0, err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT listing_id FROM listing_auto_retests WHERE next_at IS NOT NULL AND next_at <= $1 ORDER BY next_at LIMIT 200`, now)
+	limit := pauseLimit(ctx, s.Settings)
+	rows, err := s.DB.Query(ctx, `SELECT t.listing_id FROM listing_auto_retests t
+		JOIN listings l ON l.id=t.listing_id AND l.paused_at=t.paused_at AND l.pause_reason=t.pause_reason
+		WHERE t.next_at <= $1 AND t.paused_at > $2 AND t.human_reason IS NULL
+		  AND l.status=$3 AND l.paused_by=$4 AND l.pause_reason=ANY($5)
+		ORDER BY t.next_at,t.listing_id LIMIT 200`, now, now.Add(-limit), enum.ListingPaused, enum.PausedBySystem, AutoRetestReasons)
 	if err != nil {
 		return 0, err
 	}
@@ -151,8 +158,22 @@ func (s *Service) RunAutoRetest(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// 调度停机、预算耗尽或卖家被冻结后只补一次检测，不追补已经错过的每一档。
+// attempts 只记真实排队次数，下一次按暂停起点选择尚未到达的时间。
+func nextRetestAfter(pausedAt, now time.Time, attempt int, bo []time.Duration) time.Time {
+	for i := attempt; i < len(bo); i++ {
+		if at := RetestDue(pausedAt, i, bo); at.After(now) {
+			return at
+		}
+	}
+	last := pausedAt.Add(bo[len(bo)-1])
+	days := max(1, attempt-len(bo)+1, int(now.Sub(last)/(24*time.Hour))+1)
+	return last.Add(time.Duration(days) * 24 * time.Hour)
+}
+
 func (s *Service) autoRetestOne(ctx context.Context, lid int64, p params, bo []time.Duration, now time.Time) (bool, error) {
 	started := false
+	cutoff := now.Add(-pauseLimit(ctx, s.Settings))
 	err := db.InTx(ctx, s.DB, func(tx pgx.Tx) error {
 		started = false
 		var attempts int
@@ -162,14 +183,18 @@ func (s *Service) autoRetestOne(ctx context.Context, lid int64, p params, bo []t
 		var mayList bool
 		if err := tx.QueryRow(ctx, `SELECT t.attempts, t.paused_at, t.pause_reason, l.seller_id,
 				EXISTS (SELECT 1 FROM users u JOIN seller_profiles sp ON sp.user_id = u.id WHERE u.id = l.seller_id AND u.status = $2 AND u.can_sell AND sp.status = $3)
-			FROM listing_auto_retests t JOIN listings l ON l.id = t.listing_id WHERE t.listing_id = $1 FOR UPDATE OF t`,
-			lid, enum.UserActive, enum.SellerApproved).Scan(&attempts, &pausedAt, &reason, &seller, &mayList); err != nil {
+			FROM listings l JOIN listing_auto_retests t ON l.id = t.listing_id
+			  AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason
+			WHERE t.listing_id=$1 AND t.next_at<=$4 AND t.paused_at>$5 AND t.human_reason IS NULL
+			  AND l.status=$6 AND l.paused_by=$7 AND l.pause_reason=ANY($8)
+			FOR UPDATE OF l,t SKIP LOCKED`,
+			lid, enum.UserActive, enum.SellerApproved, now, cutoff, enum.ListingPaused, enum.PausedBySystem, AutoRetestReasons).Scan(&attempts, &pausedAt, &reason, &seller, &mayList); err != nil {
 			if db.IsNoRows(err) {
 				return nil
 			}
 			return err
 		}
-		next := RetestDue(pausedAt, attempts+1, bo)
+		next := nextRetestAfter(pausedAt, now, attempts+1, bo)
 		if !mayList { // 卖家冻结、禁用期间即使通过也不会恢复，不花探针费用
 			_, err := tx.Exec(ctx, `UPDATE listing_auto_retests SET next_at = $2, updated_at = $3 WHERE listing_id = $1`, lid, next, now)
 			return err
@@ -202,6 +227,17 @@ func (s *Service) autoRetestOne(ctx context.Context, lid int64, p params, bo []t
 				next_at = GREATEST(next_at, $3), updated_at = $2 WHERE listing_id = $1`, lid, now, tomorrow)
 			return err
 		}
+		// 同轮的未完成重测不能被下一次调度当作普通抽检撤销。
+		var inFlight bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM verification_reports
+			WHERE listing_id=$1 AND state IN ($2,$3) AND created_at>=$4
+			  AND requested_by_type=$5 AND note IN ($6,$7))`, lid, StateQueued, StateRunning, pausedAt, enum.ActorSystem, AutoRetestNote, legacyAutoRetestNote).Scan(&inFlight); err != nil {
+			return err
+		}
+		if inFlight {
+			_, err := tx.Exec(ctx, `UPDATE listing_auto_retests SET next_at=$2,updated_at=$3 WHERE listing_id=$1`, lid, next, now)
+			return err
+		}
 		rid, err := Start(ctx, tx, StartInput{ListingID: lid, Trigger: enum.TriggerSample, Scope: ScopeFull, Note: AutoRetestNote, ReplaceQueuedSampling: true})
 		if errors.Is(err, ErrActive) { // 已有进行中的验真（卖家自己点了重测等）：顺延到下一档
 			_, err := tx.Exec(ctx, `UPDATE listing_auto_retests SET next_at = $2, updated_at = $3 WHERE listing_id = $1`, lid, next, now)
@@ -231,7 +267,9 @@ func (s *Service) remindPaused(ctx context.Context, now time.Time) error {
 			continue
 		}
 		rows, err := s.DB.Query(ctx, `SELECT t.listing_id, l.seller_id, t.paused_at FROM listing_auto_retests t JOIN listings l ON l.id = t.listing_id
-			WHERE t.paused_at <= $1 AND NOT ($2 = ANY(t.reminded_days)) LIMIT 500`, now.Add(-time.Duration(d)*24*time.Hour), d)
+			WHERE t.paused_at <= $1 AND NOT ($2 = ANY(t.reminded_days)) AND l.status=$3
+			  AND l.paused_at=t.paused_at AND l.pause_reason=t.pause_reason AND t.paused_at>$4
+			  ORDER BY t.paused_at,t.listing_id LIMIT 500`, now.Add(-time.Duration(d)*24*time.Hour), d, enum.ListingPaused, now.Add(-time.Duration(maxDays)*24*time.Hour))
 		if err != nil {
 			return err
 		}
@@ -254,7 +292,8 @@ func (s *Service) remindPaused(ctx context.Context, now time.Time) error {
 		}
 		for _, v := range list {
 			err := db.InTx(ctx, s.DB, func(tx pgx.Tx) error {
-				tag, err := tx.Exec(ctx, `UPDATE listing_auto_retests SET reminded_days = array_append(reminded_days, $2) WHERE listing_id = $1 AND NOT ($2 = ANY(reminded_days))`, v.lid, d)
+				tag, err := tx.Exec(ctx, `UPDATE listing_auto_retests SET reminded_days = array_append(reminded_days, $2) WHERE listing_id = $1 AND NOT ($2 = ANY(reminded_days)) AND paused_at=$3
+					AND EXISTS(SELECT 1 FROM listings l WHERE l.id=$1 AND l.status=$4 AND l.paused_at=$3 AND l.pause_reason=listing_auto_retests.pause_reason)`, v.lid, d, v.at, enum.ListingPaused)
 				if err != nil || tag.RowsAffected() == 0 {
 					return err
 				}
@@ -299,51 +338,88 @@ func StartAutoRetest(ctx context.Context, q db.Querier, assetID int64) (int, err
 
 // AutoRetestOf 返回一个挂牌的自动重测进度（卖家「我的卖出」）；没有在暂停的返回 nil。
 func AutoRetestOf(ctx context.Context, q db.Querier, st *settings.Store, listingID int64, now time.Time) (*AutoRetestStatus, error) {
-	var reason string
-	var pausedAt time.Time
-	var attempts int
-	var next, last *time.Time
-	var stopDay *time.Time
-	var human *string
-	var noteAt *time.Time
-	err := q.QueryRow(ctx, `SELECT t.pause_reason, t.paused_at, t.attempts, t.next_at, t.last_at, t.budget_stop_day::timestamp, t.human_reason, n.created_at
-		FROM listing_auto_retests t JOIN listings l ON l.id = t.listing_id
-		LEFT JOIN listing_pause_notes n ON n.listing_id = t.listing_id AND n.paused_at = t.paused_at
-		WHERE t.listing_id = $1 AND l.status = $2`, listingID, enum.ListingPaused).
-		Scan(&reason, &pausedAt, &attempts, &next, &last, &stopDay, &human, &noteAt)
-	if db.IsNoRows(err) {
-		return nil, nil
+	out, err := AutoRetestsOf(ctx, q, st, []int64{listingID}, now)
+	return out[listingID], err
+}
+
+func pauseLimit(ctx context.Context, st *settings.Store) time.Duration {
+	if st != nil {
+		if days, err := st.Int64(ctx, "pause_max_days"); err == nil && days > 0 {
+			return time.Duration(days) * 24 * time.Hour
+		}
 	}
+	return 30 * 24 * time.Hour
+}
+
+// AutoRetestsOf 批量读取正在暂停的挂牌。调度任务可能尚未运行，旧一轮的
+// 次数、人工复核与预算标记均不能沿用。未登记时按本轮暂停时间预估首次重测。
+func AutoRetestsOf(ctx context.Context, q db.Querier, st *settings.Store, listingIDs []int64, now time.Time) (map[int64]*AutoRetestStatus, error) {
+	out := make(map[int64]*AutoRetestStatus)
+	if len(listingIDs) == 0 {
+		return out, nil
+	}
+	lifetime := pauseLimit(ctx, st)
+	bo := (&Service{Settings: st}).backoff(ctx)
+	rows, err := q.Query(ctx, `SELECT l.id,l.paused_at,l.pause_reason,coalesce(l.paused_by,0),
+		t.listing_id IS NOT NULL,coalesce(t.attempts,0),t.next_at,t.last_at,
+		coalesce(t.budget_stop_day=($3::timestamptz AT TIME ZONE 'Asia/Shanghai')::date,false),t.human_reason,n.created_at,
+		coalesce(r.state,0),coalesce(r.verdict,0)
+		FROM listings l
+		LEFT JOIN listing_auto_retests t ON t.listing_id=l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason
+		LEFT JOIN listing_pause_notes n ON n.listing_id=l.id AND n.paused_at=l.paused_at
+		LEFT JOIN verification_reports r ON r.id=t.last_report_id AND r.listing_id=l.id AND r.created_at>=l.paused_at
+			AND (r.recovery_reason IS NULL OR r.recovery_reason=l.pause_reason)
+			AND EXISTS (SELECT 1 FROM assets a WHERE a.id=l.asset_id AND a.current_version_id IS NOT DISTINCT FROM r.asset_version_id)
+		WHERE l.id=ANY($1) AND l.status=$2 AND l.paused_at IS NOT NULL AND l.pause_reason IS NOT NULL`, listingIDs, enum.ListingPaused, now)
 	if err != nil {
 		return nil, err
 	}
-	maxDays := int64(30)
-	if st != nil {
-		if v, err := st.Int64(ctx, "pause_max_days"); err == nil && v > 0 {
-			maxDays = v
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var reason string
+		var paused time.Time
+		var by, state, verdict int16
+		var tracked bool
+		x := &AutoRetestStatus{Enabled: true}
+		if err := rows.Scan(&id, &paused, &reason, &by, &tracked, &x.Attempts, &x.NextAt, &x.LastAt, &x.BudgetStop, &x.HumanReason, &x.NoteAt, &state, &verdict); err != nil {
+			return nil, err
 		}
-	}
-	delist := pausedAt.Add(time.Duration(maxDays) * 24 * time.Hour)
-	out := &AutoRetestStatus{Enabled: true, Attempts: attempts, NextAt: next, LastAt: last, DelistAt: &delist, HumanReason: human, NoteAt: noteAt}
-	isAuto := false
-	for _, r := range AutoRetestReasons {
-		if r == reason {
-			isAuto = true
+		delist := paused.Add(lifetime)
+		x.DelistAt = &delist
+		switch State(state) {
+		case StateQueued:
+			x.LastResult = "pending"
+		case StateRunning:
+			x.LastResult = "running"
+		case StateFinished:
+			if verdict != 0 {
+				x.LastResult = enum.Verdict(verdict).Code()
+			}
+		case StateCancelled:
+			x.LastResult = "canceled"
+		case StateError:
+			x.LastResult = "error"
 		}
+		switch {
+		case reason == enum.PauseUpstreamAuth:
+			x.NeedsNewKey = true
+		case reason == enum.PauseMetering || reason == enum.PauseReconcile || x.HumanReason != nil:
+			x.ReviewNeeded = true
+		case by == enum.PausedBySystem && slices.Contains(AutoRetestReasons, reason):
+			if !tracked {
+				first := RetestDue(paused, 0, bo)
+				x.NextAt = &first
+			} else if x.NextAt == nil {
+				x.Repeated = true
+			}
+		}
+		if by != enum.PausedBySystem || !slices.Contains(AutoRetestReasons, reason) || x.ReviewNeeded || (x.NextAt != nil && !x.NextAt.Before(delist)) || !now.Before(delist) {
+			x.NextAt = nil
+		}
+		out[id] = x
 	}
-	switch {
-	case reason == enum.PauseUpstreamAuth:
-		out.NeedsNewKey = true
-	case reason == enum.PauseMetering || reason == enum.PauseReconcile || human != nil:
-		out.ReviewNeeded = true
-	case isAuto && next == nil:
-		out.Repeated = true
-	}
-	if stopDay != nil {
-		today := beijingDayStart(now).In(clock.Shanghai)
-		out.BudgetStop = stopDay.Format(time.DateOnly) == today.Format(time.DateOnly)
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func isAutoRetest(rep *reportRow) bool {

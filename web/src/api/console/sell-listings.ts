@@ -90,6 +90,10 @@ export interface SellerListing extends ListingOverhead, ListingDataPolicy {
   paused_at: ISOTime | null
   /** 暂停中挂牌的系统自动重测进度；未暂停为 null */
   auto_retest?: ListingAutoRetest | null
+  /** 当前暂停周期内，卖家有权查看的恢复任务。 */
+  recovery_task?: { kind: 'resume' | 'reverify'; status: 'queued' | 'running'; id: ID }
+  /** 当前暂停期间最近一次已完成的恢复尝试。只返回归类结果，不含上游报错。 */
+  recovery_result?: { kind: 'resume' | 'reverify'; id: ID; result: string; finished_at: ISOTime }
   verify_status: VerifyStatusCode
   last_verified_at: ISOTime | null
   last_report_id: ID | null
@@ -353,6 +357,7 @@ export interface VerificationReport {
 }
 
 export interface VerificationList extends Page<VerificationReport> {
+  recheck?: { revision: string; status: ListingStatusCode; paused_at: ISOTime | null; pause_reason: string | null; busy: boolean }
   quota: { daily_max: number; used: number; next_available_at: ISOTime | null }
 }
 
@@ -443,12 +448,37 @@ export interface ListingQuery extends PageQuery {
   /** 多个资产（逗号分隔，最多 100 个；我的挂牌只拉本页资产下的挂牌） */
   asset_ids?: string
   status?: ListingStatusCode
+  pause_reason?: string
   /** 平台模型名 */
   model?: string
   source?: SourceTag
   tab?: AssetTab
   q?: string
 }
+/** 近七天最近一次解除暂停后的交付，排除客户自用、探针和中间重试。 */
+export interface RecoveryFollowup {
+  id: ID
+  asset_id: ID
+  asset_name: string
+  model_code: string
+  short_code: string | null
+  restored_at: ISOTime
+  recoveries: number
+  previous_reason: string
+  paused_at?: ISOTime
+  pause_reason?: string
+  last_request_at?: ISOTime
+  delivered: number
+  interrupted: number
+  failed: number
+  limited: number
+  disconnected: number
+  other: number
+}
+
+export const listRecoveries = (q: PageQuery & Pick<ListingQuery, 'model' | 'source' | 'q'> & { status?: 'paused' | 'listed' }, o?: O) =>
+  http.get<Page<RecoveryFollowup>>('/console/sell/listings', { ...o, query: { ...q, recovery: 'recent' } })
+
 export const listListings = (q?: ListingQuery, o?: O) => http.get<Page<SellerListing>>('/console/sell/listings', { ...o, query: { ...q } })
 export const pauseListing = (id: ID, o?: O) => http.post<ListingActionResp>(p`/console/sell/listings/${id}/pause`, undefined, o)
 export const resumeListing = (id: ID, o?: O) => http.post<ListingActionResp>(p`/console/sell/listings/${id}/resume`, undefined, o)
@@ -465,7 +495,7 @@ export const submitStatementOfFact = (id: ID, body: { text: string; file_keys?: 
   http.post<unknown>(p`/console/sell/listings/${id}/statements-of-fact`, body, o)
 export const listListingVerifications = (id: ID, q?: PageQuery, o?: O) =>
   http.get<VerificationList>(p`/console/sell/listings/${id}/verifications`, { ...o, query: { ...q } })
-export const requestReverify = (id: ID, body?: { note?: string }, o?: O) =>
+export const requestReverify = (id: ID, body?: { note?: string; expected_revision?: string }, o?: O) =>
   http.post<VerificationReport>(p`/console/sell/listings/${id}/verifications`, body ?? {}, o)
 /** 同步等最多 30 秒；超时返回 state=queued/running，再用 getSelfTest 轮询 */
 export const selfTestListing = (id: ID, body: { prompt?: string; stream?: boolean }, o?: O) =>
@@ -478,6 +508,7 @@ export interface ListingAutoRetest {
   attempts: number
   next_at: ISOTime | null
   last_at: ISOTime | null
+  last_result?: 'pending' | 'running' | 'pass' | 'gray' | 'fail' | 'canceled' | 'error'
   /** 今天探针预算用完，停止自动重测（明天继续） */
   budget_stopped_today: boolean
   /** 7 天内已自动恢复 3 次又暂停，不再自动重测 */

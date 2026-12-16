@@ -185,7 +185,8 @@ func RefreshModelStats(ctx context.Context, q db.Querier, now time.Time, w Weigh
 		    FROM listings l
 		    LEFT JOIN LATERAL (
 		      SELECT lp.price_in, lp.price_out FROM listing_prices lp
-		       WHERE lp.listing_id = l.id AND lp.effective_from <= $1 AND (lp.effective_to IS NULL OR lp.effective_to > $1)
+		       WHERE lp.listing_id = l.id AND lp.canceled_at IS NULL
+		         AND lp.effective_from <= $1 AND (lp.effective_to IS NULL OR lp.effective_to > $1)
 		       ORDER BY lp.effective_from DESC LIMIT 1) p ON true
 		   WHERE l.status = $2 AND ($6 = '' OR l.model_code = $6)),
 		best AS (
@@ -243,7 +244,8 @@ func MarketMin(ctx context.Context, q db.Querier, st *settings.Store, now time.T
 		  FROM listings l
 		  JOIN LATERAL (
 		    SELECT lp.price_in, lp.price_out FROM listing_prices lp
-		     WHERE lp.listing_id = l.id AND lp.effective_from <= $1 AND (lp.effective_to IS NULL OR lp.effective_to > $1)
+		     WHERE lp.listing_id = l.id AND lp.canceled_at IS NULL
+		       AND lp.effective_from <= $1 AND (lp.effective_to IS NULL OR lp.effective_to > $1)
 		     ORDER BY lp.effective_from DESC LIMIT 1) p ON true
 		 WHERE l.model_code = $2 AND l.status = $3 AND l.verify_status = $4 AND ($5::bigint = 0 OR l.seller_id <> $5::bigint) AND l.overhead_bearer = $8
 		 ORDER BY ($6::bigint * p.price_in + $7::bigint * p.price_out), p.price_in, l.id

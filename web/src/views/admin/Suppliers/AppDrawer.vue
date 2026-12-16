@@ -57,7 +57,7 @@ watch(
 const isOps = computed(() => admin.hasRole(['ops']))
 const isFin = computed(() => admin.hasRole(['finance']))
 const canInitial = computed(() => a.value?.status === 'pending_initial' && isOps.value)
-const canReview = computed(() => a.value?.status === 'pending_review' && isFin.value && a.value.initial_by !== admin.staff?.id)
+const canReview = computed(() => a.value?.status === 'pending_review' && isFin.value && !admin.blockedBySelf(a.value.initial_by))
 const canDraft = computed(() => !!a.value && a.value.status === 'approved' && a.value.current && isOps.value)
 
 // 审核抽屉顶部的核对清单（实时数据）；全绿时「初审通过 / 复核通过」为主按钮并预填意见

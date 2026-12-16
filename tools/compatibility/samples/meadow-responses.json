@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "provider": "meadow-demo",
+  "model": "stone-reason",
+  "protocol": "responses",
+  "version": "v1",
+  "date": "2026-12-01",
+  "stream": {
+    "format": "sse",
+    "delta": "incremental",
+    "end": "response.completed"
+  },
+  "tools": {
+    "calls": "unsupported",
+    "arguments": null,
+    "result": null
+  },
+  "usage": {
+    "placement": "last_event",
+    "fields": "input_output",
+    "cache": "included",
+    "total": "matches"
+  },
+  "errors": {
+    "invalid_status": 400,
+    "limit_status": 429,
+    "limit_shape": "error.code",
+    "retry_after": "seconds",
+    "stream_failure": "error_event"
+  }
+}

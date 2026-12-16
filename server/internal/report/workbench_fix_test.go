@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"speedtoken/server/internal/market/testfx"
+	"speedtoken/server/internal/platform/dbtest"
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/ids"
 )
@@ -144,6 +145,7 @@ func TestWorkbenchNoSettingReviewAndAlertNotes(t *testing.T) {
 // 在单管理员模式下发起即生效，员工待办与「我的审批」里不再有这几类；扣款「待确认」（系统转人工的例外）照常计入。
 func TestWorkbenchPOStepsRemoved(t *testing.T) {
 	f := setup(t)
+	dbtest.SingleAdmin(t, f.d.DB, true)
 	bg := context.Background()
 	p := f.d.DB
 	ops := staffRow(t, f, "ops", enum.RoleOperator)
@@ -237,5 +239,42 @@ func TestWithID(t *testing.T) {
 		if got := withID(c.in, c.id); got != c.want {
 			t.Fatalf("withID(%q, %q) = %q", c.in, c.id, got)
 		}
+	}
+}
+
+// 多人模式下「待我处理」和「等别人」按经办记录互斥，累计预付超过审批线只进超管队列。
+func TestWorkbenchProcurementQueues(t *testing.T) {
+	f := setup(t)
+	bg := context.Background()
+	dbtest.SingleAdmin(t, f.d.DB, false)
+	ops := staffRow(t, f, "ops", enum.RoleOperator)
+	fin := staffRow(t, f, "fin", enum.RoleFinance)
+	sup := staffRow(t, f, "sup", enum.RoleSuper)
+	a := insertPO(t, f, ops, enum.POApproving, 1_000_000)
+	poEvent(t, f, a, "updated", sup, f.now)
+	b := insertPO(t, f, ops, enum.POApproving, 1_000_000)
+	if _, err := f.d.DB.Exec(bg, `UPDATE purchase_orders SET reviewed_by=$2, needs_super=true WHERE id=$1`, b, fin); err != nil {
+		t.Fatal(err)
+	}
+	c := insertPO(t, f, ops, enum.POActive, 50_000_000_000)
+	if _, err := f.d.DB.Exec(bg, `INSERT INTO po_payments (id, po_id, batch_no, kind, amount, status, requested_by) VALUES ($1, $2, 9, 1, 1000000, $3, $4)`, ids.New(), c, enum.POPayPlanned, ops); err != nil {
+		t.Fatal(err)
+	}
+	fc := testfx.StaffCtx(bg, fin, enum.RoleFinance)
+	sc := testfx.StaffCtx(bg, sup, enum.RoleSuper)
+	r := call(t, f.h.adminTodosOnly, fc, "/x")
+	items, waiting := todoTypes(r, "items"), todoTypes(r, "waiting")
+	if num(items["po_review"]["count"]) != 1 || num(items["po_top_ups"]["count"]) != 0 || num(items["po_approve"]["count"]) != 0 || waiting["po_approve"]["target"] != "/admin/procurement?tab=orders&status=approving" {
+		t.Fatalf("finance queues %s", r.Raw)
+	}
+	r = call(t, f.h.adminTodosOnly, sc, "/x")
+	items, waiting = todoTypes(r, "items"), todoTypes(r, "waiting")
+	if num(items["po_review"]["count"]) != 0 || num(waiting["po_review"]["count"]) != 1 || num(items["po_top_ups"]["count"]) != 1 || num(items["po_approve"]["count"]) != 1 {
+		t.Fatalf("super queues %s", r.Raw)
+	}
+	r = call(t, f.h.adminApprovals, sc, "/x")
+	rows := approvalsOf(t, r, "po_approve")
+	if len(rows) != 1 || rows[0]["target"] != "/admin/procurement/orders/"+ids.Format(ids.PurchaseOrder, b)+"?from=approve" || len(approvalsOf(t, r, "po_review")) != 0 || len(approvalsOf(t, r, "po_top_ups")) != 1 {
+		t.Fatalf("approvals %s", r.Raw)
 	}
 }

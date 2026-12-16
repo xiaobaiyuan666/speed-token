@@ -14,8 +14,8 @@ import (
 
 // 账号与 Key 的路由偏好、按模型能力选择挂牌。
 //
-// 候选集的筛选顺序（smartPlanEx）：拦截名单 → 本人 → 只用官方直连 → 只用自营 → 【路由偏好：排除卖家、单价上限、只用不留存、只用不训练】
-// → 附加提示词 → 协议 → 赠金限定 → 【按能力】→ 排除已试 → Responses 原生优先 → 【排序 / 缓存亲和】。
+// 候选集的筛选顺序（smartPlanEx）：拦截名单 → 本人 → 只用官方直连 → 只用自营 → 【路由偏好：放行和排除卖家、单价上限、只用不留存、只用不训练】
+// → 附加提示词 → 赠金限定 → 排除已试 → 协议硬限制 → 请求长度和能力 → Responses 原生优先 → 【排序 / 缓存亲和】。
 // 任何一道把候选集筛空都返回 503 并写明是哪一项（不悄悄放宽）。Key 级自定义路由里与偏好、能力冲突的挂牌跳过（同其他硬约束）。
 // 「模型名@短码」是买家明确指定的挂牌，不受这些偏好与能力筛选限制（同 allow_overhead）。
 
@@ -31,9 +31,11 @@ func keepL(in []*Listing, f func(*Listing) bool) []*Listing {
 }
 
 var (
-	errPrefExcluded    = newErr(httpx.CodeNoAvailableChannel, "路由配置「排除卖家」把该模型当前的可用挂牌全部排除了：请在「路由配置」里少排除几个卖家，或用「模型名@短码」指定挂牌")
-	errPrefNoRetention = newErr(httpx.CodeNoAvailableChannel, "已开启路由配置「只用声明不留存数据的挂牌」，该模型当前没有这样的可用挂牌（没有声明数据政策的挂牌不算）；不会改走其他挂牌")
-	errPrefNoTraining  = newErr(httpx.CodeNoAvailableChannel, "已开启路由配置「只用声明不用于训练的挂牌」，该模型当前没有这样的可用挂牌（没有声明数据政策的挂牌不算）；不会改走其他挂牌")
+	errPrefAllowEmpty       = newErr(httpx.CodeNoAvailableChannel, "路由配置「只选这些卖家」的放行名单为空，请添加卖家或关闭此限制")
+	errPrefAllowUnavailable = newErr(httpx.CodeNoAvailableChannel, "路由配置「只选这些卖家」的放行名单中，没有符合当前条件的可用挂牌")
+	errPrefExcluded         = newErr(httpx.CodeNoAvailableChannel, "路由配置「排除卖家」把该模型当前的可用挂牌全部排除了：请在「路由配置」里少排除几个卖家，或用「模型名@短码」指定挂牌")
+	errPrefNoRetention      = newErr(httpx.CodeNoAvailableChannel, "已开启路由配置「只用声明不留存数据的挂牌」，该模型当前没有这样的可用挂牌（没有声明数据政策的挂牌不算）；不会改走其他挂牌")
+	errPrefNoTraining       = newErr(httpx.CodeNoAvailableChannel, "已开启路由配置「只用声明不用于训练的挂牌」，该模型当前没有这样的可用挂牌（没有声明数据政策的挂牌不算）；不会改走其他挂牌")
 
 	errCapTools  = newErr(httpx.CodeNoAvailableChannel, "请求用到了工具调用（tools），该模型当前没有支持工具调用的可用挂牌（已核实不支持的挂牌不会被选）")
 	errCapVision = newErr(httpx.CodeNoAvailableChannel, "请求里有图片输入，该模型当前没有支持图片输入的可用挂牌（已核实不支持的挂牌不会被选）")
@@ -103,7 +105,7 @@ func priceOK(l *Listing, in, out int64) bool {
 // prefOK 判断单个挂牌是否满足买家的路由偏好（自定义路由逐个跳过时用）。
 func (x *exchange) prefOK(l *Listing) bool {
 	p := &x.c.Prefs
-	if p.ExcludeSellers[l.RouteSellerID] { // 只比路由卖家
+	if p.ExcludeSellers[l.RouteSellerID] || (p.AllowSellers != nil && !p.AllowSellers[l.RouteSellerID]) { // 只比路由卖家
 		return false
 	}
 	in, out := p.CapFor(x.model.Code)
@@ -119,6 +121,11 @@ func (x *exchange) prefOK(l *Listing) bool {
 // prefFilter 按路由偏好筛候选集；筛空时返回是哪一项。
 func (x *exchange) prefFilter(c []*Listing) ([]*Listing, *apiErr) {
 	p := &x.c.Prefs
+	if p.AllowSellers != nil {
+		if c = keepL(c, func(l *Listing) bool { return p.AllowSellers[l.RouteSellerID] }); len(c) == 0 {
+			return nil, errPrefAllowUnavailable
+		}
+	}
 	if len(p.ExcludeSellers) > 0 {
 		if c = keepL(c, func(l *Listing) bool { return !p.ExcludeSellers[l.RouteSellerID] }); len(c) == 0 {
 			return nil, errPrefExcluded
@@ -255,22 +262,44 @@ func capKeep(c []*Listing, get func(*Listing) int16) []*Listing {
 	return rest
 }
 
-// capFilter 按请求用到的能力筛候选集；筛空时返回是哪一项能力。
+// 一项已核实的能力不能弥补另一项明确不支持的能力。先求所有硬限制的交集，
+// 再按工具、图片、JSON 的顺序在能接单的挂牌里优先选已核实的。
+func (n needCaps) unsupported(l *Listing) *apiErr {
+	switch {
+	case n.tools && l.CapTools == capUnsupported:
+		return errCapTools
+	case n.vision && l.CapVision == capUnsupported:
+		return errCapVision
+	case n.json && l.CapJSON == capUnsupported:
+		return errCapJSON
+	}
+	return nil
+}
+
 func capFilter(c []*Listing, n needCaps) ([]*Listing, *apiErr) {
-	if n.tools {
-		if c = capKeep(c, func(l *Listing) int16 { return l.CapTools }); len(c) == 0 {
-			return nil, errCapTools
+	if !n.any() {
+		return c, nil
+	}
+	var reason *apiErr
+	c = keepL(c, func(l *Listing) bool {
+		err := n.unsupported(l)
+		// 返回最后一道筛空候选集的能力，与挂牌顺序无关。
+		if err == errCapJSON || (err == errCapVision && reason != errCapJSON) || reason == nil {
+			reason = err
 		}
+		return err == nil
+	})
+	if len(c) == 0 {
+		return nil, reason
+	}
+	if n.tools {
+		c = capKeep(c, func(l *Listing) int16 { return l.CapTools })
 	}
 	if n.vision {
-		if c = capKeep(c, func(l *Listing) int16 { return l.CapVision }); len(c) == 0 {
-			return nil, errCapVision
-		}
+		c = capKeep(c, func(l *Listing) int16 { return l.CapVision })
 	}
 	if n.json {
-		if c = capKeep(c, func(l *Listing) int16 { return l.CapJSON }); len(c) == 0 {
-			return nil, errCapJSON
-		}
+		c = capKeep(c, func(l *Listing) int16 { return l.CapJSON })
 	}
 	return c, nil
 }

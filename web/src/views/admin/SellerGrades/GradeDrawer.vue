@@ -39,6 +39,7 @@ import GroupDrawer from '../AccountLinks/GroupDrawer.vue'
 import { ADMIN_APPEAL_STATUS } from '../TrustAppeals/labels'
 import CriteriaTable from './CriteriaTable.vue'
 import GradeCurve from './GradeCurve.vue'
+import DisputeEvidence from './DisputeEvidence.vue'
 
 const props = defineProps<{ visible: boolean; sellerId: string | null }>()
 const emit = defineEmits<{ 'update:visible': [boolean]; changed: [] }>()
@@ -59,28 +60,28 @@ const d = ref<AdminGradeDetail | null>(null)
 const loading = ref(false)
 const loadError = ref(false)
 const view = ref<'official' | 'live'>('official')
-async function load() {
-  if (!props.sellerId) return
+let pending: AbortController | undefined
+async function load(page = 1) {
+  if (!props.sellerId || !props.visible) return
+  pending?.abort()
+  const task = new AbortController()
+  pending = task
   loading.value = true
   try {
-    d.value = await getAdminGrade(props.sellerId)
+    const result = await getAdminGrade(props.sellerId, { signal: task.signal, query: { page, page_size: 6 } })
+    if (task.signal.aborted) return
+    if (result.seller_id !== props.sellerId) throw new Error('卖家信息不匹配')
+    d.value = result
     if (!d.value.official) view.value = 'live'
     loadError.value = false
   } catch {
+    if (task.signal.aborted) return
     d.value = null
     loadError.value = true
   } finally {
-    loading.value = false
+    if (!task.signal.aborted) loading.value = false
   }
 }
-watch(
-  () => [props.visible, props.sellerId],
-  () => {
-    if (props.visible && props.sellerId) load()
-  },
-  { immediate: true },
-)
-
 const cur = computed<SellerGrade | null>(() => (view.value === 'live' ? d.value?.live : d.value?.official) ?? null)
 const formula = computed<SellerGradeCode>(() => d.value?.live?.grade ?? d.value?.official?.formula_grade ?? 'normal')
 /** 硬规则（与后端 hardFloor 同口径，按实时结果）：暂停 → 不能调；违规观察 → 只能观察 */
@@ -191,6 +192,18 @@ const reasonText = (r: string) =>
 function openAppeal(id: string) {
   router.push({ path: '/admin/seller-grades', query: { tab: 'appeals', status: 'all', seller_id: props.sellerId ?? undefined, id } })
 }
+watch(
+  () => [props.visible, props.sellerId],
+  (_, __, cleanup) => {
+    cleanup(() => pending?.abort())
+    view.value = 'official'
+    d.value = null
+    loadError.value = false
+    ovShow.value = noteShow.value = groupDrawer.value = false
+    if (props.visible && props.sellerId) load()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -209,6 +222,16 @@ function openAppeal(id: string) {
           <a-button size="small" :loading="busy" @click="recompute">重新评定等级</a-button>
           <a-button size="small" type="primary" :disabled="!!liveOverride" @click="openOverride">人工调整</a-button>
         </div>
+        <div v-if="d.storefront" class="gd-shop">
+          <router-link v-if="d.storefront.visible" :to="{ name: 'seller-storefront', params: { sellerRef: d.storefront.seller_ref } }" target="_blank" rel="noopener noreferrer">
+            查看公开店铺 ↗
+          </router-link>
+          <span v-else>店铺暂未展示</span>
+          <span class="gd-muted">{{ d.storefront.picks.length ? '卖家推荐' : '卖家未设置推荐' }}</span>
+          <span v-for="item in d.storefront.picks" :key="item.short_code" class="gd-pick">
+            {{ item.model_code }}@{{ item.short_code }}<span v-if="!item.active" class="gd-warn"> · 未展示</span>
+          </span>
+        </div>
         <a-alert v-if="d.official?.override" type="warning" class="gd-block">
           人工调整为「{{ GRADE_LABEL[d.official.override.target_grade] }}」，至 {{ t(d.official.override.expires_at) }}（{{ d.official.override.override_no }}）；理由：{{ d.official.override.reason }}
         </a-alert>
@@ -223,6 +246,9 @@ function openAppeal(id: string) {
           </a-radio-group>
           <span class="gd-muted">{{ cur ? `${view === 'live' ? '实时' : cur.grade_day} · 计算于 ${t(cur.computed_at)} · 近 ${cur.window_days} 天` : '' }}</span>
         </div>
+        <DisputeEvidence v-if="cur" :key="d.seller_id" :seller-id="d.seller_id" :grade="cur"
+          :live="view === 'live'" :page="d.live_disputes" :min-disputes="d.rules.min_disputes"
+          @live="view = 'live'" @page="load" />
         <CriteriaTable :criteria="cur?.criteria" />
 
         <!-- 3 曲线 -->
@@ -358,6 +384,9 @@ function openAppeal(id: string) {
 .gd-spin { display: block; min-height: 200px; }
 .gd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; font-size: 13px; }
 .gd-spacer { flex: 1; }
+.gd-shop { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; margin-bottom: 16px; }
+.gd-shop a { color: var(--st-primary-fill); }
+.gd-pick { font-size: 12px; background: var(--color-fill-2); padding: 3px 6px; border-radius: 4px; overflow-wrap: anywhere; }
 .gd-block { margin-bottom: 12px; }
 .gd-sec { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-weight: 600; margin: 18px 0 8px; font-size: 14px; }
 .gd-muted { font-size: 12px; color: var(--st-text-3); font-weight: normal; }

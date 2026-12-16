@@ -4,17 +4,16 @@
  * 看板：预付余额、已抵扣、应付、销售额与毛利、可用天数；近 30 天消耗曲线；基本信息与审批记录；采购行与关联的平台采购挂牌；
  * 状态时间线、付款记录（可登记）、预付台账。
  * 操作按角色与状态出现（后端同样校验）：
- *   运营：编辑 / 提交（草稿；提交即发给供应商：提交前看系统预检，有黄项勾选「已知悉」，命中关联或有售价下限豁免写说明）、
- *         取消（尚未付过款）、追加预付（发起即转待付款）、发起售价调整
- *   财务：超额开关、新建应付结清批次、登记付款（付款记录页签）
- *   超管：终止（剩余预付退还）
+ *   运营：编辑 / 提交、取消、追加预付、发起售价调整
+ *   财务：采购单复核、超额开关、新建应付结清批次、登记付款与复核
+ *   超管：升级审批、终止（剩余预付退还）
  * 第二步：
  *   页签「扣款与追偿」（发起扣款、复核、裁定、抵扣、收款）、「保证金」（要求 / 到账 / 抵扣 / 退还与相关付款批次）、「对账单与发票」（后付、允许超额的单子）；
  *   供应商卖家等级与提示（观察：预付上限按系数、到期不顺延；暂停：挂牌已暂停、提示发起终止）；
  *   建议终止、下一批按等级系数暂缓、保证金未到账的提示；采购行显示参考价折扣定价与锁定的参考价快照；结构化扣款规则。
  */
 import TabCount from '@/components/TabCount.vue'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -22,7 +21,10 @@ import Money from '@/components/Money.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import CopyText from '@/components/CopyText.vue'
 import { useAdminSessionStore } from '@/stores/admin-session'
+import { useAdminTodosStore } from '@/stores/admin-todos'
 import {
+  approvePurchaseOrder,
+  reviewPurchaseOrder,
   cancelPurchaseOrder,
   createPayableSettlement,
   getPOPrecheck,
@@ -44,7 +46,11 @@ import { usePaged } from './admin2/usePaged'
 import LabelTag from './admin2/LabelTag.vue'
 import ReasonModal from '@/components/ReasonModal.vue'
 import ConsumptionChart from './Procurement/ConsumptionChart.vue'
+import CostDrawer from './Procurement/CostDrawer.vue'
+import { readPurchaseFocus } from './Procurement/costs'
 import ChecklistPanel from './Procurement/ChecklistPanel.vue'
+import DecideModal from './Procurement/DecideModal.vue'
+import { orderDecision } from './Procurement/approvals'
 import PaymentsTab from './Procurement/PaymentsTab.vue'
 import SalePriceModal from './Procurement/SalePriceModal.vue'
 import DeductionsPanel from './Procurement/DeductionsPanel.vue'
@@ -71,18 +77,21 @@ import {
 const route = useRoute()
 const router = useRouter()
 const admin = useAdminSessionStore()
+const todos = useAdminTodosStore()
 const id = computed(() => String(route.params.id))
 const po = ref<PODetail2 | null>(null)
 const loading = ref(false)
 
 async function load() {
+  const target = id.value
   loading.value = true
   try {
-    po.value = await getPurchaseOrder2(id.value)
+    const result = await getPurchaseOrder2(target)
+    if (target === id.value) po.value = result
   } catch {
     // http 层已提示
   } finally {
-    loading.value = false
+    if (target === id.value) loading.value = false
   }
 }
 onMounted(async () => {
@@ -93,7 +102,12 @@ onMounted(async () => {
     void openSubmit()
   }
 })
-watch(id, load)
+watch(id, () => {
+  po.value = null
+  submitVisible.value = false
+  decisionOpen.value = false
+  void load()
+})
 
 const isOps = computed(() => admin.hasRole(['ops']))
 const isFinance = computed(() => admin.hasRole(['finance']))
@@ -124,7 +138,7 @@ function done(msg: string) {
   payRef.value?.refresh()
 }
 
-// ---- 提交（提交即发给供应商） ----
+// ---- 提交与分级审批 ----
 // 先跑系统预检：有黄 / 红项列出来，勾选「已知悉」才能提交（红项后端照样拦）；命中关联或有售价下限豁免要写提交说明（至少 5 个字，记进时间线）
 const RELATED_VIA: Record<string, string> = { phone: '手机号相同', identity: '身份证号相同', user: '本人平台账号', account: '账户相同', device: '设备相同', uscc: '信用代码相同', manual: '人工确认' }
 const relatedVia = (v: string[]) => (v.length ? v.map((x) => RELATED_VIA[x] || x).join('、') : '同组成员')
@@ -137,7 +151,46 @@ const submitLoading = ref(false)
 const warnItems = computed(() => (precheck.value?.items ?? []).filter((x) => x.status === 'warn' || x.status === 'fail'))
 const hasOverride = computed(() => (po.value?.items ?? []).some((it) => it.sale_floor_override))
 const relatedWarn = computed(() => (precheck.value?.items ?? []).some((x) => x.key === 'related' && x.status !== 'pass'))
-const needsNote = computed(() => hasOverride.value || relatedWarn.value || !!po.value?.related_hit)
+const needsNote = computed(() => admin.singleAdmin && (hasOverride.value || relatedWarn.value || !!po.value?.related_hit))
+const decision = computed(() => po.value && orderDecision(admin, po.value))
+const decisionOpen = ref(false)
+const decisionTitle = computed(() => decision.value === 'approve' ? '超管审批' : '财务复核')
+const submitTitle = computed(() => admin.singleAdmin ? '提交并发给供应商' : '提交财务复核')
+const returnTo = computed(() => route.query.from === 'review' || route.query.from === 'approve'
+  ? { tab: 'approvals', sub: route.query.from } : { tab: 'orders' })
+async function openDecision() {
+  if (!decision.value || precheckLoading.value) return
+  const target = id.value
+  precheckLoading.value = true
+  try {
+    const result = await getPOPrecheck(target, { silent: true })
+    if (target !== id.value) return
+    const block = result.items?.find(x => x.status === 'fail' && (x.key === 'related' || x.key === 'separation'))
+    if (block) {
+      Message.warning(block.detail)
+      return
+    }
+    precheck.value = result
+    decisionOpen.value = true
+  } catch (e) {
+    toastErr(e)
+  } finally {
+    precheckLoading.value = false
+  }
+}
+async function decideOrder(approve: boolean, note: string) {
+  if (!decision.value || !po.value || po.value.id !== id.value) return
+  const fn = decision.value === 'approve' ? approvePurchaseOrder : reviewPurchaseOrder
+  try {
+    const result = await fn(po.value.id, { approve, note }, { silent: true })
+    if (result.id === id.value) po.value = result
+    void todos.load()
+    Message.success(!approve ? '已退回草稿' : result.status === 'approving' ? '已复核，待超管审批' : '已通过，已发给供应商确认签署')
+  } catch (e) {
+    toastErr(e)
+    throw e
+  }
+}
 async function openSubmit() {
   submitForm.ack = false
   submitForm.note = ''
@@ -147,21 +200,26 @@ async function openSubmit() {
   submitVisible.value = true
   precheckLoading.value = true
   try {
-    precheck.value = await getPOPrecheck(id.value, { silent: true })
-  } catch {
-    precheck.value = null
+    const target = id.value
+    const result = await getPOPrecheck(target, { silent: true })
+    if (target === id.value) precheck.value = result
+  } catch (e) {
+    toastErr(e)
+    submitVisible.value = false
   } finally {
     precheckLoading.value = false
   }
 }
 async function doSubmit() {
-  submitErr.ack = warnItems.value.length && !submitForm.ack ? '请先核对黄 / 红项并勾选「已知悉」' : ''
+  if (precheckLoading.value || submitLoading.value) return false
+  submitErr.ack = admin.singleAdmin && warnItems.value.length && !submitForm.ack ? '请先核对黄 / 红项并勾选「已知悉」' : ''
   submitErr.note = needsNote.value && [...submitForm.note.trim()].length < 5 ? '命中关联或有售价下限豁免，请写明继续采购的理由（至少 5 个字）' : ''
   if (submitErr.ack || submitErr.note) return false
   submitLoading.value = true
   try {
     const d = await submitPurchaseOrder2(id.value, { note: submitForm.note.trim() || undefined, confirm: submitForm.ack }, { silent: true })
-    po.value = d
+    if (d.id === id.value) po.value = d
+    void todos.load()
     Message.success(d.status === 'supplier_confirming' ? '已提交，已发给供应商确认签署' : d.needs_super ? '已提交，待财务复核后再经超管审批' : '已提交，待财务复核')
     return true
   } catch (e) {
@@ -251,7 +309,7 @@ async function submitAmount() {
   try {
     if (amountMode.value === 'topup') {
       po.value = await requestPrepayTopUp2(id.value, { amount_micros: v!, reason: amountForm.note.trim() }, { silent: true })
-      done(admin.singleAdmin ? '已追加预付，已生成待付款批次' : '已申请追加预付，待财务审批')
+      done(admin.singleAdmin ? '已追加预付，已生成待付款批次' : '已申请追加预付，待审批')
     } else {
       po.value = (await createPayableSettlement(id.value, { amount_micros: v!, note: amountForm.note.trim() }, { silent: true })) as PODetail2
       done('已新建应付结清批次，请在付款记录里登记付款')
@@ -277,6 +335,18 @@ function openPrice(it: POItem) {
 // 从扣款单抽屉「去采购单付款记录查看」等处带 ?tab= 进来时直接打开那个页签
 const tab = ref(['payments', 'deductions'].includes(String(route.query.tab ?? '')) ? String(route.query.tab) : 'timeline')
 const ledger = usePaged<POLedgerRow>((pq) => listPurchaseOrderLedger(id.value, pq))
+const ledgerArea = ref<HTMLElement>()
+const costFocus = computed(() => readPurchaseFocus(route.query))
+function closeCosts() {
+  return router.replace({ query: { ...route.query, costs: undefined, usage_id: undefined, request_time: undefined } })
+}
+async function showLedger() {
+  await closeCosts()
+  if (tab.value === 'ledger') void ledger.reload()
+  else tab.value = 'ledger'
+  await nextTick()
+  ledgerArea.value?.scrollIntoView({ block: 'start' })
+}
 watch(tab, (t) => {
   if (t === 'ledger') ledger.reload()
 })
@@ -301,13 +371,15 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
     <PageHeader :title="po ? `采购单 ${po.po_no}` : '采购单详情'" :breadcrumb="['平台采购', '采购单详情']">
       <template #title-extra>
         <LabelTag v-if="po" :map="PO_STATUS" :value="po.status" />
+        <span v-if="po?.grade" class="pd-s pd-ml">供应商等级</span>
         <SupplierGrade v-if="po?.grade" :grade="po.grade.supplier_grade.grade" :is-new="po.grade.supplier_grade.is_new" :changed-at="po.grade.supplier_grade.changed_at" class="pd-ml" />
       </template>
       <template #extra>
-        <a-button @click="router.push({ path: '/admin/procurement', query: { tab: 'orders' } })">返回列表</a-button>
+        <a-button @click="router.push({ path: '/admin/procurement', query: returnTo })">返回列表</a-button>
         <template v-if="po">
           <a-button v-if="can.edit" @click="router.push(`/admin/procurement/orders/${po.id}/edit`)">编辑</a-button>
-          <a-button v-if="can.submit" type="primary" @click="openSubmit">提交并发给供应商</a-button>
+          <a-button v-if="can.submit" type="primary" @click="openSubmit">{{ submitTitle }}</a-button>
+          <a-button v-if="decision" type="primary" :loading="precheckLoading" @click="openDecision">{{ decisionTitle }}</a-button>
           <a-button v-if="can.topUp" @click="openAmount('topup')">追加预付</a-button>
           <a-button v-if="can.payable" @click="openAmount('payable')">结清应付</a-button>
           <a-button v-if="can.overage" @click="toggleOverage">{{ po.overage_allowed ? '改为不允许超额' : '改为允许超额' }}</a-button>
@@ -329,7 +401,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
           <a-alert v-if="po.status === 'draft' && po.return_reason" type="warning">退回草稿：{{ po.return_reason }}</a-alert>
           <a-alert v-if="po.related_hit" type="error">
             关联拦截：{{ po.related_hit.note }}<span v-if="po.related_hit.staff.length">（{{ po.related_hit.staff.map((x) => `${x.name}：${relatedVia(x.via)}`).join('；') }}）</span>。
-            提交时须写明继续采购的理由（记入时间线）。<template v-if="!admin.singleAdmin">与供应商存在关联关系的人员不可复核或审批。</template>
+            {{ admin.singleAdmin ? '提交时须写明继续采购的理由。' : '超管审批时须写明继续采购的理由，与供应商存在关联关系的人员不可复核或审批。' }}
             <router-link :to="{ path: '/admin/account-links' }">查看关联账户</router-link>
           </a-alert>
           <a-alert v-if="po.supplier_app" type="info">
@@ -364,22 +436,24 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
         <div class="pd-stats">
           <div class="st-stat-card">
             <div class="st-stat-card__label">{{ isPrepay ? '预付余额' : '应付余额' }}</div>
-            <div class="st-stat-card__value"><Money :value="isPrepay ? po.prepay_balance_micros : po.payable_balance_micros" /></div>
+            <div class="st-stat-card__value"><Money :value="isPrepay ? po.prepay_balance_micros : po.payable_balance_micros" trim /></div>
             <div class="st-stat-card__foot">
               <template v-if="isPrepay">已付 <Money :value="po.prepay_paid_micros" /> / 总额 <Money :value="po.prepay_total_micros" /></template>
-              <template v-else>累计应付 <Money :value="po.payable_total_micros" /></template>
+              <template v-else>累计应付 <Money :value="po.payable_total_micros" trim /></template>
             </div>
           </div>
           <div class="st-stat-card">
-            <div class="st-stat-card__label">采购成本合计</div>
-            <div class="st-stat-card__value"><Money :value="po.cost_total_micros" /></div>
-            <div class="st-stat-card__foot">预付抵扣 <Money :value="po.consumed_micros" /> + 应付 <Money :value="po.payable_total_micros" /></div>
+            <div class="st-stat-card__label">采购成本合计
+              <a-link v-if="isFinance" class="pd-ml" @click="router.replace({ query: { ...route.query, costs: '1' } })">核对成本</a-link>
+            </div>
+            <div class="st-stat-card__value"><Money :value="po.cost_total_micros" trim /></div>
+            <div class="st-stat-card__foot">预付抵扣 <Money :value="po.consumed_micros" trim /> + 累计应付 <Money :value="po.payable_total_micros" trim /></div>
           </div>
           <div class="st-stat-card">
             <div class="st-stat-card__label">销售额 / 毛利</div>
-            <div class="st-stat-card__value"><Money :value="po.gross_margin_micros" /></div>
+            <div class="st-stat-card__value"><Money :value="po.gross_margin_micros" trim /></div>
             <div class="st-stat-card__foot">
-              销售额 <Money :value="po.sale_gross_micros" /> · 毛利率 {{ marginRate === null ? '—' : `${marginRate.toFixed(1)}%` }}
+              销售额 <Money :value="po.sale_gross_micros" trim /> · 毛利率 {{ marginRate === null ? '—' : `${marginRate.toFixed(1)}%` }}
             </div>
           </div>
           <div class="st-stat-card">
@@ -391,7 +465,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
             <div class="st-stat-card__foot">
               <template v-if="isPrepay">日均 <Money :value="po.daily_avg_7d_micros" /></template>
               <template v-else>后付月结</template>
-              <template v-if="po.payable_balance_micros > 0 && isPrepay"> · 应付余额 <Money :value="po.payable_balance_micros" /></template>
+              <template v-if="po.payable_balance_micros > 0 && isPrepay"> · 应付余额 <Money :value="po.payable_balance_micros" trim /></template>
             </div>
           </div>
         </div>
@@ -447,7 +521,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
                   <span v-else class="pd-s">{{ ['going_live', 'paying', 'supplier_confirming', 'approving', 'draft'].includes(po.status) ? '上线时生成' : '—' }}</span>
                 </template>
               </a-table-column>
-              <a-table-column title="操作" :width="90" fixed="right">
+              <a-table-column v-if="can.salePrice" title="操作" :width="90" fixed="right">
                 <template #cell="{ record }">
                   <a-link v-if="can.salePrice && !record.pending_sale_price_id" @click="openPrice(record)">调价</a-link>
                 </template>
@@ -543,7 +617,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
           </div>
         </div>
 
-        <div class="st-card">
+        <div ref="ledgerArea" class="st-card" style="scroll-margin-top: 80px">
           <a-tabs v-model:active-key="tab">
             <a-tab-pane key="timeline" title="状态时间线">
               <a-timeline class="pd-tl">
@@ -581,6 +655,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
               <StatementsPanel :po-id="po.id" @changed="load" />
             </a-tab-pane>
             <a-tab-pane key="ledger" title="预付台账">
+              <a-alert v-if="ledger.error.value" type="error">台账加载失败 <a-link @click="ledger.reload">重试</a-link></a-alert>
               <a-table size="small"
                 row-key="id"
                 :data="ledger.items.value"
@@ -591,7 +666,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
                 @page-size-change="ledger.onPageSizeChange"
               >
                 <template #columns>
-                  <a-table-column title="时间" :width="190"><template #cell="{ record }"><span class="st-num">{{ formatTime(record.created_at) }}</span></template></a-table-column>
+                  <a-table-column title="时间" :width="210"><template #cell="{ record }"><span class="st-num pd-ledger-time">{{ formatTime(record.created_at) }}</span></template></a-table-column>
                   <a-table-column title="类型" :width="160"><template #cell="{ record }">{{ LEDGER_KIND2[record.kind] ?? record.kind }}</template></a-table-column>
                   <a-table-column title="余额变动" :width="140" align="right"><template #cell="{ record }"><Money :value="record.amount_micros" signed detail /></template></a-table-column>
                   <a-table-column title="变动后余额" :width="140" align="right"><template #cell="{ record }"><Money :value="record.balance_after_micros" detail /></template></a-table-column>
@@ -607,11 +682,21 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
       </template>
     </a-spin>
 
-    <a-modal :mask-closable="false" v-model:visible="submitVisible" :title="`提交并发给供应商 · ${po?.po_no ?? ''}`" :width="640" ok-text="确认提交" :ok-loading="submitLoading" :on-before-ok="doSubmit" unmount-on-close>
-      <a-alert class="pd-gap">提交时按规则核对（供应商实名与卖出能力、等级、有效期、对公收款账户、预付上限、保证金、售价不低于采购价）；通过后直接发给供应商，供应商 7 日内未签署自动取消。</a-alert>
+    <CostDrawer v-if="po && isFinance && route.query.costs === '1'" :key="route.fullPath"
+      :order="po.id" :order-no="po.po_no" :focus="costFocus" @close="closeCosts" @ledger="showLedger" />
+
+    <DecideModal v-model:visible="decisionOpen" :title="`${decisionTitle} · ${po?.po_no}`"
+      :approve-text="precheck?.all_pass ? '按预检通过' : '通过'" :default-note="precheck?.all_pass ? precheck.suggest_note : undefined"
+      :tip="decision === 'review' && (po?.needs_super || relatedWarn) ? '复核通过后转超管审批。' : '通过后发给供应商确认签署，退回后由运营修改草稿。'"
+      :required-note-length="decision === 'approve' && (po?.related_hit || relatedWarn) ? 5 : 0" :submit="decideOrder">
+      <ChecklistPanel :list="precheck" title="审批预检" />
+      <a-alert v-if="decision === 'approve' && (po?.related_hit || relatedWarn)" type="warning" class="pd-gap">命中关联，请写明继续采购的理由，至少 5 个字。</a-alert>
+    </DecideModal>
+    <a-modal :mask-closable="false" v-model:visible="submitVisible" :title="`${submitTitle} · ${po?.po_no ?? ''}`" :width="640" ok-text="确认提交" :ok-loading="submitLoading" :on-before-ok="doSubmit" unmount-on-close>
+      <a-alert class="pd-gap">{{ admin.singleAdmin ? '系统核对通过后直接发给供应商确认签署。' : '财务复核后，超过审批线、命中关联或豁免售价下限的采购单还需超管审批。' }}</a-alert>
       <ChecklistPanel :list="precheck" :loading="precheckLoading" title="系统预检" />
       <a-form layout="vertical" :model="submitForm" class="pd-gap-t">
-        <a-form-item v-if="warnItems.length" :validate-status="submitErr.ack ? 'error' : undefined" :help="submitErr.ack || undefined">
+        <a-form-item v-if="admin.singleAdmin && warnItems.length" :validate-status="submitErr.ack ? 'error' : undefined" :help="submitErr.ack || undefined">
           <a-checkbox v-model="submitForm.ack">已知悉以上 {{ warnItems.length }} 项提示，确认继续提交</a-checkbox>
         </a-form-item>
         <a-form-item label="提交说明" :required="needsNote" :validate-status="submitErr.note ? 'error' : undefined" :help="submitErr.note || (needsNote ? '命中关联或有售价下限豁免：写明继续采购的理由，至少 5 个字' : '选填，记入时间线')">
@@ -644,7 +729,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
       unmount-on-close
     >
       <a-alert class="pd-gap">
-        <template v-if="amountMode === 'topup'">{{ admin.singleAdmin ? '提交即生成待付款批次' : '运营申请、财务审批，通过后生成待付款批次' }}，预付总额相应增加，仍受供应商未消耗预付上限约束；供应商与发起人存在关联时原因至少 5 个字。</template>
+        <template v-if="amountMode === 'topup'">{{ admin.singleAdmin ? '提交即生成待付款批次' : '运营申请，财务审批，超过审批线或命中关联由超管审批。通过后生成待付款批次' }}，预付总额相应增加，仍受供应商未消耗预付上限约束；供应商与发起人存在关联时原因至少 5 个字。</template>
         <template v-else>新建一笔「结清应付」待付款批次（金额不超过应付余额 <Money :value="po?.payable_balance_micros" />，含已建未付的批次），之后在付款记录里登记付款。</template>
       </a-alert>
       <a-form layout="vertical" :model="amountForm">
@@ -661,6 +746,7 @@ const events = computed(() => [...(po.value?.events ?? [])].reverse())
 </template>
 
 <style scoped>
+.pd-ledger-time { white-space: nowrap; }
 .pd-spin { display: flex; flex-direction: column; gap: 16px; }
 .pd-spin > :deep(*) { margin-bottom: 0; }
 .pd-alerts { display: flex; flex-direction: column; gap: 8px; }

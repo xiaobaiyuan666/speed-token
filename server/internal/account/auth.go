@@ -62,6 +62,27 @@ func (h *handlers) limitIP(ctx context.Context, bucket string, window time.Durat
 	return nil
 }
 
+// 只统计成功注册。相同地址在事务内排队，回滚时既不留计数也不占额度。
+func checkRegistrationWindow(ctx context.Context, tx pgx.Tx, ip string, limit int64) error {
+	if ip == "" || limit <= 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('registration:' || host($1::inet), 0))`, ip); err != nil {
+		return err
+	}
+	var count int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+        SELECT 1 FROM audit_logs WHERE action='user.register' AND ip=$1::inet
+        AND created_at>now()-interval '24 hours' LIMIT $2
+    ) successful`, ip, limit).Scan(&count); err != nil {
+		return err
+	}
+	if count >= limit {
+		return httpx.E(httpx.CodeTooManyRequests, "当前网络注册次数已达上限，请稍后再试")
+	}
+	return nil
+}
+
 // ValidPassword 校验密码强度：8–64 位，至少包含字母、数字、符号中的两类。
 func ValidPassword(pw string) error {
 	n := len([]rune(pw))
@@ -192,14 +213,14 @@ func (h *handlers) startSession(ctx context.Context, w http.ResponseWriter, r *h
 	if realm.TTL > ttl {
 		realm.TTL = ttl
 	}
-	s, err := h.d.Sessions.Create(ctx, w, realm, uid, 0)
+	s, err := h.d.Sessions.CreateForDevice(ctx, w, realm, uid, h.deviceDeadline(r, uid))
 	if err != nil {
 		return loginResp{}, httpx.Wrap(httpx.CodeUnavailable, "会话服务不可用", err)
 	}
 	return loginResp{UserID: ids.Format(ids.User, uid), ExpiresAt: s.ExpiresAt}, nil
 }
 
-// afterLogin 记录登录 IP、设备信号与最近登录时间（尽力而为，失败只记日志）。
+// afterLogin 记录登录 IP 与最近登录时间（尽力而为，失败只记日志）。
 // 另记 IP 网段（IPv4 /24、IPv6 /64）、UA 摘要与手机号哈希，供关联账户识别（risk.account_groups）用；都只存 HMAC 与脱敏提示。
 func (h *handlers) afterLogin(ctx context.Context, r *http.Request, uid int64, phone string) {
 	now := h.now()
@@ -209,9 +230,6 @@ func (h *handlers) afterLogin(ctx context.Context, r *http.Request, uid int64, p
 	}
 	if err := RecordSignal(ctx, h.d.DB, h.d.Hasher, uid, enum.SignalLoginIP, meta.ClientIP, now); err != nil {
 		h.d.Log.Warn("记录登录 IP 失败", "err", err)
-	}
-	if err := RecordSignal(ctx, h.d.DB, h.d.Hasher, uid, enum.SignalDevice, r.Header.Get(DeviceHeader), now); err != nil {
-		h.d.Log.Warn("记录设备信号失败", "err", err)
 	}
 	for _, s := range []struct {
 		kind int16
@@ -344,8 +362,17 @@ func (h *handlers) register(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	registrationLimit := int64(5)
+	if h.d.Settings != nil {
+		if v, err := h.d.Settings.Int64(ctx, "reg_per_ip"); err == nil && v >= 0 {
+			registrationLimit = v
+		}
+	}
 	var userTask int64
 	err = db.InTx(ctx, h.d.DB, func(tx pgx.Tx) error {
+		if err := checkRegistrationWindow(ctx, tx, httpx.MetaFrom(ctx).ClientIP, registrationLimit); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO users (id, phone, password_hash, password_changed_at, created_at, updated_at, invited_by)
 			VALUES ($1, $2, $3, $4, $5, $5, $6)`, uid, phone, hash, pwAt, now, inviter); err != nil {
 			return err

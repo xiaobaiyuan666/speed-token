@@ -59,7 +59,7 @@ const CHARGE: Record<Charge, { label: string; cls: string }> = {
           ><br />平台对公收款账户：户名 <b>{{ payee.name }}</b> · 开户行 <b>{{ payee.bank }}</b> · 账号 <b class="st-num">{{ payee.account }}</b>；请先在钱包发起对公转账订单，转账时在附言填写订单的转账备注码。</template
         ></li>
         <li>没用完的充值余额可在钱包的充值记录里按订单申请退回（期限与次数以钱包页显示为准）；赠送余额与卖出收入转入的余额不可退。</li>
-        <li>涨价至少提前 72 小时公示；失败、被拦截的请求不扣费，各情形见下方「计费核对细则」。</li>
+        <li>涨价至少提前 72 小时公示。转发前被拒绝的请求不扣费，断流或输出被拦截后仍可能计费，详见下方「计费核对细则」。</li>
         <li v-if="session.loggedIn"><router-link to="/wallet">前往钱包充值 ›</router-link></li>
         <li v-else><router-link to="/register">注册后即可充值 ›</router-link></li>
       </ul>

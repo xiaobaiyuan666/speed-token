@@ -136,7 +136,7 @@ func (s *Service) markReviewPauseExceptions(ctx context.Context, p params, now t
 		if why == "" {
 			continue
 		}
-		if err := setHumanReason(ctx, s.DB, x.lid, why, now); err != nil {
+		if err := setHumanReason(ctx, s.DB, x.lid, why, now, x.at, x.reason); err != nil {
 			return err
 		}
 	}
@@ -176,7 +176,7 @@ func (s *Service) releaseStaleOverheadHuman(ctx context.Context, p params, now t
 		if why != "" {
 			continue
 		}
-		if _, err := s.DB.Exec(ctx, `UPDATE listing_auto_retests SET human_reason = NULL, next_at = $2, updated_at = $2 WHERE listing_id = $1`, x.lid, now); err != nil {
+		if _, err := s.DB.Exec(ctx, `UPDATE listing_auto_retests SET human_reason = NULL, next_at = $2, updated_at = $2 WHERE listing_id = $1 AND paused_at=$3 AND pause_reason=$4`, x.lid, now, x.at, enum.PauseOverhead); err != nil {
 			return err
 		}
 	}
@@ -184,9 +184,9 @@ func (s *Service) releaseStaleOverheadHuman(ctx context.Context, p params, now t
 }
 
 // setHumanReason 停止自动重测、写明转人工的原因（「暂停待复核」待办按它计数）。
-func setHumanReason(ctx context.Context, q db.Querier, lid int64, why string, now time.Time) error {
-	_, err := q.Exec(ctx, `UPDATE listing_auto_retests SET human_reason = $2, next_at = NULL, updated_at = $3 WHERE listing_id = $1 AND human_reason IS NULL`,
-		lid, why, now)
+func setHumanReason(ctx context.Context, q db.Querier, lid int64, why string, now, pausedAt time.Time, reason string) error {
+	_, err := q.Exec(ctx, `UPDATE listing_auto_retests SET human_reason = $2, next_at = NULL, updated_at = $3 WHERE listing_id = $1 AND human_reason IS NULL AND paused_at=$4 AND pause_reason=$5`,
+		lid, why, now, pausedAt, reason)
 	return err
 }
 
@@ -204,12 +204,18 @@ func (s *Service) reviewPauseRetest(ctx context.Context, tx pgx.Tx, rep *reportR
 	var out reviewPauseOutcome
 	var pausedAt time.Time
 	var human *string
-	err := tx.QueryRow(ctx, `SELECT paused_at, human_reason FROM listing_auto_retests WHERE listing_id = $1 FOR UPDATE`, rep.ListingID).Scan(&pausedAt, &human)
+	err := tx.QueryRow(ctx, `SELECT t.paused_at,t.human_reason FROM listing_auto_retests t JOIN listings l ON l.id=t.listing_id
+		WHERE t.listing_id=$1 AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason FOR UPDATE OF t`, rep.ListingID).Scan(&pausedAt, &human)
 	if db.IsNoRows(err) {
-		// 跟踪行还没建（暂停后自动重测任务还没跑过）：照暂停表的时间判
-		if err := tx.QueryRow(ctx, `SELECT paused_at FROM listings WHERE id = $1`, rep.ListingID).Scan(&pausedAt); err != nil {
+		// 尚未建跟踪行时读取本次暂停时间。旧记录缺失时间无法确认所属周期，只记验真结论。
+		var current *time.Time
+		if err := tx.QueryRow(ctx, `SELECT paused_at FROM listings WHERE id = $1`, rep.ListingID).Scan(&current); err != nil {
 			return out, err
 		}
+		if current == nil || current.IsZero() {
+			return out, nil
+		}
+		pausedAt = *current
 		why, err := reviewPauseException(ctx, tx, rep.ListingID, pauseReason, pausedAt, s.params(ctx))
 		if err != nil {
 			return out, err
@@ -233,9 +239,12 @@ func (s *Service) reviewPauseRetest(ctx context.Context, tx pgx.Tx, rep *reportR
 		}
 		var prevID int64
 		var prevAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT id, finished_at FROM verification_reports WHERE listing_id = $1 AND id <> $2 AND scope = $3 AND state = $4
-			AND verdict = $5 AND created_at > $6 ORDER BY finished_at DESC LIMIT 1`, rep.ListingID, rep.ID, ScopeFull, StateFinished, enum.VerdictPass, pausedAt).
-			Scan(&prevID, &prevAt)
+		// 先取上一次全量结果，再看是否通过。直接筛通过会跳过最近的失败、灰区或资产变更。
+		err := tx.QueryRow(ctx, `SELECT id,CASE WHEN verdict=$5 AND recovery_reason=$7
+			AND asset_version_id IS NOT DISTINCT FROM $8::bigint THEN finished_at END
+			FROM verification_reports WHERE listing_id=$1 AND id<>$2 AND scope=$3 AND state=$4
+			AND created_at>$6 ORDER BY finished_at DESC,id DESC LIMIT 1`, rep.ListingID, rep.ID, ScopeFull,
+			StateFinished, enum.VerdictPass, pausedAt, pauseReason, rep.AssetVersionID).Scan(&prevID, &prevAt)
 		if err != nil && !db.IsNoRows(err) {
 			return out, err
 		}

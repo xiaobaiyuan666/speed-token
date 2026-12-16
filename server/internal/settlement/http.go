@@ -975,9 +975,11 @@ func (s *Service) handleAdminPayouts(w http.ResponseWriter, r *http.Request) err
 }
 
 type verifyBody struct {
-	Result string `json:"result"`
-	Method string `json:"method"`
-	Note   string `json:"note"`
+	Result            string     `json:"result"`
+	Method            string     `json:"method"`
+	Note              string     `json:"note"`
+	ExpectedChangedAt *time.Time `json:"expected_changed_at"`
+	ExpectedStatus    string     `json:"expected_status"`
 }
 
 func (s *Service) handleAdminVerifyPayout(w http.ResponseWriter, r *http.Request) error {
@@ -993,7 +995,7 @@ func (s *Service) handleAdminVerifyPayout(w http.ResponseWriter, r *http.Request
 	if err := httpx.ReadJSON(w, r, &b, 0); err != nil {
 		return err
 	}
-	out, err := s.AdminVerifyPayout(r.Context(), staff, id, b.Result, b.Method, b.Note)
+	out, err := s.verifyPayout(r.Context(), staff, id, b)
 	if err != nil {
 		return err
 	}
@@ -1023,7 +1025,7 @@ func (s *Service) handleAdminEntries(w http.ResponseWriter, r *http.Request) err
 		}
 	}
 	if v := strings.TrimSpace(q.Get("request_id")); v != "" {
-		f.add("ur.litellm_call_id = ?", v)
+		f.add("(ur.base_request_id = ? OR ur.litellm_call_id = ?)", v)
 	}
 	if t, err := parseEnumParam(r, "type", enum.ParseEntryType); err != nil {
 		return err

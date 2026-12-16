@@ -6,7 +6,9 @@
  */
 import UserPicker from '@/components/UserPicker.vue'
 import ReasonModal from '@/components/ReasonModal.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { queryStr } from '@/utils/route-query'
 import { Message } from '@arco-design/web-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Money from '@/components/Money.vue'
@@ -32,10 +34,11 @@ import { useAutoQuery } from '@/composables/auto-query'
 const session = useAdminSessionStore()
 const isSuper = computed(() => session.role === 'super')
 
+const route = useRoute()
 const filters = reactive({
   seller_id: '',
   listing_id: '',
-  request_id: '',
+  request_id: queryStr(route.query.request_id),
   type: '' as EntryType | '',
   status: '' as EntryStatus | '',
   flag: '' as HoldFlag | '',
@@ -144,6 +147,14 @@ async function submitReview(note: string) {
 onMounted(() => list.reload())
 /** 下拉、日期、勾选改动即查；文本框回车或停止输入 400ms 后查 */
 const listQuery = useAutoQuery({ instant: () => [filters.seller_id, filters.type, filters.status, filters.flag, filters.range, filters.pending], text: () => [filters.listing_id, filters.request_id], run: () => list.reload() })
+
+watch(() => route.query.request_id, (id) => {
+  const requestId = queryStr(id)
+  if (requestId === filters.request_id) return
+  filters.request_id = requestId
+  listQuery.sync()
+  list.reload()
+})
 </script>
 
 <template>

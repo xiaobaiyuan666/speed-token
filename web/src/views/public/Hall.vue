@@ -2,19 +2,7 @@
 import { refPriceBasis, refPriceLabel } from '@/utils/legal'
 import Term from '@/components/Term.vue'
 import type { TableSortable } from '@arco-design/web-vue'
-/**
- * 模型列表（原交易大厅）
- * - 两种视图：默认「简洁」（聚合 API 的样子：模型、上下文、在售最低价、较官方价、成功率、首字延迟、接入），
- * - 「在售最低」不写「市场最低」（广告法第 9 条）；划线参考价旁标来源、采集日期、汇率口径，取不到的不划线、不算「较官方价」。
- *   「市场视图」就是原来的交易大厅原样（4 张卡、10 列、我要卖、卖家与等级）。所有人首次都是简洁视图，
- *   之后记住本浏览器上次的选择（localStorage `st.hall.view`）；地址带 ?view=market 直接进市场视图。
- * - 行情表：GET /api/market/ticker（ETag + computed_at，按 refresh_seconds 静默轮询，304 不重绘；变化的单元格闪浅蓝底）
- * - 筛选项：GET /api/market/filters（厂商胶囊）；隐私提示条见 Hall/PrivacyBar.vue（GET /api/market/notices）
- * - 搜索、厂商、境内外、质量、输入价上限、只看有官方直连、只看自选、排序：即时生效，写进 URL 查询参数
- * - 自选：本机一份，登录后与账号合并同步（views/public/Hall/shared.ts）
- * - 「7 天走势」小图（ticker min_price_7d；只在市场视图）；两种视图都可勾选 2～4 个模型进 /compare 对比（简洁视图悬停行时出现）；
- *   有进行中的事故公告时顶部显示横幅（GET /api/market/incidents?active=1，可关闭，按事故 ID 集合记在 sessionStorage），右上角「服务状态」进 /status
- */
+/** 模型市场的快速接入与比较报价共用筛选、排序与对比。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { IconSearch, IconStar, IconStarFill } from '@arco-design/web-vue/es/icon'
@@ -23,14 +11,20 @@ import CopyText from '@/components/CopyText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import UnitPrice from '@/components/UnitPrice.vue'
 import { Message } from '@arco-design/web-vue'
-import { getFilters, getIncidents, getTicker, type Incident, type Ticker, type TickerRow } from '@/api/market'
+import { getFilters, getIncidents, getTicker, type Incident, type MarketCatalogRow, type Ticker, type TickerRow } from '@/api/market'
 import { isApiError } from '@/api/errors'
 import { useSessionStore } from '@/stores/session'
 import { sellEntry } from '@/stores/workbench'
-import { formatClock, formatLatency, formatNumber, formatTime, formatTokensShort, yuanToMicro } from '@/utils/format'
+import { supplyText } from '@/utils/seller-group'
+import { formatClock, formatLatency, formatNumber, formatTokensShort, yuanToMicro } from '@/utils/format'
 import { getUpcomingRaises } from '@/api/price-changes'
 import { DEGRADE_PPM, ORIGIN_LABEL, TPS_HELP, ppmPercent, tpsText, useWatchlist, vendorInitial } from './Hall/shared'
 import { DISCOUNT_HELP, discountText, needsRefReview, rowDiscount } from '@/utils/discount'
+import CatalogMatches from './Hall/CatalogMatches.vue'
+import WatchAlerts from './Hall/WatchAlerts.vue'
+import BuyerDemands from './Hall/BuyerDemands.vue'
+import WatchSyncNotice from './Hall/WatchSyncNotice.vue'
+import { catalogMatches, matchesModel, shouldSearchCatalog } from './Hall/catalog'
 import PrivacyBar from './Hall/PrivacyBar.vue'
 import PriceSpark from './Hall/PriceSpark.vue'
 import { MAX_COMPARE, MIN_COMPARE, toggleCompare } from '@/utils/compare'
@@ -43,40 +37,26 @@ import { probeHint, successFromProbe, successShown, ttftFromProbe, ttftShown } f
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
-const { isWatched, toggle: toggleWatch } = useWatchlist()
+const { isWatched, toggle: toggleWatch, watchlist, storageText, syncing } = useWatchlist()
 /** 手机宽度下两种视图都换成两行紧凑卡片（模型名 + 折扣；输入 / 输出价 + 操作），其余列不显示 */
 const isMobile = useIsMobile()
 
 /* ------------------------------------------------------------ 视图 */
 
-type HallView = 'simple' | 'market'
+// 只在首次进入时恢复偏好。之后按地址切换，浏览器后退也能回到原来的视图。
 const VIEW_KEY = 'st.hall.view'
-function readView(): HallView {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'market' ? 'market' : 'simple'
-  } catch {
-    return 'simple'
+const isMarket = computed(() => route.query.view === 'market')
+try {
+  if (!route.query.view && localStorage.getItem(VIEW_KEY) === 'market') {
+    router.replace({ query: { ...route.query, view: 'market' } })
   }
-}
-/** 地址里的 view 优先（方便分享市场视图），否则用本浏览器上次的选择 */
-const qView = route.query.view
-const view = ref<HallView>(qView === 'market' ? 'market' : qView === 'simple' ? 'simple' : readView())
-const isMarket = computed(() => view.value === 'market')
-function setView(v: HallView) {
-  view.value = v
+} catch { /* 未开放本地存储时，使用默认视图 */ }
+watch(() => route.query.view, (v) => {
+  if (v !== 'simple' && v !== 'market') return
   try {
     localStorage.setItem(VIEW_KEY, v)
-  } catch {
-    /* 隐私模式等写不进去：只在本页内生效 */
-  }
-}
-/** 顶栏「模型」「市场」都在 /hall 下：已在本页时点顶栏，组件复用不会重建，跟着地址里的 view 切 */
-watch(
-  () => route.query.view,
-  (v) => {
-    if ((v === 'market' || v === 'simple') && v !== view.value) setView(v)
-  },
-)
+  } catch { /* 隐私模式下仍可使用地址切换 */ }
+}, { immediate: true })
 
 /* ------------------------------------------------------------ 数据 */
 
@@ -85,6 +65,24 @@ const loading = ref(true)
 const loadError = ref('')
 let etag: string | undefined
 const vendorOptions = ref<string[]>([])
+const catalog = ref<MarketCatalogRow[]>()
+const loadingCatalog = ref(false)
+let tickerRequest = 0
+
+async function loadFilters() {
+  if (loadingCatalog.value) return
+  loadingCatalog.value = true
+  try {
+    const r = await getFilters({ silent: true })
+    vendorOptions.value = r.vendors.map(v => v.vendor)
+    catalog.value = r.catalog
+  } catch {
+    // 仍可按行情筛选，搜索或查看自选时提供目录重试。
+    catalog.value = undefined
+  } finally {
+    loadingCatalog.value = false
+  }
+}
 
 /** 变化的单元格：`${model}:${field}` → 闪一下浅蓝底 */
 const flashing = reactive(new Set<string>())
@@ -131,12 +129,18 @@ const BUYER_BORNE_TIP =
 const refBasisOf = (r: TickerRow) => (needsRefReview(rowDiscount(r)) ? null : refPriceBasis(r))
 /** 价格下方的短标签「官方参考价 · 采集日期」 */
 const refLabelOf = (r: TickerRow) => (refBasisOf(r) ? refPriceLabel(r) : null)
+function showReference(row: TickerRow) {
+  if (!refLabelOf(row)) return false
+  return row.min_price_in_micros_per_m !== row.ref_price_in_micros_per_m ||
+    (!isEmbedLike(row.kind) && row.min_price_out_micros_per_m !== row.ref_price_out_micros_per_m)
+}
 
 async function loadTicker(silent: boolean) {
+  const request = ++tickerRequest
   if (!silent) loading.value = true
   try {
     const r = await getTicker(etag, { silent })
-    if (r.notModified || !r.data) return
+    if (request !== tickerRequest || r.notModified || !r.data) return
     etag = r.etag
     markChanges(ticker.value, r.data)
     ticker.value = r.data
@@ -144,9 +148,9 @@ async function loadTicker(silent: boolean) {
     if (r.data.refresh_seconds && r.data.refresh_seconds * 1000 !== pollMs) restartPoll(r.data.refresh_seconds * 1000)
   } catch (e) {
     // 静默轮询失败不打扰；首屏失败显示错误条
-    if (!ticker.value) loadError.value = isApiError(e) ? e.display : '行情加载失败'
+    if (request === tickerRequest && !ticker.value) loadError.value = isApiError(e) ? e.display : '行情加载失败'
   } finally {
-    loading.value = false
+    if (request === tickerRequest) loading.value = false
   }
 }
 
@@ -168,11 +172,10 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', onVisible)
   loadTicker(false)
   loadIncidents()
-  getFilters({ silent: true })
-    .then((r) => (vendorOptions.value = r.vendors.map((v) => v.vendor)))
-    .catch(() => {})
+  void loadFilters()
 })
 onBeforeUnmount(() => {
+  tickerRequest++
   if (timer) clearInterval(timer)
   document.removeEventListener('visibilitychange', onVisible)
 })
@@ -205,10 +208,11 @@ const f = reactive({
 })
 
 watch(
-  [f, view],
+  [f, isMarket],
   () => {
-    const q: LocationQueryRaw = {}
-    if (view.value === 'market') q.view = 'market'
+    if (route.path !== '/hall') return
+    const q: LocationQueryRaw = { view: isMarket.value ? 'market' : 'simple' }
+    if (route.query.demand === 'mine') q.demand = 'mine'
     if (f.q.trim()) q.q = f.q.trim()
     if (f.vendor) q.vendor = f.vendor
     if (f.origin) q.origin = f.origin
@@ -225,15 +229,19 @@ watch(
   { deep: true },
 )
 
-/** 简洁视图把「质量」「价格上限」收进「更多筛选」；地址里带了这两项时默认展开，免得筛选生效却看不见 */
-const moreFilters = ref(!!(f.quality || f.maxIn !== undefined))
-const moreActive = computed(() => !!(f.quality || (f.maxIn !== undefined && f.maxIn !== null)))
-
-const hasFilter = computed(
-  () => !!(f.q.trim() || f.vendor || f.origin || f.quality || (f.maxIn !== undefined && f.maxIn !== null) || f.official || f.watch),
+const filterCount = computed(() =>
+  [f.vendor, f.origin, f.quality, f.maxIn != null, f.official, f.watch].filter(Boolean).length,
 )
+const moreFilters = ref(filterCount.value > 0)
+const hasFilter = computed(() => !!f.q.trim() || filterCount.value > 0)
 function clearFilters() {
   Object.assign(f, { q: '', vendor: '', origin: '', quality: '', maxIn: undefined, official: false, watch: false })
+}
+
+function showWatch() {
+  clearFilters()
+  f.watch = true
+  moreFilters.value = true
 }
 
 const vendors = computed(() => {
@@ -248,6 +256,12 @@ const maxInMicro = computed(() => {
   return m === null ? null : Number(m)
 })
 
+const searchCatalog = computed(() => shouldSearchCatalog(f, maxInMicro.value))
+const matches = computed(() => {
+  if (!ticker.value || loadingCatalog.value) return []
+  return catalogMatches(catalog.value ?? [], ticker.value.items, watchlist.value, f, maxInMicro.value)
+})
+
 const SORT_GET: Record<SortField, (r: TickerRow) => number | string | null> = {
   model: (r) => r.model_code,
   in: (r) => r.min_price_in_micros_per_m,
@@ -260,11 +274,8 @@ const SORT_GET: Record<SortField, (r: TickerRow) => number | string | null> = {
 
 const rows = computed(() => {
   const all = ticker.value?.items ?? []
-  const kw = f.q.trim().toLowerCase()
   const list = all.filter((r) => {
-    if (kw && ![r.model_code, r.display_name, r.vendor].some((s) => (s || '').toLowerCase().includes(kw))) return false
-    if (f.vendor && r.vendor !== f.vendor) return false
-    if (f.origin && r.origin !== f.origin) return false
+    if (!matchesModel(r, f)) return false
     if (f.official && r.official_count <= 0) return false
     if (f.watch && !isWatched(r.model_code)) return false
     if (f.quality === 'success_99' && !((successShown(r) ?? -1) >= 990_000)) return false
@@ -341,40 +352,29 @@ function loadIncidents() {
     .catch(() => {})
 }
 const watchTip = (code: string) =>
-  isWatched(code) ? '取消自选' : session.loggedIn ? '加入自选（同步到账号）' : '加入自选（保存在本浏览器，登录后同步到账号）'
-const watchEmptyText = computed(() => (session.loggedIn ? '暂无自选模型，可点击模型名前的星标添加' : '自选保存在本浏览器，登录后同步到账号'))
-/** 手机卡片没有星标，说明改为到模型详情页添加 */
-const watchEmptyTextMobile = computed(
-  () => `暂无自选模型，可点开模型卡片，在模型详情页标题旁点击星标添加${session.loggedIn ? '' : '（自选保存在本浏览器，登录后同步到账号）'}`,
-)
+  isWatched(code) ? '取消自选' : `加入自选（${storageText.value}）`
+const watchEmptyText = computed(() => watchlist.value.length
+  ? '自选模型不符合当前筛选条件'
+  : `搜索模型，点击星标加入自选。${storageText.value}`)
+const watchEmptyTextMobile = computed(() => watchlist.value.length
+  ? watchEmptyText.value
+  : `搜索模型加入自选，也可在模型详情页标题旁点击星标添加。${storageText.value}`)
 
 /* ------------------------------------------------------------ 操作 */
 
 function goModel(row: TickerRow, buy = false) {
-  router.push({ path: `/hall/${encodeURIComponent(row.model_code)}`, query: buy ? { buy: '1' } : undefined })
+  router.push({ path: `/hall/${encodeURIComponent(row.model_code)}`, query: buy ? { buy: '1' } : isMarket.value ? { pick: '1' } : undefined })
 }
 function onRowClick(record: Record<string, unknown>) {
   goModel(record as unknown as TickerRow)
 }
-/** 「我要卖」：未登录先登录并回到本页；已开通卖出进上架资产，未开通进卖家中心开通引导 */
+
+/** 保留我要卖的意图，登录后进入卖家中心。 */
 function goSell() {
-  if (!session.loggedIn) router.push({ path: '/login', query: { mode: 'code', redirect: route.fullPath } })
+  if (!session.loggedIn) router.push({ path: '/login', query: { mode: 'code', redirect: router.resolve(sellEntry(false)).fullPath } })
   else router.push(sellEntry(session.canSell))
 }
 
-// 简洁视图描述只留一份，props 与游客插槽共用，避免两处改漏
-const simpleDesc = '一个 Key 调用全部模型，兼容 OpenAI / Anthropic 接口。'
-/**
- * 游客首屏：简洁视图下未登录的访客给一个明确的主按钮「注册即可调用」，
- * 进注册页并带 redirect（与 Login / Register 同一参数名；注册成功后按 afterRegisterTarget 进快速开始，并记下来源页）。
- * 已登录用户、市场视图都不变。
- */
-const showGuestCta = computed(() => !isMarket.value && !session.loggedIn)
-function goRegister() {
-  router.push({ path: '/register', query: { redirect: route.fullPath } })
-}
-
-/** 来源小标：列表不显示在售挂牌数后，用它代替，让来源信息不从列表消失 */
 /** 账号只有赠送余额（体验额度）可用：自营模型名旁加「可用体验额度」小标 */
 const giftOnly = computed(() => session.loggedIn && (session.cashBalance ?? 0) <= 0 && (session.giftBalance ?? 0) > 0)
 const sourceLabel = (r: TickerRow) => (r.official_count > 0 ? '有官方直连' : '仅中转')
@@ -391,12 +391,12 @@ const qualityPending = computed(() => {
 })
 
 /**
- * 市场视图统计卡数值为 0 或没有数据时不显示这张卡（「在售模型」除外，它为 0 时整页是空状态）。
+ * 仅在有在售模型时展示市场统计，查询自选和暂无行情的目录条目时留出结果空间。
  * 卡片数变了，网格列数跟着变（--n）。
  */
 const statCards = computed(() => {
   const s = summary.value
-  if (!s) return []
+  if (!s?.model_count || f.watch || f.q.trim()) return []
   const cards: { label: string; value: string }[] = [{ label: '在售模型', value: formatNumber(s.model_count) }]
   if (s.listing_count > 0) cards.push({ label: '在售挂牌', value: formatNumber(s.listing_count) })
   if ((s.volume_24h_tokens ?? 0) > 0) cards.push({ label: '24h 成交量', value: volumeM(s.volume_24h_tokens) })
@@ -424,72 +424,33 @@ onMounted(() => {
 })
 const refreshSec = computed(() => ticker.value?.refresh_seconds || 60)
 
-/**
- * 平台能力条（只在简洁视图）：首页第一屏先说平台做了什么，再是披露与表格。每一条都由当前数据或已上线的机制支撑，
- * 没有数据支撑的不出（比如没有任何模型有多个挂牌时，不写「多挂牌自动切换」）；不写折扣、不写卖家数量。
- */
-const valuePoints = computed(() => {
-  const t = ticker.value
-  if (!t || !t.items.length) return []
-  const pts: { title: string; text: string }[] = []
-  if (t.summary.listing_count > 0)
-    pts.push({ title: '验真后上架', text: `${formatNumber(t.summary.listing_count)} 个在售挂牌都通过了 7 组验真检测，在售期间持续抽检` })
-  let n = 0
-  let ok = 0
-  for (const r of t.items) {
-    if (r.probe_success_rate_24h_ppm != null && (r.probe_n_24h ?? 0) > 0) {
-      n += r.probe_n_24h!
-      ok += r.probe_success_rate_24h_ppm * r.probe_n_24h!
-    }
-  }
-  if (n > 0) pts.push({ title: '质量数据公开', text: `近 24 小时平台探测 ${formatNumber(n)} 次，成功率 ${ppmPercent(Math.round(ok / n))}` })
-  const multi = t.items.filter((r) => r.listing_count > 1).length
-  if (multi > 0) pts.push({ title: '多挂牌自动切换', text: `${multi} 个模型有多个挂牌供应，智能路由按价格与质量选择，失败时自动切换` })
-  pts.push({ title: '平台独立计量', text: '每次调用由平台独立计数并与上游上报核对，上游上报偏高时按平台计数计费' })
-  pts.push({ title: '统一余额与账单', text: '一个 Key、一个余额调用全部模型，按实际用量计费' })
-  return pts
-})
 </script>
 
 <template>
   <div class="st-page hall">
-    <PageHeader
-      title="模型"
-      :description="isMarket ? '在售模型的最低价、供给与服务质量。' : simpleDesc"
-    >
-      <!-- 游客多一行计费说明：只写计费细则第一、四节能对上的事实——充值后按每次调用的实际用量从余额扣（余额不足即拦截，第四节）、无包月；不写体验额度（发放有条件） -->
-      <template v-if="showGuestCta" #description>
-        {{ simpleDesc }}
-        <span class="hall__guest-line">充值后按每次调用的实际用量从账户余额扣费，没有月费 · <router-link to="/help/billing" class="hall__foot-link">计费细则</router-link></span>
-      </template>
+    <PageHeader title="模型市场" no-breadcrumb>
       <template #extra>
-        <!-- 游客主按钮：只在简洁视图、未登录时出现 -->
-        <a-button v-if="showGuestCta" type="primary" @click="goRegister">注册即可调用</a-button>
-        <!-- 简洁 / 市场视图切换「我要卖」「卖家与等级」（卖家列表入口）只在市场视图 -->
-        <template v-if="isMarket">
-          <a-button @click="router.push('/sellers')">卖家与等级</a-button>
-          <a-tooltip :disabled="session.canSell" content="卖出前要先实名。个人实名的卖出收入只能转入余额在平台消费，暂不能提现；要结算到银行账户请用企业实名。">
-            <a-button type="primary" @click="goSell">我要卖</a-button>
-          </a-tooltip>
-        </template>
-        <a-button @click="router.push('/status')">服务状态</a-button>
-        <a-radio-group :model-value="view" type="button" class="hall__view" @change="(v) => setView(v as HallView)">
-          <a-radio value="simple">简洁视图</a-radio>
-          <a-radio value="market">市场视图</a-radio>
-        </a-radio-group>
+        <WatchAlerts v-if="f.watch || watchlist.length" />
+        <a-button @click="router.replace({ query: { ...route.query, demand: 'mine' } })">我的需求</a-button>
+        <a-button v-if="!isMobile" @click="router.push('/sellers')">卖家与等级</a-button>
+        <a-button type="outline" @click="goSell">我要卖</a-button>
       </template>
     </PageHeader>
-
-    <!-- 平台能力条（只在简洁视图）：放在披露条之前，第一屏先说平台做了什么 -->
-    <ul v-if="!isMarket && valuePoints.length" class="hall__values" :style="{ '--n': valuePoints.length }">
-      <li v-for="p in valuePoints" :key="p.title" class="hall__value">
-        <div class="hall__value-title">{{ p.title }}</div>
-        <div class="hall__value-text">{{ p.text }}</div>
-      </li>
-    </ul>
-
-    <!-- 隐私提示条（模型列表顶部）：后台正式文案；简洁视图默认折成首行 +「展开」 -->
-    <PrivacyBar :fold="!isMarket" />
+    <BuyerDemands :catalog="catalog" />
+    <div class="hall__paths">
+      <nav class="hall__modes" aria-label="市场视图">
+        <router-link v-for="mode in [{ key: 'simple', label: '快速接入' }, { key: 'market', label: '比较报价' }]"
+          :key="mode.key" :to="{ path: '/hall', query: { ...route.query, view: mode.key } }"
+          :aria-current="(mode.key === 'market') === isMarket ? 'page' : undefined"
+          :class="{ 'is-current': (mode.key === 'market') === isMarket }">{{ mode.label }}</router-link>
+      </nav>
+      <router-link v-if="isMobile" to="/sellers" class="hall__count">卖家与等级</router-link>
+      <span v-else class="hall__summary">
+        <template v-if="isMarket">点报价看卖家，按自己的用量比价。</template>
+        <template v-else><template v-if="summary?.model_count">{{ formatNumber(summary.model_count) }} 个模型 · </template>使用模型名接入，平台自动选择卖家。</template>
+        价格按每百万 Token 计算。
+      </span>
+    </div>
 
     <!-- 进行中的事故公告 -->
     <a-alert v-if="showBanner" type="warning" closable class="hall__incident" @close="closeBanner">
@@ -505,37 +466,22 @@ const valuePoints = computed(() => {
       </div>
     </div>
 
-    <!-- 市场动态（只在简洁视图） -->
-    <div v-if="!isMarket && ticker" class="hall__pulse">
-      <span class="hall__pulse-dot" aria-hidden="true" />
-      <span>{{ formatTime(ticker.computed_at, 'HH:mm') }} 更新</span>
-      <!-- 数值为 0 的动态段不显示 -->
-      <template v-if="summary?.model_count">
-        <span class="hall__pulse-sep">·</span>
-        <span>在售 {{ formatNumber(summary.model_count) }} 个模型</span>
-      </template>
-      <template v-if="dropsToday > 0">
-        <span class="hall__pulse-sep">·</span>
-        <span class="is-down">今日 {{ dropsToday }} 个模型降价</span>
-      </template>
-      <!-- 调价预告放在右侧，使用次要颜色。 -->
-      <span class="hall__pulse-market">
-        <a-link v-if="raiseCount" class="hall__pulse-link hall__pulse-minor" @click="router.push('/price-changes')">{{ raiseCount }} 条调价预告</a-link>
-        <span v-if="raiseCount" class="hall__pulse-sep">·</span>
-        <a-link class="hall__pulse-link" @click="setView('market')">市场视图 ›</a-link>
-      </span>
+    <div v-if="!isMarket && (dropsToday || raiseCount)" class="hall__changes">
+      <template v-if="dropsToday > 0">今日 {{ dropsToday }} 个模型降价</template>
+      <router-link v-if="raiseCount" to="/price-changes" class="hall__foot-link">{{ raiseCount }} 条调价预告</router-link>
     </div>
 
+    <WatchSyncNotice />
     <div class="st-card hall__card">
       <a-alert v-if="loadError" type="error" class="hall__error">
         {{ loadError }}
         <template #action><a-button size="mini" @click="loadTicker(false)">重试</a-button></template>
       </a-alert>
 
-      <!-- 筛选：市场视图照原样 -->
+      <!-- 比较报价与快速接入共用筛选条件 -->
       <div v-if="isMarket" class="hall__filters">
         <div class="hall__filter-row">
-          <a-input v-model="f.q" allow-clear placeholder="搜索模型名、厂商" class="hall__search">
+          <a-input v-model="f.q" allow-clear placeholder="搜索模型名、厂商" aria-label="搜索模型名、厂商" class="hall__search">
             <template #prefix><IconSearch /></template>
           </a-input>
           <span class="hall__filter-label">厂商：</span>
@@ -551,33 +497,42 @@ const valuePoints = computed(() => {
             <a-radio value="domestic">境内</a-radio>
             <a-radio value="overseas">境外</a-radio>
           </a-radio-group>
-          <span class="hall__filter-label">质量：</span>
-          <a-select v-model="f.quality" size="small" class="hall__quality" style="width: 168px" :options="QUALITY_OPTIONS" />
-          <span class="hall__filter-label">价格：</span>
-          <a-input-number
-            v-model="f.maxIn"
-            size="small"
-            class="hall__price"
-            :min="0"
-            :precision="2"
-            :step="1"
-            allow-clear
-            placeholder="输入价不高于"
-          >
-            <template #prefix>¥</template>
-          </a-input-number>
+          <div class="hall__fg" role="group" aria-label="质量">
+            <span class="hall__filter-label">质量：</span>
+            <a-select v-model="f.quality" size="small" class="hall__quality" style="width: 168px" :options="QUALITY_OPTIONS" />
+          </div>
+          <div class="hall__fg" role="group" aria-label="价格">
+            <span class="hall__filter-label">价格：</span>
+            <a-input-number
+              v-model="f.maxIn"
+              size="small"
+              class="hall__price"
+              :min="0"
+              :precision="2"
+              :step="1"
+              allow-clear
+              placeholder="输入价不高于"
+            >
+              <template #prefix>¥</template>
+            </a-input-number>
+          </div>
           <a-checkbox v-model="f.official">只看有官方直连的</a-checkbox>
           <a-checkbox v-model="f.watch">只看自选</a-checkbox>
           <a-link v-if="hasFilter" class="hall__clear" @click="clearFilters">清除筛选</a-link>
         </div>
       </div>
 
-      <!-- 筛选：简洁视图（搜索、厂商、产地、只看官方直连、只看自选；质量、价格上限收进「更多筛选」） -->
       <div v-else class="hall__filters">
-        <div class="hall__filter-row">
-          <a-input v-model="f.q" allow-clear placeholder="搜索模型名、厂商" class="hall__search">
+        <div class="hall__find">
+          <a-input v-model="f.q" allow-clear placeholder="搜索模型名、厂商" aria-label="搜索模型名、厂商">
             <template #prefix><IconSearch /></template>
           </a-input>
+          <a-button :aria-expanded="moreFilters" aria-controls="hall-filters" @click="moreFilters = !moreFilters">
+            {{ moreFilters ? '收起' : '筛选' }}<template v-if="filterCount"> ({{ filterCount }})</template>
+          </a-button>
+          <a-button v-if="hasFilter" type="text" size="small" @click="clearFilters">清除</a-button>
+        </div>
+        <div v-show="moreFilters" id="hall-filters" class="hall__filter-row">
           <!-- 标签与下拉框成组，手机上换行时不再把「产地：」和它的下拉框拆到两行 -->
           <span class="hall__fg">
             <span class="hall__filter-label">厂商：</span>
@@ -596,50 +551,62 @@ const valuePoints = computed(() => {
           </span>
           <a-checkbox v-model="f.official">只看官方直连</a-checkbox>
           <a-checkbox v-model="f.watch">只看自选</a-checkbox>
-          <a-link class="hall__more" @click="moreFilters = !moreFilters">
-            更多筛选<span v-if="moreActive && !moreFilters" class="hall__more-dot" />
-          </a-link>
-          <a-link v-if="hasFilter" class="hall__clear" @click="clearFilters">清除筛选</a-link>
-        </div>
-        <div v-if="moreFilters" class="hall__filter-row">
-          <span class="hall__filter-label">质量：</span>
-          <a-select v-model="f.quality" size="small" class="hall__quality" style="width: 168px" :options="QUALITY_OPTIONS" />
-          <span class="hall__filter-label">价格上限：</span>
-          <a-input-number
-            v-model="f.maxIn"
-            size="small"
-            class="hall__price"
-            :min="0"
-            :precision="2"
-            :step="1"
-            allow-clear
-            placeholder="输入价不高于"
-          >
-            <template #prefix>¥</template>
-          </a-input-number>
+          <div class="hall__fg" role="group" aria-label="质量">
+            <span class="hall__filter-label">质量：</span>
+            <a-select v-model="f.quality" size="small" class="hall__quality" style="width: 168px" :options="QUALITY_OPTIONS" />
+          </div>
+          <div class="hall__fg" role="group" aria-label="价格上限">
+            <span class="hall__filter-label">价格上限：</span>
+            <a-input-number
+              v-model="f.maxIn"
+              size="small"
+              class="hall__price"
+              :min="0"
+              :precision="2"
+              :step="1"
+              allow-clear
+              placeholder="输入价不高于"
+            >
+              <template #prefix>¥</template>
+            </a-input-number>
+          </div>
         </div>
       </div>
+
+      <PrivacyBar fold class="hall__notice" />
 
       <!-- 首屏骨架 -->
       <a-skeleton v-if="loading && !ticker" animation class="hall__skeleton">
         <a-skeleton-line :rows="6" :line-height="36" />
       </a-skeleton>
 
-      <!-- 平台没有任何在售挂牌：「上架模型」按钮只在市场视图 -->
+      <!-- 空市场仍可入驻与上架 -->
       <EmptyState
-        v-else-if="ticker && ticker.items.length === 0"
+        v-else-if="ticker && ticker.items.length === 0 && !hasFilter"
         title="暂无在售模型"
-        :description="isMarket ? '上架模型接口后将在此展示' : '暂无可调用的模型'"
+        :description="catalog?.length ? '搜索模型名加入自选，之后可在「只看自选」查看报价。' : '当前没有可调用的报价。提供模型服务的卖家可在这里上架。'"
       >
-        <a-button v-if="isMarket" type="primary" @click="goSell">上架模型</a-button>
+        <a-button v-if="watchlist.length" type="primary" @click="showWatch">查看自选</a-button>
+        <a-button :type="watchlist.length ? 'outline' : 'primary'" @click="goSell">上架模型</a-button>
       </EmptyState>
+
+      <template v-else-if="ticker && !rows.length">
+        <a-skeleton v-if="(f.watch && syncing && !matches.length) || (searchCatalog && loadingCatalog)" animation class="hall__skeleton">
+          <a-skeleton-line :rows="2" :line-height="36" />
+        </a-skeleton>
+        <template v-else-if="!matches.length && (!searchCatalog || catalog)">
+          <EmptyState v-if="isMobile" compact title="没有符合条件的模型" :description="f.watch ? watchEmptyTextMobile : '请调整筛选条件'">
+            <a-button size="small" @click="clearFilters">清除筛选</a-button>
+          </EmptyState>
+          <EmptyState v-else compact title="没有符合条件的模型" :description="f.watch ? watchEmptyText : '请调整筛选条件'">
+            <a-button size="small" @click="clearFilters">清除筛选</a-button>
+          </EmptyState>
+        </template>
+      </template>
 
       <!-- 手机：两种视图都用两行紧凑卡片，点卡片进模型详情 -->
       <template v-else-if="ticker && isMobile">
         <div class="hall__mlist">
-          <EmptyState v-if="!rows.length" compact title="没有符合条件的模型" :description="f.watch ? watchEmptyTextMobile : '请调整筛选条件'">
-            <a-button size="small" @click="clearFilters">清除筛选</a-button>
-          </EmptyState>
           <div v-for="r in rows" :key="r.model_code" class="hall__mcard" @click="goModel(r)">
             <div class="hall__mcard-top">
               <span class="hall__mcard-name st-num">{{ r.model_code }}</span>
@@ -649,7 +616,7 @@ const valuePoints = computed(() => {
             <div class="hall__mcard-meta">
               <span>{{ r.vendor }}</span>
               <span v-if="r.context_length">上下文 {{ shortTokens(r.context_length) }}</span>
-              <span>{{ r.listing_count }} 个挂牌</span>
+              <router-link class="hall__count" :to="{ path: `/hall/${encodeURIComponent(r.model_code)}`, query: { pick: '1' } }" @click.stop>{{ supplyText(r) }}</router-link>
               <span v-if="successShown(r) != null">{{ successFromProbe(r) ? '探测成功率' : '成功率' }} {{ ppmPercent(successShown(r)) }}</span>
             </div>
             <div class="hall__mcard-bottom">
@@ -679,15 +646,10 @@ const valuePoints = computed(() => {
           :bordered="false"
           size="medium"
           class="hall__table"
-          :scroll="{ x: 1056 }"
+          :scroll="{ x: 1094 }"
           @row-click="onRowClick"
           @sorter-change="onSorter"
         >
-          <template #empty>
-            <EmptyState compact title="没有符合条件的模型" :description="f.watch ? watchEmptyText : '请调整筛选条件'">
-              <a-button size="small" @click="clearFilters">清除筛选</a-button>
-            </EmptyState>
-          </template>
           <template #columns>
             <a-table-column title="模型" data-index="model" :width="260" :sortable="sortable('model')">
               <template #cell="{ record }">
@@ -741,7 +703,7 @@ const valuePoints = computed(() => {
                     <UnitPrice v-else :value="record.min_price_out_micros_per_m" bare primary />
                   </span>
                   <!-- 划线参考价标采集日期，来源与汇率口径放悬停；取不到的不显示划线价 -->
-                  <a-tooltip v-if="refLabelOf(record)" :content="refBasisOf(record) ?? ''" mini>
+                  <a-tooltip v-if="showReference(record)" :content="refBasisOf(record) ?? ''" mini>
                     <div class="hall__ref">
                       <UnitPrice :value="record.ref_price_in_micros_per_m" bare strike /> /
                       <template v-if="isEmbedLike(record.kind)">—</template><UnitPrice v-else :value="record.ref_price_out_micros_per_m" bare strike />
@@ -765,11 +727,11 @@ const valuePoints = computed(() => {
             </a-table-column>
             <!-- 全部模型样本不足时两列合成一列 -->
             <!-- 简洁视图也写明有几个在售挂牌（同台比价是平台的主要价值），点了直达该模型的卖家报价 -->
-            <a-table-column title="在售挂牌" data-index="count" :width="104" align="right" :sortable="sortable('count')">
+            <a-table-column title="卖家与报价" data-index="count" :width="142" align="right" :sortable="sortable('count')">
               <template #cell="{ record }">
                 <a-tooltip :content="`官方直连 ${record.official_count} · 中转 ${record.relay_count}，点击查看各卖家报价`" mini>
-                  <router-link v-if="record.listing_count > 0" :to="{ path: `/hall/${encodeURIComponent(record.model_code)}`, query: { view: 'market' } }" class="hall__count st-num" @click.stop>
-                    {{ record.listing_count }} 个
+                  <router-link v-if="record.listing_count > 0" :to="{ path: `/hall/${encodeURIComponent(record.model_code)}`, query: { pick: '1' } }" class="hall__count st-num" @click.stop>
+                    {{ supplyText(record as TickerRow) }}
                   </router-link>
                   <span v-else class="hall__count-none">—</span>
                 </a-tooltip>
@@ -828,15 +790,10 @@ const valuePoints = computed(() => {
           :bordered="false"
           size="medium"
           class="hall__table"
-          :scroll="{ x: 1576 }"
+          :scroll="{ x: 1602 }"
           @row-click="onRowClick"
           @sorter-change="onSorter"
         >
-          <template #empty>
-            <EmptyState compact title="没有符合条件的模型" :description="f.watch ? watchEmptyText : '请调整筛选条件'">
-              <a-button size="small" @click="clearFilters">清除筛选</a-button>
-            </EmptyState>
-          </template>
           <template #columns>
             <a-table-column title="对比" :width="56" align="center">
               <template #cell="{ record }">
@@ -919,10 +876,10 @@ const valuePoints = computed(() => {
                 <PriceSpark :values="record.min_price_7d" />
               </template>
             </a-table-column>
-            <a-table-column title="在售挂牌" data-index="count" :width="116" align="right" :sortable="sortable('count')">
+            <a-table-column title="卖家与报价" data-index="count" :width="142" align="right" :sortable="sortable('count')">
               <template #cell="{ record }">
                 <a-tooltip :content="`官方直连 ${record.official_count} · 中转 ${record.relay_count}`" mini>
-                  <span class="st-num" :class="{ flash: isFlash(record.model_code, 'count') }">{{ record.listing_count }}</span>
+                  <router-link :to="{ path: `/hall/${encodeURIComponent(record.model_code)}`, query: { pick: '1' } }" class="hall__count st-num" :class="{ flash: isFlash(record.model_code, 'count') }" @click.stop>{{ supplyText(record as TickerRow) }}</router-link>
                 </a-tooltip>
               </template>
             </a-table-column>
@@ -989,6 +946,22 @@ const valuePoints = computed(() => {
           数据更新于 {{ formatClock(ticker.computed_at) }} · 每 {{ refreshSec }} 秒刷新
         </div>
       </template>
+
+      <a-alert v-if="ticker && searchCatalog && !loadingCatalog && !catalog && (!rows.length || f.watch)" type="warning">
+        模型目录暂不可用，目前只能查询在售行情。
+        <template #action><a-button size="mini" @click="loadFilters">重试</a-button></template>
+      </a-alert>
+      <CatalogMatches
+        v-if="matches.length"
+        :matches="matches"
+        :saved="watchlist"
+        :watch-only="f.watch"
+        :directory-available="!!catalog"
+        :storage-text="storageText"
+        :keyword="f.q"
+        @toggle="toggleWatch"
+        @show-watch="showWatch"
+      />
     </div>
 
     <!-- 对比栏：勾选 2～4 个模型 -->
@@ -1002,18 +975,23 @@ const valuePoints = computed(() => {
       </a-tooltip>
     </div>
 
-    <div class="hall__foot">
-      <template v-if="isMarket">价格单位：元 / 百万 tokens。样本不足的指标显示「—」；成交量不含平台检测调用。<router-link to="/trust/methodology" class="hall__foot-link">统计口径</router-link></template>
-      <template v-else>
-        价格单位：元 / 百万 tokens；<Term k="智能路由" />按实际命中的<Term k="挂牌" />计费。成功率、首字延迟为近 24 小时买家请求的数据（不含验真与抽检调用）；买家请求样本不足时，显示平台验真探测的结果并标「探测」，两者都没有时显示「—」 · <router-link to="/help/billing" class="hall__foot-link">计费细则</router-link>
-      </template>
-    </div>
-    <!-- 居间说明 -->
-    <div class="hall__foot">模型由入驻<Term k="卖家" /><Term k="挂牌" />供应，平台提供撮合、<Term k="验真" />、<Term k="计量" />与结算服务并收取平台服务费。</div>
+    <details class="hall__foot">
+      <summary>计费与统计口径</summary>
+      <p>价格为每百万 Token 的人民币金额。<Term k="智能路由" />按实际命中的<Term k="挂牌" />和实际用量计费。<router-link to="/help/billing" class="hall__foot-link">计费细则</router-link></p>
+      <p>成功率、首字延迟统计近 24 小时的买家调用。样本不足时显示标有「探测」的验真结果，无数据时显示「—」。成交量不含平台检测调用。<router-link to="/trust/methodology" class="hall__foot-link">统计口径</router-link></p>
+      <p>模型由入驻卖家提供，平台提供撮合、验真、计量与结算服务并收取服务费。</p>
+    </details>
   </div>
 </template>
 
 <style scoped>
+.hall__paths { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 14px; }
+.hall__modes { display: inline-flex; gap: 3px; background: var(--color-fill-2); padding: 3px; border-radius: 7px; }
+.hall__modes a { padding: 7px 14px; font-size: 13px; color: var(--st-text-2); text-decoration: none; border-radius: 5px; }
+.hall__modes a.is-current { font-weight: 600; color: var(--st-primary-active); background: var(--color-bg-2); box-shadow: 0 1px 3px #0e28411a; }
+.hall__modes a:hover { color: var(--st-primary-active); }
+@media (max-width: 767px) { .hall__paths { justify-content: space-between; font-size: 13px; } }
+
 .hall__stats { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 12px; }
 .hall__stat {
   height: 72px;
@@ -1072,8 +1050,7 @@ const valuePoints = computed(() => {
   0% { background: var(--st-primary-light); }
   100% { background: transparent; }
 }
-.hall__more { margin-left: 4px; position: relative; }
-.hall__more-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--st-primary-fill); display: inline-block; margin-left: 4px; vertical-align: middle; }
+
 .hall__model-name :deep(.st-copy__text) { font-size: 14px; font-weight: 600; color: var(--st-text-1); }
 .hall__src { margin-left: 4px; vertical-align: middle; }
 .hall__pair { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
@@ -1081,7 +1058,7 @@ const valuePoints = computed(() => {
 .hall__foot-link { color: var(--st-primary-fill); text-decoration: none; }
 .hall__updated { text-align: center; font-size: 12px; color: var(--st-text-3); padding-top: 12px; }
 .hall__foot { font-size: 12px; color: var(--st-text-3); }
-.hall__guest-line { display: block; margin-top: 2px; color: var(--st-text-2); }
+
 .hall__incident { margin-bottom: 0; }
 .hall__cmp { display: inline-flex; flex: none; white-space: nowrap; }
 /* 不用 visibility:hidden（隐藏后键盘聚焦不到）：平时低不透明度但可聚焦，悬停行 / 已有勾选 / 聚焦时完全显示；触屏（无悬停）始终显示 */
@@ -1116,32 +1093,26 @@ const valuePoints = computed(() => {
   .hall__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hall__search { width: 100%; }
 }
-/* 手机宽度：表格由布局改卡片；视图切换换到下一行时撑满 */
+
 @media (max-width: 767px) {
   .hall__fg .hall__select { width: 104px; }
   .hall__fg .hall__filter-label { margin-left: 0; }
-  .hall__view { width: 100%; display: flex; }
-  .hall__view :deep(.arco-radio-button) { flex: 1; text-align: center; }
 }
 .hall__na { color: var(--st-text-3); font-size: 12px; white-space: nowrap; }
 .hall__ref-basis { font-size: 11px; color: var(--st-text-4, var(--st-text-3)); white-space: normal; }
-.hall__pulse { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--st-text-2); }
-.hall__pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--st-success); }
-.hall__pulse-sep { color: var(--st-text-4); }
-.hall__pulse .is-down { color: var(--st-success); }
-.hall__pulse-link { font-size: 13px; }
-.hall__pulse-market { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.hall__pulse-minor { color: var(--st-text-3) !important; }
-/* 平台能力条 */
-.hall__values { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 12px; }
-.hall__value { padding: 12px 16px; background: var(--color-bg-2); border: 1px solid var(--st-border, var(--color-border-2)); border-radius: var(--st-radius-card, 8px); }
-.hall__value-title { font-size: 14px; font-weight: 600; line-height: 22px; color: var(--st-text-1, var(--color-text-1)); }
-.hall__value-text { margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--st-text-3); }
-@media (max-width: 1100px) { .hall__values { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hall__summary, .hall__changes { font-size: 13px; color: var(--st-text-2); font-weight: 400; }
+.hall__changes { display: flex; flex-wrap: wrap; gap: 12px; }
+.hall__find { display: flex; align-items: center; gap: 8px; }
+.hall__find :deep(.arco-input-wrapper) { max-width: 440px; min-width: 0; }
+.hall__notice { margin-bottom: 12px; }
+.hall__foot summary { cursor: pointer; width: fit-content; line-height: 24px; color: var(--st-text-2); }
+.hall__foot p { margin: 6px 0; line-height: 1.7; }
 @media (max-width: 767px) {
-  .hall__values { gap: 8px; }
-  .hall__value { padding: 8px 12px; }
-  .hall__value-text { display: none; }
+  .hall__summary { font-size: 12px; }
+  .hall__mlist { gap: 0; }
+  .hall__mcard { border: 0; border-radius: 0; padding: 14px 2px; }
+  .hall__mcard + .hall__mcard { border-top: 1px solid var(--st-table-line); }
+  .hall__mcard-bottom :deep(.arco-btn) { min-height: 32px; min-width: 58px; }
 }
 /* 数字来自验真探测（买家样本不足时的补位）的小标 */
 .hall__probe { margin-left: 4px; font-size: 11px; color: var(--st-text-3, var(--color-text-3)); border-bottom: 1px dotted currentColor; cursor: help; }

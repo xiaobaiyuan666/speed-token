@@ -24,6 +24,7 @@ func TestJudgeQuality(t *testing.T) {
 		{"low success", asset.QualityStats{Requests: 100, Success: 70}, enum.PauseLowSuccess},
 		{"low success few samples", asset.QualityStats{Requests: 49, Success: 10}, ""},
 		{"429 excluded from denominator", asset.QualityStats{Requests: 100, Success: 70, Err429: 20}, ""},
+		{"429 cannot fill minimum", asset.QualityStats{Requests: 100, Success: 0, Err429: 99}, ""},
 		{"exactly 80% ok", asset.QualityStats{Requests: 100, Success: 80}, ""},
 		{"meter dev ratio", asset.QualityStats{Requests: 100, Success: 100, MeterDev: 11}, enum.PauseMetering},
 		{"meter dev at threshold", asset.QualityStats{Requests: 100, Success: 100, MeterDev: 10}, ""},
@@ -180,5 +181,97 @@ func TestQualityTokenSumOverhead(t *testing.T) {
 	if err := k.D.DB.QueryRow(ctx, `SELECT (evidence->>'overhead_deducted')::bigint FROM risk_events WHERE subject_id = $1 AND action = $2`,
 		inflate.ListingID, enum.RiskPauseListing).Scan(&ded); err != nil || ded != 55*22_000 {
 		t.Fatalf("overhead_deducted %d %v", ded, err)
+	}
+}
+
+// 一次恢复后不能因同一批坏样本反复暂停。恢复后的新失败仍应正常触发，计量沿用完整窗口。
+func TestQualityRecoveryFreshSamples(t *testing.T) {
+	k := newKit(t)
+	ctx := context.Background()
+	seller := k.Seller(enum.KYCEnterprise)
+	now := k.Clock.Now()
+	lid := k.Listing(seller.ID, "quality-cycle.example.com", "gpt-4o", enum.ListingListed, 12_000_000, 48_000_000, now.Add(-30*24*time.Hour)).ListingID
+	bucket := now.Truncate(5 * time.Minute)
+	add := func(at time.Time, n, succ, dev int) {
+		k.Exec(`INSERT INTO listing_stats_5m (listing_id,bucket_start,req_n,success_n,meter_dev_n) VALUES ($1,$2,$3,$4,$5)`, lid, at, n, succ, dev)
+	}
+	check := func(want int16, why string) {
+		t.Helper()
+		if err := asset.RunQualityPause(ctx, k.D); err != nil {
+			t.Fatal(err)
+		}
+		l, err := asset.GetListing(ctx, k.D.DB, lid, false)
+		if err != nil || l.Status != want || (why != "" && (l.PauseReason == nil || *l.PauseReason != why)) {
+			t.Fatalf("want %d %s, got %d %v", want, why, l.Status, err)
+		}
+	}
+	resume := func() {
+		t.Helper()
+		err := db.InTx(ctx, k.D.DB, func(tx pgx.Tx) error {
+			l, err := asset.GetListing(ctx, tx, lid, true)
+			if err != nil {
+				return err
+			}
+			return asset.Transition(ctx, tx, l, asset.Move{To: enum.ListingListed, ActorType: enum.ActorSystem, Now: k.Clock.Now(), Action: "listing.resume_after_verify"})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(bucket.Add(-time.Hour), 120, 60, 0)
+	check(enum.ListingPaused, enum.PauseLowSuccess)
+	k.Clock.Advance(time.Minute)
+	resume()
+	check(enum.ListingListed, "")
+	k.Clock.Advance(10 * time.Minute)
+	add(bucket.Add(10*time.Minute), 49, 2, 0)
+	check(enum.ListingListed, "")
+	k.Clock.Advance(5 * time.Minute)
+	add(bucket.Add(15*time.Minute), 5, 0, 0)
+	check(enum.ListingPaused, enum.PauseLowSuccess)
+	resume()
+	add(bucket.Add(-30*time.Minute), 60, 60, 30)
+	check(enum.ListingPaused, enum.PauseMetering)
+}
+
+func TestStreamDeliveryWarning(t *testing.T) {
+	k := newKit(t)
+	ctx := context.Background()
+	seller, buyer := k.Seller(enum.KYCEnterprise), k.Seller(enum.KYCEnterprise)
+	now := k.Clock.Now().Truncate(5 * time.Minute)
+	f := k.Listing(seller.ID, "stream.example.com", "gpt-4o", enum.ListingListed, 12_000_000, 48_000_000, now.Add(-30*24*time.Hour))
+	k.Exec(`UPDATE listings SET status_changed_at=$2 WHERE id=$1`, f.ListingID, now.Add(-3*time.Hour))
+	k.Exec(`INSERT INTO usage_records(id,litellm_call_id,user_id,seller_id,model_code,listing_id,asset_id,price_id,in_tokens,out_tokens,usage_source,call_type,buyer_cost,paid_by_cash_refundable,platform_fee,seller_income,billing_state,status_code,duration_ms,request_time,ended_at,source,overhead_bearer,is_stream,error_code)
+ SELECT 910000+n,'alert-'||n,$1,$2,'gpt-4o',$3,$4,$5,20000,5000,1,1,72000,72000,0,72000,1,200,1150,
+ $6::timestamptz-interval '1 minute'*n,$6::timestamptz-interval '1 minute'*n+interval '1 second',1,1,true,
+ CASE WHEN n%60<15 THEN 'upstream_error' END FROM generate_series(1,120)n`, buyer.ID, seller.ID, f.ListingID, f.AssetID, f.PriceID, now)
+	check := func(want int) {
+		t.Helper()
+		if err := asset.RunQualityPause(ctx, k.D); err != nil {
+			t.Fatal(err)
+		}
+		if n := k.Count(`SELECT count(*) FROM risk_events WHERE subject_id=$1 AND action=$2 AND rule_code='stream_delivery_risk'`, f.ListingID, enum.RiskAlert); int(n) != want {
+			t.Fatalf("events=%d want=%d", n, want)
+		}
+		if n := k.Count(`SELECT count(*) FROM messages WHERE user_id=$1 AND kind=88 AND target=$2`, seller.ID, "/sell/quality?listing_id="+ids.Format(ids.Listing, f.ListingID)+"&delivery_window=24h"); int(n) != want {
+			t.Fatalf("messages=%d want=%d", n, want)
+		}
+		if k.Count(`SELECT count(*) FROM listings WHERE id=$1 AND status=$2`, f.ListingID, enum.ListingListed) != 1 {
+			t.Fatal("warning should leave listing active")
+		}
+	}
+	k.Exec(`UPDATE usage_records SET client_disconnected=true WHERE id BETWEEN 910001 AND 910012`)
+	check(0)
+	k.Exec(`UPDATE usage_records SET client_disconnected=false,error_code='content_blocked' WHERE id BETWEEN 910001 AND 910012`)
+	check(0)
+	k.Exec(`UPDATE usage_records SET error_code='upstream_timeout' WHERE id BETWEEN 910001 AND 910012`)
+	k.Exec(`UPDATE listings SET status_changed_at=$2 WHERE id=$1`, f.ListingID, now.Add(-time.Hour))
+	check(0)
+	k.Exec(`UPDATE listings SET status_changed_at=$2 WHERE id=$1`, f.ListingID, now.Add(-3*time.Hour))
+	check(1)
+	check(1)
+	if k.Count(`SELECT count(*) FROM risk_events WHERE subject_id=$1 AND rule_code='stream_delivery_risk'
+		AND evidence->>'previous_interruptions'='15' AND evidence->>'recent_interruptions'='15'`, f.ListingID) != 1 {
+		t.Fatal("wrong hourly evidence")
 	}
 }

@@ -18,7 +18,8 @@ import { formatFromNow, formatTime } from '@/utils/format'
 import ChangePasswordModal from './admin/ChangePasswordModal.vue'
 import { ENV_LABEL, SOURCE_URL } from '@/config'
 import SourceLink from '@/components/SourceLink.vue'
-import { buildAdminMenu, MENU_ALIAS, MORE_GROUP } from './admin-menu'
+import SidebarMenu from './admin/SidebarMenu.vue'
+import { buildAdminMenu, compactAdminMenu, MENU_ALIAS } from './admin-menu'
 import { useAdminSetupStore } from '@/stores/admin-setup'
 import { staffTitle } from '@/utils/four-eyes'
 import { pageRefreshKey } from '@/utils/page-refresh'
@@ -38,21 +39,11 @@ const ICONS: Record<string, Component> = {
 const allMenu = computed(() =>
   buildAdminMenu({ hasRole: (r) => admin.hasRole(r), countFor: (p) => store.countFor(p), setupPending: setup.showMenu, moduleOn: (m) => admin.modules[m] === true, singleAdmin: admin.singleAdmin }),
 )
-const menu = computed(() => allMenu.value.filter((g) => g.group !== MORE_GROUP))
-const moreItems = computed(() => allMenu.value.find((g) => g.group === MORE_GROUP)?.items ?? [])
+const menu = computed(() => compactAdminMenu(allMenu.value, path => store.countFor(path), admin.singleAdmin))
 const activeMenu = computed(() => route.meta.menu ?? MENU_ALIAS[route.path] ?? route.path)
 /** 点中、还在加载的菜单项：导航结束后清空，回到按路由计算的高亮 */
 const pendingMenu = ref<string | null>(null)
 const shownMenu = computed(() => pendingMenu.value ?? activeMenu.value)
-/** 「更多」默认折叠；当前页在里面时展开 */
-const openKeys = ref<string[]>([])
-watch(
-  () => activeMenu.value,
-  (a) => {
-    if (moreItems.value.some((m) => m.path === a) && !openKeys.value.includes('more')) openKeys.value = [...openKeys.value, 'more']
-  },
-  { immediate: true },
-)
 const userTitle = computed(() => staffTitle(admin.singleAdmin, admin.staff, admin.roleLabel))
 const envLabel = computed(() => admin.staff?.env_label || ENV_LABEL)
 
@@ -73,13 +64,18 @@ watch(() => route.fullPath, () => (drawerOpen.value = false))
 watch(isMobile, (v) => !v && (drawerOpen.value = false))
 
 // 待办：总数徽标 + 分组下拉。失败不提示，保留上一次的结果
+// 首次改密完成后再挂载业务页并启动轮询，避免后台返回 password_change_required。
+const mustChangePwd = computed(() => !!admin.staff?.must_change_password)
+const workspaceReady = computed(() => admin.loggedIn && !mustChangePwd.value)
+const notices = ref<StaffNotice[]>([])
+const unread = ref(0)
 const todos = computed(() => store.items)
 const todoTotal = computed(() => store.total)
 let timer: ReturnType<typeof setInterval> | null = null
 let lastLoad = 0
 /** force=false（切换路由、回到前台）时 10 秒内不重复拉 */
 function loadTodos(force = false) {
-  if (!admin.loggedIn) return
+  if (!workspaceReady.value) return
   const now = Date.now()
   if (!force && now - lastLoad < 10_000) return
   lastLoad = now
@@ -88,7 +84,7 @@ function loadTodos(force = false) {
   if (admin.role === 'super') void setup.load()
 }
 watch(
-  () => admin.loggedIn,
+  workspaceReady,
   (v) => {
     if (timer) clearInterval(timer)
     timer = null
@@ -107,7 +103,7 @@ watch(
 watch(() => route.path, () => loadTodos())
 // 任何管理端写操作成功后防抖 1 秒刷新待办（顶栏徽标、侧栏角标、工作台共用 store）
 setAdminWriteHandler(() => {
-  if (admin.loggedIn) store.refreshSoon()
+  if (workspaceReady.value) store.refreshSoon()
 })
 const onVisible = () => !document.hidden && loadTodos()
 document.addEventListener('visibilitychange', onVisible)
@@ -120,8 +116,6 @@ onBeforeUnmount(() => {
 const hasOverdue = computed(() => store.hasOverdue)
 
 // 员工通知：铃铛未读数 + 最近 20 条
-const notices = ref<StaffNotice[]>([])
-const unread = ref(0)
 const noticeOpen = ref(false)
 // 管理端减负：类型标签与标题不重复、凭证包提醒标「提醒」（utils/staff-notice）；角标只在「核对不平」未读时用红色
 const noticeRows = computed(() => notices.value.map((n) => ({ n, view: noticeDisplay(n, NOTICE_KIND_LABEL) })))
@@ -193,8 +187,6 @@ function go(path: string) {
   void router.push(to).finally(() => pendingMenu.value === path && (pendingMenu.value = null)) // 连点两项时只由最后一次清空
 }
 const pwdVisible = ref(false)
-// 仍是系统签发的初始密码时强制弹出改密（后端此时除 /auth/me、改密外一律 403 password_change_required）
-const mustChangePwd = computed(() => !!admin.staff?.must_change_password)
 watch(mustChangePwd, (v) => { if (v) pwdVisible.value = true }, { immediate: true })
 async function onUserMenu(key: string | number | Record<string, unknown> | undefined) {
   if (key === 'password') pwdVisible.value = true
@@ -211,10 +203,10 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
       <div class="st-topbar__left">
         <button v-if="isMobile && admin.loggedIn" type="button" class="st-topbar__menu" aria-label="打开菜单" @click="drawerOpen = true"><IconMenu /></button>
         <BrandLogo admin to="/admin/workbench" />
-        <GlobalSearch v-if="admin.loggedIn" :compact="isMobile" class="st-topbar__search" />
+        <GlobalSearch v-if="workspaceReady" :compact="isMobile" class="st-topbar__search" />
       </div>
       <div class="st-topbar__right">
-        <a-trigger v-if="admin.loggedIn" v-model:popup-visible="todoOpen" trigger="click" position="br" :popup-translate="[0, 8]">
+        <a-trigger v-if="workspaceReady" v-model:popup-visible="todoOpen" trigger="click" position="br" :popup-translate="[0, 8]">
           <button type="button" class="st-todo-btn" :class="{ 'is-overdue': hasOverdue }" aria-label="待办">
             待办
             <span v-if="todoTotal" class="st-todo-badge" :class="{ 'is-overdue': hasOverdue }">{{ todoTotal > 999 ? '999+' : todoTotal }}</span>
@@ -236,7 +228,7 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
             </div>
           </template>
         </a-trigger>
-        <a-trigger v-if="admin.loggedIn" v-model:popup-visible="noticeOpen" trigger="click" position="br" :popup-translate="[0, 8]">
+        <a-trigger v-if="workspaceReady" v-model:popup-visible="noticeOpen" trigger="click" position="br" :popup-translate="[0, 8]">
           <button type="button" class="st-todo-btn st-bell" aria-label="通知">
             <icon-notification />
             <span v-if="unread" class="st-todo-badge" :class="{ 'is-overdue': bellRed }">{{ unread > 99 ? '99+' : unread }}</span>
@@ -272,22 +264,7 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
     </header>
 
     <aside v-if="!isMobile" class="st-sider">
-      <a-menu v-model:open-keys="openKeys" class="st-menu" :selected-keys="[shownMenu]" :collapsed="collapsed" :collapsed-width="64" @menu-item-click="go">
-        <a-menu-item-group v-for="g in menu" :key="g.group" :title="g.group">
-          <a-menu-item v-for="item in g.items" :key="item.path">
-            <template #icon><component :is="ICONS[item.icon]" /></template>
-            <span class="st-menu__title">{{ item.title }}</span>
-            <span v-if="store.countFor(item.path)" class="st-menu__count" :class="{ 'is-overdue': store.overdueFor(item.path) }">{{ store.countFor(item.path) > 99 ? '99+' : store.countFor(item.path) }}</span>
-          </a-menu-item>
-        </a-menu-item-group>
-        <a-sub-menu v-if="moreItems.length" key="more" title="更多">
-          <template #icon><icon-more /></template>
-          <a-menu-item v-for="item in moreItems" :key="item.path">
-            <template #icon><component :is="ICONS[item.icon]" /></template>
-            <span class="st-menu__title">{{ item.title }}</span>
-          </a-menu-item>
-        </a-sub-menu>
-      </a-menu>
+      <SidebarMenu :menu="menu" :icons="ICONS" :selected-keys="[shownMenu]" :collapsed="collapsed" @select="go" />
       <button type="button" class="st-sider__toggle" :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" @click="collapsed = !collapsed">
         <IconMenuUnfold v-if="collapsed" /><IconMenuFold v-else />
       </button>
@@ -302,29 +279,14 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
       unmount-on-close
       class="st-sider-drawer"
     >
-      <a-menu v-model:open-keys="openKeys" class="st-menu st-menu--drawer" :selected-keys="[shownMenu]" :collapsed="false" @menu-item-click="go">
-        <a-menu-item-group v-for="g in menu" :key="g.group" :title="g.group">
-          <a-menu-item v-for="item in g.items" :key="item.path">
-            <template #icon><component :is="ICONS[item.icon]" /></template>
-            <span class="st-menu__title">{{ item.title }}</span>
-            <span v-if="store.countFor(item.path)" class="st-menu__count" :class="{ 'is-overdue': store.overdueFor(item.path) }">{{ store.countFor(item.path) > 99 ? '99+' : store.countFor(item.path) }}</span>
-          </a-menu-item>
-        </a-menu-item-group>
-        <a-sub-menu v-if="moreItems.length" key="more" title="更多">
-          <template #icon><icon-more /></template>
-          <a-menu-item v-for="item in moreItems" :key="item.path">
-            <template #icon><component :is="ICONS[item.icon]" /></template>
-            <span class="st-menu__title">{{ item.title }}</span>
-          </a-menu-item>
-        </a-sub-menu>
-      </a-menu>
+      <SidebarMenu class="st-menu--drawer" :menu="menu" :icons="ICONS" :selected-keys="[shownMenu]" @select="go" />
     </a-drawer>
 
     <ChangePasswordModal v-model:visible="pwdVisible" :forced="mustChangePwd" />
 
     <main class="st-content">
       <div class="st-content__inner">
-        <router-view v-slot="{ Component }">
+        <router-view v-if="workspaceReady" v-slot="{ Component }">
           <component :is="Component" :key="`${route.path}#${viewKey}#${pageRefreshKey}`" />
         </router-view>
       </div>
@@ -384,10 +346,6 @@ async function onUserMenu(key: string | number | Record<string, unknown> | undef
 .st-note-kind { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 3px; font-size: 11px; background: var(--st-bg-page); color: var(--st-text-3); }
 .st-note-kind.is-overdue, .st-note-kind.is-mismatch, .st-note-kind.is-ops_alert { color: var(--st-danger, #f53f3f); }
 .st-todo-item.is-read { color: var(--st-text-3); }
-.st-menu__title { flex: 1; }
-.st-menu__count { float: right; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--st-bg-page); color: var(--st-text-2); font-size: 12px; line-height: 18px; text-align: center; }
-.st-menu__count.is-overdue { background: var(--st-danger, #f53f3f); color: #fff; }
-.is-collapsed .st-menu__count { display: none; }
 /* 窄屏：顶栏的「管理端」标签与「待办」不折行 */
 .st-todo-btn { white-space: nowrap; flex: none; }
 .st-admin.is-mobile :deep(.st-brand__admin) { white-space: nowrap; flex: none; }

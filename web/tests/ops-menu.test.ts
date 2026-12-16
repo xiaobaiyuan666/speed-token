@@ -154,18 +154,18 @@ test('菜单：卖家等级与申诉多人模式下常驻「用户与卖家」�
   const SUPER = { hasRole: () => true, countFor: () => 0, setupPending: false }
   const g = (m: ReturnType<typeof buildAdminMenu>, name: string) => m.find((x) => x.group === name)?.items.map((i) => i.title) ?? []
   const multi = buildAdminMenu({ ...SUPER, singleAdmin: false })
-  assert.deepEqual(g(multi, '用户与卖家'), ['用户', '卖家等级与申诉', '托管账号'])
+  assert.deepEqual(g(multi, '用户与卖家'), ['用户与调用', '卖家等级与申诉'])
   assert.ok(!g(multi, MORE_GROUP).includes('卖家等级与申诉'))
-  // 其余三项多人模式下仍按待办
-  for (const t of ['实名审核', '争议处理', '发票管理']) assert.ok(g(multi, MORE_GROUP).includes(t), t)
+  // 实名与发票仍按待办
+  for (const t of ['实名审核', '发票管理']) assert.ok(g(multi, MORE_GROUP).includes(t), t)
   const single = buildAdminMenu({ ...SUPER, singleAdmin: true })
-  assert.deepEqual(g(single, '用户与卖家'), ['用户', '托管账号'])
+  assert.deepEqual(g(single, '用户与卖家'), ['用户与调用'])
   assert.ok(g(single, MORE_GROUP).includes('卖家等级与申诉'))
   const busy = buildAdminMenu({ ...SUPER, singleAdmin: true, countFor: (p) => (p === '/admin/seller-grades' ? 1 : 0) })
-  assert.deepEqual(g(busy, '用户与卖家'), ['用户', '卖家等级与申诉', '托管账号'])
+  assert.deepEqual(g(busy, '用户与卖家'), ['用户与调用', '卖家等级与申诉'])
   // 没有「托管账号」权限的运营：仍排在「用户」之后
   const ops = buildAdminMenu({ ...SUPER, hasRole: (r) => !r || (r as string[]).includes('ops'), singleAdmin: false })
-  assert.deepEqual(g(ops, '用户与卖家'), ['用户', '卖家等级与申诉'])
+  assert.deepEqual(g(ops, '用户与卖家'), ['用户与调用', '卖家等级与申诉'])
   // 侧栏按登录信息传入单管理员模式
   assert.ok(read('web/src/layouts/AdminLayout.vue').includes('singleAdmin: admin.singleAdmin'))
 })

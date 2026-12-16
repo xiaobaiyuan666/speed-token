@@ -177,7 +177,7 @@ func humanizeListingRefs(ctx context.Context, tx pgx.Tx, body string) (string, s
 func defaultPause(ctx context.Context, tx pgx.Tx, listingID int64, reason string) (bool, error) {
 	var version int64
 	err := tx.QueryRow(ctx, `
-		UPDATE listings SET status = $2, paused_by = $3, pause_reason = $4, verify_status = $5, version = version + 1, updated_at = now()
+		UPDATE listings SET status = $2, paused_by = $3, pause_reason = $4, paused_at = now(), status_changed_at = now(), verify_status = $5, version = version + 1, updated_at = now()
 		 WHERE id = $1 AND status = $6
 		RETURNING version`, listingID, enum.ListingPaused, enum.PausedBySystem, reason, enum.VerifySuspended, enum.ListingListed).Scan(&version)
 	if err == pgx.ErrNoRows {
@@ -209,7 +209,7 @@ func defaultResume(ctx context.Context, tx pgx.Tx, listingID int64) (bool, error
 	}
 	var version int64
 	if err := tx.QueryRow(ctx, `
-		UPDATE listings SET status = $2, paused_by = NULL, pause_reason = NULL, verify_status = $3, version = version + 1, updated_at = now()
+		UPDATE listings SET status = $2, paused_by = NULL, pause_reason = NULL, paused_at = NULL, status_changed_at = now(), verify_status = $3, version = version + 1, updated_at = now()
 		 WHERE id = $1 RETURNING version`, listingID, enum.ListingListed, enum.VerifyVerified).Scan(&version); err != nil {
 		return false, err
 	}

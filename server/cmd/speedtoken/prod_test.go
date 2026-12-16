@@ -1099,8 +1099,20 @@ func TestNewDepsDevUnchanged(t *testing.T) {
 
 // ---------------------------------------------------------------- 小工具
 
+func testRedisURL() string {
+	if addr := os.Getenv("ST_TEST_REDIS_URL"); addr != "" {
+		return addr
+	}
+	return "redis://127.0.0.1:16379/15"
+}
+
 func testRedisOrNil(t testing.TB) *redis.Client {
-	c := redis.NewClient(&redis.Options{Addr: "127.0.0.1:16379", DB: 15})
+	t.Helper()
+	opt, err := redis.ParseURL(testRedisURL())
+	if err != nil {
+		t.Fatal("ST_TEST_REDIS_URL 格式无效")
+	}
+	c := redis.NewClient(opt)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if c.Ping(ctx).Err() != nil {
@@ -1125,7 +1137,7 @@ func configForProdTest() config.Config {
 }
 
 func devConfigForTest(dbURL, masterKey, fileDir string) *config.Config {
-	return &config.Config{Env: config.EnvDev, DBURL: dbURL, RedisURL: "redis://127.0.0.1:16379/15", HashPepper: "dev-test-pepper-0123456789abcdef",
+	return &config.Config{Env: config.EnvDev, DBURL: dbURL, RedisURL: testRedisURL(), HashPepper: "dev-test-pepper-0123456789abcdef",
 		MasterKey: masterKey, MasterKeyVersion: "v1", FileDir: fileDir, EngineBaseURL: "http://127.0.0.1:1", DevSMSCode: "000000",
 		UserSessionTTL: time.Hour, UserSessionIdle: time.Hour, StaffSessionTTL: time.Hour, StaffSessionIdle: time.Hour, GatewayTMax: time.Minute}
 }

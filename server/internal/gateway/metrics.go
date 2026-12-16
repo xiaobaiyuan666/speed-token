@@ -43,6 +43,12 @@ var (
 		Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1, 2, 5},
 	})
 
+	lineCooldownEvents = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "st_gateway_line_cooldown_total",
+		Help: "网关被动冷却事件：open 连续故障、limited 上游限流、bypass 有合规备选时避开、trial 恢复尝试、recovered 成功恢复、reopen 再次冷却、local 共享状态不可用、full 共享容量已满。trial_success 为试回成功、trial_failed 为试回失败、trial_released 为中立释放、relapse 为恢复后两分钟内复发。",
+	}, []string{"event"})
+	lineEvents = metrics.NewLabelCache(lineCooldownEvents)
+
 	upstreamAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "st_gateway_upstream_attempts_total",
 		Help: "网关向引擎发起的每次尝试（含网关重试）按结果：ok、timeout、conn_error、5xx、429、4xx、budget、engine_key、stream_error、client_closed。",
@@ -94,7 +100,7 @@ var (
 
 // Collectors 返回网关指标（装配层只在 api 注册）。
 func Collectors() []prometheus.Collector {
-	return []prometheus.Collector{ttft, activeStreams, engineOverhead, upstreamAttempts, rejected, engineKeyNotReady,
+	return []prometheus.Collector{ttft, activeStreams, engineOverhead, upstreamAttempts, lineCooldownEvents, rejected, engineKeyNotReady,
 		csChecks, csFallback, csCacheHits, csInputCapped, csRateLimited, csMediaRejected, csHitWrites}
 }
 

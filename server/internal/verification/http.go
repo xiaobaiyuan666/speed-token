@@ -185,7 +185,35 @@ type Quota struct {
 // ReportList 是报告列表（分页外形 + 额度）。
 type ReportList struct {
 	httpx.List[ReportView]
-	Quota Quota `json:"quota"`
+	Quota   Quota        `json:"quota"`
+	Recheck RecheckState `json:"recheck"`
+}
+
+// 付费重测从打开确认框到提交期间可能发生自动恢复、转人工或另一端提交。
+// revision 仅用于比较，权限、挂牌状态和额度仍在提交事务中另行校验。
+type RecheckState struct {
+	Revision    string             `json:"revision"`
+	Status      enum.ListingStatus `json:"status"`
+	PausedAt    *time.Time         `json:"paused_at"`
+	PauseReason *string            `json:"pause_reason"`
+	Busy        bool               `json:"busy"`
+}
+
+func sellerRecheckState(ctx context.Context, q db.Querier, lid, seller int64) (RecheckState, error) {
+	var state RecheckState
+	err := q.QueryRow(ctx, `SELECT l.status,l.paused_at,l.pause_reason,
+		md5(jsonb_build_array(l.id,l.seller_id,l.status,extract(epoch FROM l.status_changed_at),
+			extract(epoch FROM l.paused_at),l.pause_reason,l.paused_by,a.current_version_id,
+			r.id,r.state,t.human_reason IS NOT NULL)::text),
+		EXISTS (SELECT 1 FROM verification_reports WHERE listing_id=l.id AND state IN (1,2))
+		FROM listings l JOIN assets a ON l.asset_id=a.id AND a.seller_id=l.seller_id
+		LEFT JOIN listing_auto_retests t ON t.listing_id=l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason
+		LEFT JOIN LATERAL (SELECT id,state FROM verification_reports WHERE listing_id=l.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true
+		WHERE l.id=$1 AND l.seller_id=$2`, lid, seller).Scan(&state.Status, &state.PausedAt, &state.PauseReason, &state.Revision, &state.Busy)
+	if db.IsNoRows(err) {
+		return state, httpx.NotFound("挂牌不存在")
+	}
+	return state, err
 }
 
 func sellerQuota(ctx context.Context, q db.Querier, listingID int64, max int64) (Quota, error) {
@@ -221,6 +249,10 @@ func (a *API) listForSeller(w http.ResponseWriter, r *http.Request) error {
 	if _, err := ownedListing(ctx, a.S.DB, lid, uid, false); err != nil {
 		return err
 	}
+	state, err := sellerRecheckState(ctx, a.S.DB, lid, uid)
+	if err != nil {
+		return err
+	}
 	var total int64
 	if err := a.S.DB.QueryRow(ctx, `SELECT count(*) FROM verification_reports WHERE listing_id = $1`, lid).Scan(&total); err != nil {
 		return err
@@ -248,7 +280,7 @@ func (a *API) listForSeller(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.OK(w, ReportList{List: httpx.NewList(items, total, pg), Quota: qt})
+	httpx.OK(w, ReportList{List: httpx.NewList(items, total, pg), Quota: qt, Recheck: state})
 	return nil
 }
 
@@ -288,7 +320,10 @@ func (a *API) sellerRequest(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var body requestBody
+	var body struct {
+		requestBody
+		ExpectedRevision *string `json:"expected_revision"`
+	}
 	if err := readOptionalJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -306,6 +341,15 @@ func (a *API) sellerRequest(w http.ResponseWriter, r *http.Request) error {
 		if err := sellerEligible(l); err != nil {
 			return err
 		}
+		if body.ExpectedRevision != nil {
+			current, err := sellerRecheckState(ctx, tx, lid, uid)
+			if err != nil {
+				return err
+			}
+			if current.Busy || current.Revision != *body.ExpectedRevision {
+				return httpx.Conflict("挂牌或验真进度有变化，请刷新后再确认费用")
+			}
+		}
 		qt, err := sellerQuota(ctx, tx, lid, p.VerifyDailyMax)
 		if err != nil {
 			return err
@@ -318,7 +362,9 @@ func (a *API) sellerRequest(w http.ResponseWriter, r *http.Request) error {
 			return httpx.E(httpx.CodeTooManyRequests, msg)
 		}
 		repID, err = Start(ctx, tx, StartInput{ListingID: lid, Trigger: enum.TriggerManual, Scope: ScopeFull, RequestedByType: enum.ActorUser,
-			RequestedBy: uid, Note: body.Note, ReplaceQueuedSampling: true})
+			RequestedBy: uid, Note: body.Note,
+			// 卖家不能把后台正在恢复的任务替换成收费申请。原在售挂牌接口保留例行抽检让位的行为。
+			ReplaceQueuedSampling: l.Status == enum.ListingListed && body.ExpectedRevision == nil})
 		if errors.Is(err, ErrActive) {
 			return httpx.Conflict("该挂牌已有进行中的验真")
 		}

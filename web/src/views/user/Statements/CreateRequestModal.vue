@@ -20,7 +20,7 @@ import { formatTime, microToYuan } from '@/utils/format'
 import InvoiceFields from './InvoiceFields.vue'
 import { checkInvoice, createTotalFollower, emptyInvoice, errMsg, type InvoiceValue } from './helpers'
 
-const props = defineProps<{ visible: boolean; preselect?: string[]; settleMinMicros?: number | null }>()
+const props = defineProps<{ visible: boolean; personal: boolean; preselect?: string[]; settleMinMicros?: number | null }>()
 const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
   (e: 'done'): void
@@ -102,7 +102,7 @@ async function submit() {
   submitting.value = true
   try {
     // 现在就传发票时先当场校验，不对就不提交，免得申请建好了发票却传不上
-    const withInvoice = !!invoice.value.fileKey
+    const withInvoice = !props.personal && !!invoice.value.fileKey
     const c = checkInvoice(invoice.value, total.value)
     if (withInvoice && c.problems.length) {
       invoiceTried.value = true
@@ -112,7 +112,9 @@ async function submit() {
     // 大额不再走「第二人复核」那一步，发起时提示一次：这笔会由财务逐笔人工审核后再在网银付款
     const big = req.needs_second_review
     const bigNote = big ? '；金额较大，财务会逐笔人工审核后再在网银付款' : ''
-    if (withInvoice) {
+    if (req.status === 'reviewing') {
+      Message.success({ content: `结算申请 ${req.request_no} 已提交，等待审核${bigNote}`, duration: big ? 6000 : 3000 })
+    } else if (withInvoice) {
       try {
         await uploadSettlementInvoice(
           req.id,
@@ -193,7 +195,8 @@ async function submit() {
             <span v-for="a in blockedAccounts" :key="a.id">{{ a.bank_name }} ****{{ a.account_no_tail }}（{{ accountReason(a) }}）</span>
           </div>
         </a-form-item>
-        <a-form-item label="发票" extra="可以现在上传，也可以提交后在结算申请列表里上传；票种和开票内容以平台说明为准">
+        <a-alert v-if="personal" type="info">个人结算无需开票，提交后直接进入审核。</a-alert>
+        <a-form-item v-else label="发票" extra="可以现在上传，也可以提交后在结算申请列表里上传。票种和开票内容以平台说明为准。">
           <InvoiceFields v-model="invoice" :amount-text="`¥${microToYuan(total)}`" :amount-micros="total" :show-errors="invoiceTried" />
         </a-form-item>
       </a-form>

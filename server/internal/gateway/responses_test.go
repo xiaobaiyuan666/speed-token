@@ -397,6 +397,9 @@ func (rw *rspWorld) serveNative(w http.ResponseWriter, r *http.Request, body map
 		b, _ := json.Marshal(p)
 		ev("response.output_text.delta", fmt.Sprintf(`"item_id":"msg_up","output_index":0,"content_index":0,"delta":%s`, b))
 	}
+	if beh == "early-eof" {
+		return
+	}
 	full, _ := json.Marshal(strings.Join(parts, ""))
 	ev("response.output_text.done", fmt.Sprintf(`"item_id":"msg_up","output_index":0,"content_index":0,"text":%s`, full))
 	ev("response.completed", fmt.Sprintf(`"response":{"id":"resp_up_2","object":"response","status":"completed","model":%q,"output":[],"usage":%s}`, listing, usage))

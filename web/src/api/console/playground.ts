@@ -54,6 +54,7 @@ export const getPlaygroundCharges = (ids: string[], opts?: RequestOptions) =>
   http.get<{ items: PlaygroundCharge[] }>('/console/playground/charges', { ...opts, query: { ids: ids.join(',') } })
 
 export interface ChatBody {
+  expected_price_id?: ID
   model: string
   system?: string
   messages: ChatMessage[]

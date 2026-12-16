@@ -17,6 +17,7 @@ import (
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/stepup"
 )
 
 // Playground 专用 Key：明文 = sk-st- + HMAC(ST_HASH_PEPPER, 'playground_key', hex(盐))，只在内存里派生。
@@ -205,7 +206,7 @@ func (s *Service) handleEnable(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			key, err := apikey.CreatePlaygroundTx(ctx, tx, uid, secret, in.DisclosureAck, meta.ClientIP, meta.UserAgent)
+			key, err := apikey.CreatePlaygroundTx(ctx, tx, uid, secret, in.DisclosureAck, meta.ClientIP, meta.UserAgent, stepup.KeyCheck(r, s.Deps))
 			if err != nil {
 				return err
 			}

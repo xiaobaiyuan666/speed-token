@@ -829,6 +829,7 @@ type TrustReport struct {
 	SourceTag        enum.SourceTag     `json:"source_tag"`
 	Status           enum.ListingStatus `json:"status"`
 	ListedAt         *time.Time         `json:"listed_at"`
+	SellerRecord     *SellerRecord      `json:"seller_record,omitempty"`
 	SellerGrade      GradeBadge         `json:"seller_grade"`
 	ComputedAt       time.Time          `json:"computed_at"`
 	WindowDays       int64              `json:"window_days"`
@@ -876,13 +877,14 @@ func BuildTrustReport(ctx context.Context, q db.Querier, st *settings.Store, now
 	var gNew *bool
 	var gAt *time.Time
 	var gManual bool
+	var gMetrics []byte
 	var ohMax, ohMin, ohMed, ohBase, ohLast *int64
 	var ohAt *time.Time
 	err := q.QueryRow(ctx, `
 		SELECT l.id, l.asset_id, l.po_item_id, l.seller_id, l.model_code, mc.display_name, `+poAssetName+`, COALESCE(NULLIF(u.nickname, ''), `+poAssetName+`),
 		       `+sellerNameCol+`, `+groupNameCol+`, `+groupNoteCol+`, l.pause_reason,
 		       u.kyc_type, COALESCE(sp.is_self_operated, false), l.source_tag, l.status, l.verify_status, l.listed_at, sup.name, sup.typ,
-		       l.rpm_limit, l.tpm_limit, mc.count_method, mc.meter_rebill, `+gradeBadgeCols+`,
+		       l.rpm_limit, l.tpm_limit, mc.count_method, mc.meter_rebill, `+gradeBadgeCols+`, g.metrics,
 		       l.overhead_bearer, l.overhead_in_tokens, l.overhead_min_tokens, l.overhead_median_tokens, l.overhead_baseline_tokens,
 		       l.overhead_last_tokens, l.overhead_measured_at
 		  FROM listings l JOIN assets a ON a.id = l.asset_id JOIN users u ON u.id = l.seller_id`+poSupplierJoin+platformJoin+`
@@ -894,7 +896,7 @@ func BuildTrustReport(ctx context.Context, q db.Querier, st *settings.Store, now
 		Scan(&id, &assetID, &poItem, &rep.sellerID, &rep.ModelCode, &rep.ModelName, &rep.AssetName, &rep.SellerDisplayName,
 			&rep.SellerName, &rep.GroupName, &rep.GroupNote, &rep.PauseReason,
 			&kyc, &rep.SelfOperated, &tag, &status, &verify, &rep.ListedAt, &supName, &supType,
-			&rpm, &tpm, &countMethod, &rep.Metering.MeterRebill, &gGrade, &gNew, &gAt, &gManual,
+			&rpm, &tpm, &countMethod, &rep.Metering.MeterRebill, &gGrade, &gNew, &gAt, &gManual, &gMetrics,
 			&bearer, &ohMax, &ohMin, &ohMed, &ohBase, &ohLast, &ohAt)
 	if db.IsNoRows(err) {
 		return nil, nil
@@ -905,6 +907,7 @@ func BuildTrustReport(ctx context.Context, q db.Querier, st *settings.Store, now
 	rep.ListingID = ids.Format(ids.Listing, id)
 	rep.SellerKYCType, rep.SourceTag, rep.Status = enum.KYCType(kyc), enum.SourceTag(tag), enum.ListingStatus(status)
 	rep.Supplier = quoteSupplier(supName, supType)
+	rep.SellerRecord = publicRecord(gMetrics, minS)
 	rep.SellerGrade = gradeBadge(gGrade, gNew, gAt, gManual)
 	rep.Metering.CountMethod = enum.CountMethod(countMethod)
 	official := tag == enum.SourceOfficial
@@ -1467,7 +1470,8 @@ func (c *Cache) InvalidateTrust(ctx context.Context, short string) {
 
 type trustReportOut struct {
 	*TrustReport
-	Mine bool `json:"mine"` // 查看者就是卖家：前端显示「申诉」按钮
+	SellerRef string `json:"seller_ref"`
+	Mine      bool   `json:"mine"` // 查看者就是卖家：前端显示「申诉」按钮
 }
 
 // GET /api/market/listings/{short_code}/trust-report（游客可看）
@@ -1515,7 +1519,7 @@ func (h *handlers) trustReport(w http.ResponseWriter, r *http.Request) error {
 	}
 	me := viewer(r)
 	w.Header().Set("Cache-Control", "private, max-age=60")
-	httpx.OK(w, trustReportOut{TrustReport: rep, Mine: me != 0 && me == rep.sellerID})
+	httpx.OK(w, trustReportOut{TrustReport: rep, SellerRef: SellerRef(rep.sellerID), Mine: me != 0 && me == rep.sellerID})
 	return nil
 }
 

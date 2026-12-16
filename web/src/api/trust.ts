@@ -21,6 +21,16 @@ export interface GradeBadge {
   manual?: boolean
 }
 
+/** 每日评定的卖家整体表现，空值表示没有足够的公开依据。 */
+export interface RecordRate { n: number; ppm: number | null }
+export interface SellerRecord {
+  window_days: number
+  success?: RecordRate
+  metering?: RecordRate
+  sampling?: RecordRate
+  disputes?: { decided: number; upheld: number | null }
+}
+
 export type TrustUnit = 'ppm' | 'ms' | 'tps_milli' | 'tps' | 'rpm' | 'tpm' | 'tokens' | 'count' | 'days' | 'requests' | ''
 
 export interface TrustMetric {
@@ -203,6 +213,7 @@ export interface TrustParams {
 }
 
 export interface TrustReport {
+  seller_ref?: string
   listing_id: ID
   short_code: string
   model_code: string
@@ -224,6 +235,7 @@ export interface TrustReport {
   status: string
   listed_at: ISOTime | null
   seller_grade: GradeBadge
+  seller_record?: SellerRecord | null
   computed_at: ISOTime
   window_days: number
   min_samples: number
@@ -265,6 +277,7 @@ export interface PublicSeller {
   kyc_type: SellerKycType
   self_operated: boolean
   grade: GradeBadge
+  seller_record?: SellerRecord | null
   listing_count: number
   models: string[] | null
   listings: { short_code: string; model_code: string }[] | null

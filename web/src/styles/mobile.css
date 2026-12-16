@@ -1,3 +1,6 @@
+/* 弹窗和抽屉会把打开时的宽度写到 body，转为竖屏时仍要跟随视口收窄。 */
+body { max-width: 100vw; }
+
 /* 手机断点与 composables/viewport.ts 保持同步。表格由 table-cards.ts 补齐列名，可用 st-m-scroll 保留横向滚动。 */
 @media (max-width: 767px) {
   /* 卡片、标题 */

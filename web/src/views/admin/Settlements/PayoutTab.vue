@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
  * 「收款账户核验」页签：财务填写核验方式（查询回单 / 电话核实 / 首笔打款验证）和结论。
- * 户名与实名主体不一致的不能通过；不通过必填原因。个人同名卡已由要素核验自动通过的只留只读记录。
+ * 户名与实名主体不一致的不能通过；不通过必填原因。系统处理和人工处理的依据均可追溯。
  */
 import { onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import { listAdminPayoutAccounts, verifyAdminPayoutAccount, type AdminPayoutAccount, type AdminPayoutStatus } from '@/api/admin/settlements'
+import PayoutEvidence from '@/components/PayoutEvidence.vue'
+import { PAYOUT_METHODS, payoutNext, payoutSummary } from '@/utils/payout-evidence'
+import { listAdminPayoutHistory, listAdminPayoutAccounts, verifyAdminPayoutAccount, type AdminPayoutAccount, type AdminPayoutStatus } from '@/api/admin/settlements'
 import { formatTime } from '@/utils/format'
 import { statusOptions } from '@/utils/status'
 import { KYC_TYPE, toastErr, up } from '../admin2/helpers'
@@ -29,16 +31,6 @@ const statusOpts = statusOptions('payoutAccount')
   .filter((o) => o.value !== 'DISABLED')
   .map((o) => ({ label: o.label, value: o.value.toLowerCase() }))
 
-const METHODS = [
-  { value: 'voucher', label: '查询回单' },
-  { value: 'phone', label: '电话核实' },
-  { value: 'first_payment', label: '首笔打款验证' },
-] as const
-/** 账户核验渠道结论（渠道没接入时按实名户名比对系统自动验证，例外留给财务人工核验） */
-const CHANNEL_OUTCOME: Record<string, string> = { matched: '一致', mismatched: '户名与账号不一致', bounced: '打款退票或卡状态异常', unavailable: '服务不可用' }
-const VERIFY_METHOD: Record<string, string> = { channel: '系统核验', kyc_name_match: '系统核验（实名户名比对）' }
-const methodLabel = (m: string | null) => (m ? VERIFY_METHOD[m] : undefined) ?? METHODS.find((x) => x.value === m)?.label ?? '—'
-
 const visible = ref(false)
 const target = ref<AdminPayoutAccount | null>(null)
 const form = reactive<{ result: 'verified' | 'failed'; method: 'voucher' | 'phone' | 'first_payment'; note: string }>({ result: 'verified', method: 'voucher', note: '' })
@@ -52,7 +44,7 @@ function open(a: AdminPayoutAccount) {
 }
 async function submit() {
   const a = target.value
-  if (!a) return false
+  if (!a || loading.value) return false
   if (form.result === 'verified' && a.name_matches === false) {
     Message.warning('户名与实名主体不一致，不能通过')
     return false
@@ -63,7 +55,10 @@ async function submit() {
   }
   loading.value = true
   try {
-    await verifyAdminPayoutAccount(a.id, { result: form.result, method: form.method, note: form.note.trim() || undefined }, { silent: true })
+    await verifyAdminPayoutAccount(a.id, {
+      result: form.result, method: form.method, note: form.note.trim() || undefined,
+      expected_changed_at: a.changed_at, expected_status: a.status,
+    }, { silent: true })
     Message.success(form.result === 'verified' ? '已验证' : '已标记验证失败')
     list.load()
     countPending()
@@ -134,13 +129,11 @@ const listQuery = useAutoQuery({ instant: () => [status.value, userId.value], ru
         <a-table-column title="提交时间" :width="170">
           <template #cell="{ record }">{{ formatTime(record.changed_at) }}</template>
         </a-table-column>
-        <a-table-column title="验证状态" :width="160">
+        <a-table-column title="验证状态" :width="190">
           <template #cell="{ record }">
             <StatusTag kind="payoutAccount" :value="up(record.status)" />
-            <div v-if="record.verify_method || record.verify_note" class="pa-sub">{{ methodLabel(record.verify_method) }}{{ record.verify_note ? ` · ${record.verify_note}` : '' }}</div>
-            <div v-if="record.channel_outcome && record.status === 'pending'" class="pa-sub" :class="{ 'pa-warn': record.channel_outcome !== 'matched' }">
-              系统核验：{{ CHANNEL_OUTCOME[record.channel_outcome] }}{{ record.channel_note ? ` · ${record.channel_note}` : '' }}，请人工复核
-            </div>
+            <PayoutEvidence :account="record" :history="listAdminPayoutHistory" finance />
+            <div v-if="record.verify_note && record.verify_method !== 'channel' && record.verify_method !== 'kyc_name_match'" class="pa-sub">{{ record.verify_note }}</div>
           </template>
         </a-table-column>
         <a-table-column title="操作" :width="100" fixed="right">
@@ -166,10 +159,13 @@ const listQuery = useAutoQuery({ instant: () => [status.value, userId.value], ru
           </a-descriptions-item>
           <a-descriptions-item label="账户">{{ target.bank_name }} ****{{ target.account_no_tail }}（{{ target.account_kind === 'personal' ? '个人同名卡' : '对公' }}）</a-descriptions-item>
         </a-descriptions>
+        <a-alert class="pa-desc" :type="target.channel_outcome === 'mismatched' || target.channel_outcome === 'bounced' ? 'warning' : 'info'">
+          {{ payoutSummary(target) }}。{{ payoutNext(target, true) }}
+        </a-alert>
         <a-form layout="vertical" :model="form">
           <a-form-item label="核验方式" required>
             <a-radio-group v-model="form.method" type="button">
-              <a-radio v-for="m in METHODS" :key="m.value" :value="m.value">{{ m.label }}</a-radio>
+              <a-radio v-for="m in PAYOUT_METHODS" :key="m.value" :value="m.value">{{ m.label }}</a-radio>
             </a-radio-group>
           </a-form-item>
           <a-form-item label="结论" required>
@@ -178,7 +174,7 @@ const listQuery = useAutoQuery({ instant: () => [status.value, userId.value], ru
               <a-radio value="failed">不通过（验证失败）</a-radio>
             </a-radio-group>
           </a-form-item>
-          <a-form-item :label="form.result === 'failed' ? '原因' : '说明'" :required="form.result === 'failed'" :validate-status="noteError ? 'error' : undefined" :help="noteError || undefined">
+          <a-form-item :label="form.result === 'failed' ? '原因' : '说明'" :required="form.result === 'failed'" :validate-status="noteError ? 'error' : undefined" :help="noteError || undefined" extra="验证失败的原因将展示给卖家，请勿填写完整账号或个人信息。">
             <a-textarea v-model="form.note" :max-length="500" :auto-size="{ minRows: 2 }" @input="noteError = ''" />
           </a-form-item>
         </a-form>
@@ -194,5 +190,4 @@ const listQuery = useAutoQuery({ instant: () => [status.value, userId.value], ru
 .pa-ok { font-size: 12px; color: var(--st-success); }
 .pa-bad { font-size: 12px; color: var(--st-danger); }
 .pa-desc { margin-bottom: 12px; }
-.pa-warn { color: var(--st-danger); }
 </style>

@@ -1,22 +1,14 @@
 <script setup lang="ts">
-/**
- * 卖家概览「我的价格在市场里的位置」。
- * 每个有在售挂牌的模型一行：我的价（同模型多个挂牌取综合单价最低的那个）、市场最低价、7 天市场最低价走势、结论。
- * 结论：市场最低价就是我的挂牌 → 「最低价 ✓」；否则按综合单价（行情接口的 composite_weights 折算输入、输出价）写「比最低贵 x%」，不到 1% 写「和最低价持平」。
- * 数据：父组件传入的我的挂牌（/sell/listings）+ 行情 /market/ticker（60 秒刷新）。不新增后端接口。点行进资产详情调价。
- */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import EmptyState from '@/components/EmptyState.vue'
-import { getTicker, type Ticker, type TickerRow } from '@/api/market'
-import type { OverviewListing } from '@/api/console/overview'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getTicker, type Ticker } from '@/api/market'
 import { microToUnitPrice } from '@/utils/format'
+import { trendOf } from '@/utils/sparkline'
 import PriceSpark from '@/views/public/Hall/PriceSpark.vue'
-import { priceVerdict, type Verdict } from './price-position'
+import { priceVerdict, type ListedOffer } from './price-position'
 
-const props = defineProps<{ listings: OverviewListing[] }>()
-const router = useRouter()
-
+const PositionDrawer = defineAsyncComponent(() => import('./PositionDrawer.vue'))
+const props = defineProps<{ offers: ListedOffer[]; feeRate: number | null; frozen: boolean }>()
+const selected = ref('')
 const ticker = ref<Ticker | null>(null)
 let etag: string | undefined
 let timer: ReturnType<typeof setInterval> | null = null
@@ -27,7 +19,8 @@ async function load() {
     etag = r.etag
     ticker.value = r.data
   } catch {
-    /* 行情读不到时这一块只显示我的价 */
+    ticker.value = null
+    etag = undefined
   }
 }
 onMounted(() => {
@@ -36,89 +29,101 @@ onMounted(() => {
 })
 onBeforeUnmount(() => timer && clearInterval(timer))
 
-interface Row {
-  model: string
-  mine: OverviewListing
-  market: TickerRow | null
-  verdict: Verdict
-}
-
-const rows = computed<Row[]>(() => {
-  const w = ticker.value?.composite_weights ?? { in: 1, out: 1 }
-  const comp = (i: number, o: number) => i * w.in + o * w.out
-  const byModel = new Map<string, OverviewListing>()
-  for (const l of props.listings) {
-    if (l.status !== 'listed' || !l.price) continue
-    const cur = byModel.get(l.model_code)
-    const c = comp(l.price.price_in_micros_per_m, l.price.price_out_micros_per_m)
-    if (!cur || c < comp(cur.price!.price_in_micros_per_m, cur.price!.price_out_micros_per_m)) byModel.set(l.model_code, l)
+// 概览按模型收起同一卖家的多条报价。抽屉按本次用量读取市场现价，比较所有可比挂牌。
+const size = 6
+const page = ref(1)
+const groups = computed(() => {
+  const byModel = new Map<string, ListedOffer[]>()
+  for (const offer of props.offers) {
+    const group = byModel.get(offer.model)
+    if (group) group.push(offer)
+    else byModel.set(offer.model, [offer])
   }
-  const market = new Map((ticker.value?.items ?? []).map((r) => [r.model_code, r]))
-  return [...byModel.entries()].slice(0, 6).map(([model, mine]) => {
-    const m = market.get(model) ?? null
-    const verdict = priceVerdict(
-      { in: mine.price!.price_in_micros_per_m, out: mine.price!.price_out_micros_per_m, shortCode: mine.short_code },
-      m ? { in: m.min_price_in_micros_per_m, out: m.min_price_out_micros_per_m, listing: m.min_price_listing } : null,
-      w,
-    )
-    return { model, mine, market: m, verdict }
+  return [...byModel.values()]
+})
+watch(groups, list => { page.value = Math.min(page.value, Math.ceil(list.length / size) || 1) })
+const rows = computed(() => {
+  const market = new Map((ticker.value?.items ?? []).map(r => [r.model_code, r]))
+  const w = ticker.value?.composite_weights ?? { in: 1, out: 1 }
+  const composite = ({ price }: ListedOffer) => price ? price.price_in_micros_per_m * w.in + price.price_out_micros_per_m * w.out : Infinity
+  return groups.value.slice((page.value - 1) * size, page.value * size).map(group => {
+    const mine = group.reduce((a, b) => composite(a) <= composite(b) ? a : b)
+    const row = market.get(mine.model)
+    const complete = group.every(o => o.price != null)
+    const verdict = complete && mine.price && row ? priceVerdict(
+      { in: mine.price.price_in_micros_per_m, out: mine.price.price_out_micros_per_m, shortCode: mine.short },
+      { in: row.min_price_in_micros_per_m, out: row.min_price_out_micros_per_m, listing: row.min_price_listing, sellerCount: row.seller_count }, w,
+    ) : null
+    const showMinimum = row?.seller_count !== 1 && row?.min_price_in_micros_per_m != null && row.min_price_out_micros_per_m != null &&
+      (!complete || row.min_price_in_micros_per_m !== mine.price?.price_in_micros_per_m || row.min_price_out_micros_per_m !== mine.price.price_out_micros_per_m)
+    return { mine, row, count: group.length, complete, verdict, showMinimum }
   })
 })
-
-const pair = (i: number | null | undefined, o: number | null | undefined) => (i == null ? '—' : `¥${microToUnitPrice(i)} / ¥${microToUnitPrice(o)}`)
+const showTrend = computed(() => rows.value.some(r => trendOf(r.row?.min_price_7d ?? [])))
+const pair = (i: number | null | undefined, o: number | null | undefined) => i == null ? '—' : `¥${microToUnitPrice(i)} / ¥${microToUnitPrice(o)}`
 </script>
 
 <template>
   <div class="st-card pp">
     <div class="pp__head">
       <h3 class="st-section-title pp__title">价格竞争力</h3>
-      <a-link class="pp__all" @click="router.push({ path: '/hall', query: { view: 'market' } })">查看市场 &gt;</a-link>
+      <span class="pp__unit">入 / 出 · 元 / 百万 Token</span>
+      <router-link class="pp__all" :to="{ path: '/hall', query: { view: 'market' } }">查看市场</router-link>
     </div>
-    <EmptyState v-if="!rows.length" compact title="还没有在售的挂牌" description="挂牌上架后，这里对比你的价格和市场最低价。">
-      <a-button size="small" @click="router.push('/sell/new')">上架资产</a-button>
-    </EmptyState>
-    <table v-else class="pp__table">
+    <table class="pp__table">
       <thead>
         <tr>
           <th>模型</th>
-          <th class="is-num">我的价 / 市场最低 <span class="pp__unit">入 / 出</span></th>
-          <th>7 天</th>
-          <th class="is-num">位置</th>
+          <th class="is-num" title="每个模型取我按行情权重折算后综合单价最低的一份报价">我的最低报价</th>
+          <th v-if="showTrend" class="pp__spark">7 天走势</th>
+          <th class="is-num" title="按行情综合单价比较，含自有挂牌">综合单价</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.model" tabindex="0" title="调价" @click="router.push(`/sell/assets/${r.mine.asset_id}`)" @keydown.enter="router.push(`/sell/assets/${r.mine.asset_id}`)">
-          <td class="pp__model">{{ r.model }}</td>
-          <td class="is-num st-num">
-            <div>{{ pair(r.mine.price?.price_in_micros_per_m, r.mine.price?.price_out_micros_per_m) }}</div>
-            <div class="pp__muted pp__min">最低 {{ pair(r.market?.min_price_in_micros_per_m, r.market?.min_price_out_micros_per_m) }}</div>
+        <tr v-for="r in rows" :key="r.mine.model" @click="selected = r.mine.id">
+          <td class="pp__model">{{ r.mine.model }}
+            <div v-if="r.count > 1" class="pp__min">{{ r.count }} 份在售</div>
           </td>
-          <td><PriceSpark :values="r.market?.min_price_7d" /></td>
-          <td class="is-num"><span :class="`pp__v is-${r.verdict.tone}`">{{ r.verdict.text }}</span></td>
+          <td class="is-num st-num">
+            <div v-if="r.complete">{{ pair(r.mine.price?.price_in_micros_per_m, r.mine.price?.price_out_micros_per_m) }}</div>
+            <div v-else>查看现价</div>
+            <div v-if="r.showMinimum" class="pp__min">最低 {{ pair(r.row?.min_price_in_micros_per_m, r.row?.min_price_out_micros_per_m) }}</div>
+          </td>
+          <td v-if="showTrend" class="pp__spark"><PriceSpark :values="r.row?.min_price_7d" /></td>
+          <td class="is-num">
+            <div v-if="r.verdict && r.verdict.text !== '—'" :class="'is-' + r.verdict.tone">{{ r.verdict.text }}</div>
+            <button type="button" aria-haspopup="dialog" :aria-label="r.mine.model + ' 按量比价'">按量比价 ›</button>
+          </td>
         </tr>
       </tbody>
     </table>
-    <div v-if="rows.length" class="pp__foot">单位：¥ / 百万 tokens，按综合单价比较。点击行可调价或设置自动调价。</div>
+    <a-pagination v-if="groups.length > size" v-model:current="page" class="pp__pages" :total="groups.length" :page-size="size" size="small" simple />
+    <PositionDrawer v-if="selected" :offers="offers" :initial="selected" :fee-rate="feeRate" :frozen="frozen" @close="selected = ''" />
   </div>
 </template>
 
 <style scoped>
-.pp { display: flex; flex-direction: column; min-width: 0; }
-.pp__head { display: flex; align-items: baseline; margin-bottom: 12px; }
+.pp { display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
+.pp__head { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: baseline; margin-bottom: 12px; }
 .pp__title { margin-bottom: 0; }
-.pp__all { margin-left: auto; }
+.pp__all { margin-left: auto; font-size: 12px; color: var(--st-primary-fill); }
 .pp__table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.pp__table th { font-weight: 400; font-size: 12px; color: var(--st-text-3); text-align: left; padding: 0 4px 6px; white-space: nowrap; }
+.pp__table th { font-weight: 400; font-size: 12px; color: var(--st-text-3); text-align: left; padding: 0 4px 6px; }
 .pp__table td { padding: 8px 4px; border-top: 1px solid var(--st-table-line); }
 .pp__table tbody tr { cursor: pointer; }
-.pp__table tbody tr:hover td, .pp__table tbody tr:focus-visible td { background: var(--st-fill-1, #F7F8FA); outline: none; }
-.pp__table .is-num { text-align: right; white-space: nowrap; }
-.pp__unit { font-size: 11px; color: var(--st-text-4); }
-.pp__model { font-weight: 500; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp__muted { color: var(--st-text-3); }
-.pp__min { font-size: 12px; }
-.pp__v.is-ok { color: var(--st-success); }
-.pp__v.is-warn { color: var(--st-warning); }
-.pp__v.is-flat, .pp__v.is-none { color: var(--st-text-3); }
-.pp__foot { margin-top: 10px; font-size: 12px; color: var(--st-text-3); }
+.pp__table tbody tr:hover td, .pp__table tbody tr:focus-within td { background: var(--st-fill-1, #F7F8FA); }
+.pp__table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.pp__table .pp__spark { width: 20%; text-align: center; }
+.pp__unit, .pp__min { font-size: 12px; color: var(--st-text-3); }
+.pp__model { font-weight: 500; max-width: 150px; overflow-wrap: anywhere; }
+.pp__table button { border: 0; background: none; padding: 3px 0; white-space: nowrap; color: var(--st-primary-fill); cursor: pointer; font-size: 13px; }
+.pp__pages { align-self: flex-end; margin-top: 10px; }
+.is-ok { color: var(--st-success); }
+.is-warn { color: var(--st-warning); }
+.is-flat, .is-none { color: var(--st-text-3); }
+@container (max-width: 480px) {
+  .pp__spark { display: none; }
+  .pp__table { font-size: 12px; }
+  .pp__table td { overflow-wrap: anywhere; }
+}
 </style>

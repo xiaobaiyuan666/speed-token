@@ -9,8 +9,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { IconUser, IconUserGroup } from '@arco-design/web-vue/es/icon'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { afterSaleText } from './ModelDetail/record'
 import GradeTag from '@/components/GradeTag.vue'
 import ProbeMark from '@/components/ProbeMark.vue'
+import StoreBookmarks from './StoreBookmarks.vue'
 import { getSellers, type SellerGradeCode, type SellerList } from '@/api/trust'
 import { isApiError } from '@/api/errors'
 import { formatNumber } from '@/utils/format'
@@ -32,15 +34,19 @@ const grades = ref<SellerGradeCode[]>(parseGrades(route.query.grade))
 const model = ref(typeof route.query.model === 'string' ? route.query.model : '')
 const page = ref(Number(route.query.page) > 0 ? Number(route.query.page) : 1)
 
+let request = 0
 async function load() {
+  const id = ++request
   loading.value = true
   err.value = ''
   try {
-    data.value = await getSellers({ grade: grades.value, model: model.value.trim(), page: page.value, page_size: PAGE_SIZE }, { silent: true })
+    const result = await getSellers({ grade: grades.value, model: model.value.trim(), page: page.value, page_size: PAGE_SIZE }, { silent: true })
+    if (id === request) data.value = result
   } catch (e) {
+    if (id !== request) return
     err.value = isApiError(e) ? e.display : '加载失败'
   } finally {
-    loading.value = false
+    if (id === request) loading.value = false
   }
 }
 
@@ -74,6 +80,7 @@ const counts = computed(() => data.value?.grade_counts ?? {})
   <div class="st-page sl">
     <PageHeader description="在售卖家及其等级。等级每日按公开规则以客观指标重算。">
       <template #extra>
+        <StoreBookmarks />
         <a-button @click="router.push('/trust/methodology')">等级规则</a-button>
       </template>
     </PageHeader>
@@ -97,23 +104,27 @@ const counts = computed(() => data.value?.grade_counts ?? {})
         <div v-else class="sl__list">
           <div v-for="s in items" :key="s.seller_ref" class="sl__item">
             <div class="sl__top">
-              <span class="sl__name">
+              <router-link class="sl__name" :to="{ name: 'seller-storefront', params: { sellerRef: s.seller_ref } }" title="查看卖家店铺">
                 <IconUserGroup v-if="s.kyc_type === 'enterprise'" class="sl__kyc" />
                 <IconUser v-else class="sl__kyc" />
-                {{ s.display_name }}
-              </span>
+                {{ s.display_name || '卖家店铺' }} ›
+              </router-link>
               <GradeTag :badge="s.grade" />
               <a-tag v-if="s.self_operated" size="small" class="st-tag st-tag--gray">自营</a-tag>
               <span class="sl__stat">
                 {{ s.listing_count }} 个在售挂牌 ·
                 <template v-if="s.success_rate_30d_ppm !== null">
-                  30 天成功率 <b>{{ ppmPct(s.success_rate_30d_ppm) }}</b> · 请求 {{ formatNumber(s.sample_n_30d) }}
+                  {{ s.seller_record?.window_days ?? 30 }} 天成功率 <b>{{ ppmPct(s.success_rate_30d_ppm) }}</b> · 请求 {{ formatNumber(s.sample_n_30d) }}
                 </template>
                 <!-- 买家样本不足时显示近 7 天平台探测的成功率 -->
                 <template v-else-if="s.probe_success_rate_7d_ppm != null">
-                  7 天成功率 <b>{{ ppmPct(s.probe_success_rate_7d_ppm) }}</b><ProbeMark :n="s.probe_n_7d" window="近 7 天" />
+                  7 天探测成功率 <b>{{ ppmPct(s.probe_success_rate_7d_ppm) }}</b><ProbeMark :n="s.probe_n_7d" window="近 7 天" />
                 </template>
-                <template v-else>30 天成功率 <b>样本不足</b> · 请求 {{ formatNumber(s.sample_n_30d) }}</template>
+                <template v-else>{{ s.seller_record?.window_days ?? 30 }} 天成功率 <b>样本不足</b> · 请求 {{ formatNumber(s.sample_n_30d) }}</template>
+              </span>
+              <span class="sl__stat sl__service">
+                <template v-if="s.seller_record?.disputes">{{ s.seller_record.window_days }} 天售后 · {{ afterSaleText(s.seller_record.disputes) }}</template>
+                <template v-else>售后暂无统计</template>
               </span>
             </div>
             <div class="sl__listings">
@@ -144,9 +155,11 @@ const counts = computed(() => data.value?.grade_counts ?? {})
 .sl__item { padding: 12px 0; border-bottom: 1px solid var(--st-table-line); min-width: 0; }
 .sl__item:last-child { border-bottom: none; }
 .sl__top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.sl__name { font-weight: 600; display: inline-flex; align-items: center; gap: 6px; word-break: break-all; }
+.sl__name { color: var(--st-primary-active); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; word-break: break-all; text-decoration: none; }
+.sl__name:hover { text-decoration: underline; }
 .sl__kyc { color: var(--st-text-3); }
 .sl__stat { margin-left: auto; font-size: 12px; color: var(--st-text-3); }
+@media (min-width: 961px) { .sl__service { margin-left: 18px; min-width: 222px; } }
 .sl__stat b { color: var(--st-text-1); font-weight: 500; }
 .sl__listings { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .sl__lst { font-family: var(--st-mono); font-size: 12px; padding: 1px 6px; border-radius: 3px; background: var(--st-bg-page); color: var(--st-primary-fill); text-decoration: none; word-break: break-all; }

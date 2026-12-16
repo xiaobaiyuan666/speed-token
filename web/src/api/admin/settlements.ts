@@ -294,7 +294,7 @@ export interface AdminPayoutAccount {
   status: AdminPayoutStatus
   is_default: boolean
   verified_at: ISOTime | null
-  verify_method: 'voucher' | 'phone' | 'first_payment' | 'channel' | null
+  verify_method: 'voucher' | 'phone' | 'first_payment' | 'manual' | 'channel' | 'kyc_name_match' | null
   verify_note: string | null
   changed_at: ISOTime
   cooldown_until: ISOTime
@@ -307,6 +307,7 @@ export interface AdminPayoutAccount {
   name_matches?: boolean
   /** 账户核验渠道结论（matched / mismatched / bounced / unavailable）；没核验为 null */
   channel_outcome: 'matched' | 'mismatched' | 'bounced' | 'unavailable' | null
+  channel_source: 'fake' | 'unconfigured' | 'provider' | null
   channel_note: string | null
   channel_checked_at: ISOTime | null
 }
@@ -438,10 +439,12 @@ export const rejectIncomeTransfer = (id: ID, body: { reason: string }, opts?: Re
 // ---- 收款账户核验 ----
 export const listAdminPayoutAccounts = (q?: PageQuery & { status?: AdminPayoutStatus; user_id?: ID }, opts?: RequestOptions) =>
   http.get<Page<AdminPayoutAccount>>('/admin/payout-accounts', { ...opts, query: { ...q } })
+export const listAdminPayoutHistory = (id: ID, page: number, opts?: RequestOptions) =>
+  http.get<Page<G.PayoutHistoryItem>>(p`/admin/payout-accounts/${id}/history`, { ...opts, query: { page, page_size: 10 } })
 /** result：verified / failed（失败必填 note）；method：voucher 查询回单 / phone 电话核实 / first_payment 首笔打款验证 */
 export const verifyAdminPayoutAccount = (
   id: ID,
-  body: { result: 'verified' | 'failed'; method?: 'voucher' | 'phone' | 'first_payment'; note?: string },
+  body: { result: 'verified' | 'failed'; method?: 'voucher' | 'phone' | 'first_payment'; note?: string; expected_changed_at: ISOTime; expected_status: AdminPayoutStatus },
   opts?: RequestOptions,
 ) => http.post<AdminPayoutAccount>(p`/admin/payout-accounts/${id}/verify`, body, opts)
 

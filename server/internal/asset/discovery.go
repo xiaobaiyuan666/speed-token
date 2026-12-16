@@ -309,11 +309,12 @@ func RunDiscovery(ctx context.Context, d *app.Deps) error {
 	type task struct {
 		id, asset, seller int64
 		purpose           int16
+		attempt           int
 		listings          []int64
 	}
 	var tasks []task
 	err := db.InTx(ctx, d.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, asset_id, seller_id, purpose, COALESCE(listing_ids, '{}') FROM asset_probe_tasks
+		rows, err := tx.Query(ctx, `SELECT id, asset_id, seller_id, purpose, attempts+1, COALESCE(listing_ids, '{}') FROM asset_probe_tasks
 			WHERE status = $1 OR (status = $2 AND lease_until < $3) ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED`, ProbePending, ProbeRunning, now)
 		if err != nil {
 			return err
@@ -321,7 +322,7 @@ func RunDiscovery(ctx context.Context, d *app.Deps) error {
 		tasks = tasks[:0]
 		for rows.Next() {
 			var t task
-			if err := rows.Scan(&t.id, &t.asset, &t.seller, &t.purpose, &t.listings); err != nil {
+			if err := rows.Scan(&t.id, &t.asset, &t.seller, &t.purpose, &t.attempt, &t.listings); err != nil {
 				rows.Close()
 				return err
 			}
@@ -357,11 +358,11 @@ func RunDiscovery(ctx context.Context, d *app.Deps) error {
 		}
 		var outcome []byte
 		if t.purpose == ProbePurposeResume {
-			outcome = marshalOutcome(applyResume(ctx, d, t.id, t.asset, t.seller, t.listings, res, ferr))
+			outcome = marshalOutcome(applyResume(ctx, d, t.id, t.asset, t.seller, t.listings, t.attempt, res, ferr))
 		}
 		b, _ := json.Marshal(res)
-		if _, err := d.DB.Exec(ctx, `UPDATE asset_probe_tasks SET status = $2, result = $3, outcome = $4, finished_at = $5, lease_until = NULL WHERE id = $1`,
-			t.id, status, b, outcome, nowOf(d)); err != nil {
+		if _, err := d.DB.Exec(ctx, `UPDATE asset_probe_tasks SET status = $2, result = $3, outcome = $4, finished_at = $5, lease_until = NULL WHERE id = $1 AND status=$6 AND attempts=$7`,
+			t.id, status, b, outcome, nowOf(d), ProbeRunning, t.attempt); err != nil {
 			return err
 		}
 	}

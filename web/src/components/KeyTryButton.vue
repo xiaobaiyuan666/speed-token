@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* 仅在刚创建时用明文 Key 试调，刷新后改用 Key ID。试调成功后按请求 ID 读取计量和路由详情。 */
 import { AI_LABEL } from '@/utils/legal'
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { IconCheckCircleFill, IconCloseCircleFill } from '@arco-design/web-vue/es/icon'
 import { tryKey, tryKeyById, type KeyTryResult } from '@/api/console/keys'
@@ -14,10 +14,9 @@ const props = defineProps<{
   secret?: string
   keyId?: string
   model: string
+  expectedPrice?: string
   /** 主按钮样式（快速开始页第 2 步） */
   primary?: boolean
-  /** 该模型当前在售挂牌数（行情表）；用于「智能路由从 N 个在售挂牌中选出」 */
-  listingCount?: number | null
 }>()
 const emit = defineEmits<{ success: [] }>()
 const canTry = () => !!(props.secret || props.keyId) && !!props.model
@@ -33,6 +32,15 @@ const evidence = ref<EvidenceRow[]>([])
 const evidenceState = ref<'idle' | 'loading' | 'done' | 'late'>('idle')
 let evidenceSeq = 0
 onBeforeUnmount(() => evidenceSeq++)
+function resetReceipt() {
+  evidenceSeq++
+  result.value = null
+  failText.value = ''
+  evidence.value = []
+  evidenceState.value = 'idle'
+}
+// 更换模型或 Key 后，旧请求的结果不能出现在新选择下。
+watch(() => [props.model, props.expectedPrice, props.secret, props.keyId], resetReceipt)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function loadEvidence(requestId: string) {
@@ -46,7 +54,7 @@ async function loadEvidence(requestId: string) {
       const log = await getLog(requestId, { silent: true })
       if (seq !== evidenceSeq) return
       // 记录入账时已计费完；没有可说的内容（旧记录缺字段）就不显示
-      const rows = evidenceRows(log, props.listingCount, (ref, cost) => discountText(discountFromComposite(ref, cost)))
+      const rows = evidenceRows(log, (ref, cost) => discountText(discountFromComposite(ref, cost)))
       if (rows.length) {
         evidence.value = rows
         evidenceState.value = 'done'
@@ -62,19 +70,20 @@ async function loadEvidence(requestId: string) {
 async function run() {
   if (!canTry() || loading.value) return
   loading.value = true
-  failText.value = ''
-  evidenceSeq++
-  evidence.value = []
-  evidenceState.value = 'idle'
+  resetReceipt()
+  const seq = evidenceSeq
   try {
-    result.value = props.secret
-      ? await tryKey(props.secret, props.model, { silent: true })
-      : await tryKeyById(props.keyId!, props.model, { silent: true })
+    const response = props.secret
+      ? await tryKey(props.secret, props.model, { silent: true }, props.expectedPrice)
+      : await tryKeyById(props.keyId!, props.model, { silent: true }, props.expectedPrice)
+    if (seq !== evidenceSeq) return
+    result.value = response
     if (result.value?.ok) {
       emit('success')
       if (result.value.request_id) void loadEvidence(result.value.request_id)
     }
   } catch (e) {
+    if (seq !== evidenceSeq) return
     result.value = null
     failText.value = isApiError(e) ? e.message : '测试调用失败，请稍后重试'
   } finally {
@@ -96,12 +105,15 @@ function sec(ms: number) {
   <div class="kt">
     <div class="kt__row">
       <a-button :size="primary ? 'medium' : 'small'" :type="primary ? 'primary' : 'secondary'" :loading="loading" :disabled="!(secret || keyId) || !model" @click="run">测试调用</a-button>
-      <span class="kt__muted">使用该 Key 调用 {{ model }} 一次，按正常价格计费</span>
+      <span class="kt__muted">使用该 Key 调用 {{ model }} 一次，{{ expectedPrice ? '变价时停止调用' : '按正常价格计费' }}</span>
     </div>
     <div v-if="result?.ok" class="kt__ok">
       <IconCheckCircleFill class="kt__icon" />调用成功，耗时 {{ sec(result.duration_ms) }}<template v-if="result.output_tokens">，输入 {{ result.input_tokens }} / 输出 {{ result.output_tokens }} Token</template>。
       <span v-if="result.reply" class="kt__reply">回复（{{ AI_LABEL }}）：{{ result.reply }}</span>
-      <div class="kt__muted">请求 ID：{{ result.request_id }}</div>
+      <div v-if="result.request_id" class="kt__muted kt__row">
+        <span>请求 ID：{{ result.request_id }}</span>
+        <router-link :to="{ path: '/buy/usage', query: { request_id: result.request_id, detail: 'recent' } }">查看这笔账</router-link>
+      </div>
       <div v-if="evidenceState === 'loading'" class="kt__muted">正在读取本次调用的供应挂牌与费用…</div>
       <dl v-else-if="evidenceState === 'done'" class="kt__ev">
         <template v-for="r in evidence" :key="r.label">
@@ -110,7 +122,7 @@ function sec(ms: number) {
         </template>
       </dl>
       <div v-else-if="evidenceState === 'late'" class="kt__muted">
-        本次调用的供应挂牌与费用稍后可在<a-link :hoverable="false" @click="router.push({ path: '/buy/usage', query: { request_id: result.request_id } })">用量明细</a-link>查看。
+        这笔调用的供应报价和费用还在入账，请稍后查看。
       </div>
     </div>
     <div v-else-if="result" class="kt__fail">
@@ -121,6 +133,7 @@ function sec(ms: number) {
       <div v-if="result.fix && !isBalance(result)">处理建议：{{ result.fix }}</div>
       <div class="kt__muted kt__row">
         <span v-if="result.request_id">请求 ID：{{ result.request_id }}</span>
+        <router-link v-if="result.request_id" :to="{ path: '/buy/usage', query: { request_id: result.request_id } }">查看调用记录</router-link>
         <a-link v-if="isBalance(result)" :hoverable="false" @click="router.push(result.help || '/wallet')">去充值</a-link>
         <a-link v-else-if="result.help" :hoverable="false" @click="router.push(result.help!)">{{ helpLabel(result) }}</a-link>
       </div>

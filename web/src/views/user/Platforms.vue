@@ -43,6 +43,7 @@ const open = (p: PlatformDTO) => router.push(`/sell/platforms/${p.id}`)
         从上游中转平台一次导入多个分组，按成本与加价比例给出建议售价。层级：<Term k="上游平台" /> → <Term k="分组" />（导入后即一个<Term k="资产" />）→ <Term k="挂牌" />（分组里的每个模型）。
       </template>
       <template #extra>
+        <a-link @click="router.push('/sell/listings')">我的挂牌</a-link>
         <a-button type="primary" @click="router.push('/sell/platforms/import')"><template #icon><icon-plus /></template>导入上游平台</a-button>
       </template>
     </PageHeader>

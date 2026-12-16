@@ -23,14 +23,14 @@ import (
 
 // 发一轮：POST /api/console/playground/chat
 //
-//	请求 {model, system?, messages:[{role:user|assistant, content}], temperature?, top_p?, max_tokens?, ref?}
+//	请求 {model, expected_price_id?, system?, messages:[{role:user|assistant, content}], temperature?, top_p?, max_tokens?, ref?}
 //	  model 可以是统一模型名，也可以是「模型名@短码」指定挂牌（与外部调用同一写法）；ref 是前端起的追踪号（写进 X-Request-Id）。
 //	校验失败、没开通、限频在发出前直接返回 JSON 错误；之后一律 200 + text/event-stream，事件：
 //	  start  {request_id, listing, source, model, max_tokens_capped}    网关已选好挂牌、开始出字
 //	  delta  {c, r}                                                     正文增量 c；思考内容增量 r（有的模型有）
 //	  done   {request_id, listing, source, status, ttft_ms, total_ms, usage, finish_reason, est_cost_micros}
 //	  error  {status, code, message, fix, help, request_id, total_ms, partial}   网关拒绝或中途出错（partial = 已经出过字）
-//	est_cost_micros 是按挂牌当前单价 × 本轮 usage 的预估（不含 buyer 承担挂牌的每次固定成本），以用量明细为准；
+//	est_cost_micros 是按本次命中的价格版本 × 本轮 usage 的预估（不含 buyer 承担挂牌的每次固定成本），以用量明细为准；
 //	前端随后用 GET /api/console/playground/charges 换成实际入账金额。
 
 const (
@@ -47,13 +47,14 @@ type chatMsg struct {
 }
 
 type chatReq struct {
-	Model       string    `json:"model"`
-	System      string    `json:"system"`
-	Messages    []chatMsg `json:"messages"`
-	Temperature *float64  `json:"temperature"`
-	TopP        *float64  `json:"top_p"`
-	MaxTokens   *int64    `json:"max_tokens"`
-	Ref         string    `json:"ref"`
+	ExpectedPriceID string    `json:"expected_price_id"`
+	Model           string    `json:"model"`
+	System          string    `json:"system"`
+	Messages        []chatMsg `json:"messages"`
+	Temperature     *float64  `json:"temperature"`
+	TopP            *float64  `json:"top_p"`
+	MaxTokens       *int64    `json:"max_tokens"`
+	Ref             string    `json:"ref"`
 }
 
 // buildBody 校验并生成发给 /v1/chat/completions 的请求体（流式、要 usage）。
@@ -61,6 +62,12 @@ func buildBody(in *chatReq) ([]byte, error) {
 	in.Model = strings.TrimSpace(in.Model)
 	if in.Model == "" || len(in.Model) > 200 {
 		return nil, httpx.BadRequest("请选择模型")
+	}
+	if in.ExpectedPriceID != "" {
+		_, short := baseModel(in.Model)
+		if id, err := ids.Parse(ids.ListingPrice, in.ExpectedPriceID); short == "" || err != nil || id <= 0 {
+			return nil, httpx.BadRequest("请指定挂牌和有效的价格版本")
+		}
 	}
 	if len(in.Messages) == 0 {
 		return nil, httpx.BadRequest("请输入要发送的内容")
@@ -458,6 +465,9 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, secret string, 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("X-ST-Tag", usageTag)
+	if in.ExpectedPriceID != "" {
+		req.Header.Set("X-ST-Expected-Price", in.ExpectedPriceID)
+	}
 	if ref := strings.TrimSpace(in.Ref); ref != "" {
 		req.Header.Set("X-Request-Id", ref) // 网关只留可打印 ASCII、最长 128
 	}
@@ -481,7 +491,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, secret string, 
 			TTFTMs: t.ttft, TotalMs: t.since(), Usage: t.usage, FinishReason: t.finish}
 		ev.Model, ev.FallbackFrom = t.actualModel()
 		if t.usage != nil && ev.Listing != "" {
-			ev.EstCostMicros = s.estimate(context.WithoutCancel(r.Context()), ev.Listing, *t.usage)
+			ev.EstCostMicros = s.estimate(context.WithoutCancel(r.Context()), ev.Listing, t.rel.h.Get("X-ST-Price-Id"), *t.usage)
 		}
 		writeEvent(w, rc, "done", ev)
 		return
@@ -505,13 +515,17 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, secret string, 
 	writeEvent(w, rc, "error", ev)
 }
 
-// estimate 按挂牌当前单价 × 本轮 usage 预估费用（微元）：输入不含缓存部分按输入价，缓存命中按缓存读价，输出按输出价。
+// estimate 按网关返回的价格版本 × 本轮 usage 预估费用（微元）：输入不含缓存部分按输入价，缓存命中按缓存读价，输出按输出价。
 // 不含 buyer 承担挂牌的每次固定成本、不含平台计数改判，实际以用量入账为准（/charges）。
-func (s *Service) estimate(ctx context.Context, short string, u Usage) *int64 {
+func (s *Service) estimate(ctx context.Context, short, priceID string, u Usage) *int64 {
+	pid, err := ids.Parse(ids.ListingPrice, priceID)
+	if err != nil {
+		return nil
+	}
 	var p money.Prices
 	var pin, pout, pcr, pcw int64
-	err := s.DB.QueryRow(ctx, `SELECT p.price_in, p.price_out, p.price_cache_read, p.price_cache_write
-		FROM listings l JOIN listing_prices p ON p.id = l.current_price_id WHERE l.short_code = $1`, short).Scan(&pin, &pout, &pcr, &pcw)
+	err = s.DB.QueryRow(ctx, `SELECT p.price_in, p.price_out, p.price_cache_read, p.price_cache_write
+		FROM listings l JOIN listing_prices p ON p.listing_id=l.id WHERE l.short_code=$1 AND p.id=$2 AND p.canceled_at IS NULL`, short, pid).Scan(&pin, &pout, &pcr, &pcw)
 	if err != nil {
 		return nil
 	}

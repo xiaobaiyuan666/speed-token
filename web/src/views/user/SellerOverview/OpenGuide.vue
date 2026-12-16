@@ -7,10 +7,10 @@
  *   - 已实名或审核中、未签当前协议：只弹签署框（复用登录页的 AgreementModal，POST /sell/agreements/sign）；
  *   - 待补充资料：原地打开补充弹窗（显示上次提交的资料、平台说明并标出要补的项）；被驳回：原地打开实名抽屉，按上次资料预填、标出要重填的项；
  *   - 已签协议、实名审核中：按钮置灰「实名审核中」，可先去填上架草稿（存本浏览器，开通后自动回填）。
- * 开通成功（can_sell 变为 true）后自动进上架资产第 1 步（/sell/new）。
+ * 开通后由卖家概览显示接入方式选择。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconCheckCircleFill } from '@arco-design/web-vue/es/icon'
 import { getCurrentAgreements, type AgreementVersion } from '@/api/auth'
@@ -20,6 +20,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import Money from '@/components/Money.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import EntryChooser from '../SellEntry/EntryChooser.vue'
+import { useMarketTrial } from '../SellEntry/useMarketTrial'
 import { formatPpm } from '@/utils/format'
 import { AGREEMENT_SUMMARY_VERSION } from '@/utils/legal'
 import AgreementModal from '@/views/public/Login/AgreementModal.vue'
@@ -34,6 +35,9 @@ const props = defineProps<{ elig: SellEligibility | null; loading: boolean }>()
 /** 实名提交、签署协议后通知父页面重读 eligibility 与会话 */
 const emit = defineEmits<{ changed: [] }>()
 const router = useRouter()
+const route = useRoute()
+const trial = useMarketTrial()
+const pendingModel = computed(() => route.query.entry === 'single' && typeof route.query.model === 'string' ? route.query.model : undefined)
 
 const kycSt = computed(() => String(props.elig?.kyc_status ?? 'none').toLowerCase())
 const kycOk = computed(() => kycSt.value === 'approved')
@@ -89,8 +93,7 @@ async function doSign() {
   try {
     const e = await signSellerAgreement({ agreement_id: id, summary_version: AGREEMENT_SUMMARY_VERSION }, { silent: true })
     if (e.can_sell) {
-      // 跳上架资产由父页面在刷新会话后做（守卫按会话里的 can_sell 判断，先跳会被拦回 /sell）
-      Message.success('卖出能力已开通，开始上架你的第一个资产')
+      Message.success('卖出能力已开通')
       emit('changed')
     } else {
       Message.success('已签署《卖家服务协议》，实名审核通过后自动开通卖出')
@@ -133,7 +136,7 @@ async function loadLatest(): Promise<KycRecord | null> {
 }
 async function startSupplement() {
   if (!(await loadLatest())) {
-    void router.push({ path: '/account', query: { tab: 'kyc' } })
+    void router.push({ path: '/account', query: { tab: 'kyc', redirect: route.fullPath } })
     return
   }
   supVisible.value = true
@@ -165,6 +168,9 @@ const feeText = computed(() => {
 })
 const holdDays = computed(() => props.elig?.hold_days ?? null)
 const statementDay = computed(() => props.elig?.statement_day ?? null)
+const personalSettlement = computed(() => props.elig?.individual_settlement_enabled
+  ? '可转入余额，也可按对账单申请银行结算'
+  : '收入可转入平台余额消费，暂不支持银行结算')
 </script>
 
 <template>
@@ -197,15 +203,17 @@ const statementDay = computed(() => props.elig?.statement_day ?? null)
         </ol>
         <div class="og-hero__foot">
           <span v-if="bothDone" class="og-muted">卖出能力正在开通，请稍后刷新；如长时间未开通请<a-link @click="openContact({ topic: 'listing_limit' })">联系平台</a-link></span>
-          <span v-else class="og-muted">两步完成后自动开通，进入上架第 1 步。平台服务费 {{ feeText }}，在售挂牌上限 {{ elig?.listing_limit ?? '—' }} 个。</span>
-          <a-button v-if="pending" type="text" size="small" @click="router.push('/sell/new')">审核期间先填上架草稿</a-button>
+          <span v-else class="og-muted">开通后可上架单个接口或导入上游平台。平台服务费 {{ feeText }}，在售挂牌上限 {{ elig?.listing_limit ?? '—' }} 个。</span>
+          <span v-if="pendingModel" class="og-muted">开通后继续上架 {{ pendingModel }}<template v-if="trial">，已保留市场试算量</template></span>
+          <span v-else-if="route.query.entry === 'platform'" class="og-muted">开通后继续导入上游平台</span>
+          <a-button v-if="pending && route.query.entry !== 'platform'" type="text" size="small" @click="router.push({ path: '/sell/new', query: { model: pendingModel, trial: trial?.id } })">审核期间先填上架草稿</a-button>
         </div>
       </div>
 
       <a-collapse v-model:active-key="moreOpen" :bordered="false" class="og-more">
         <a-collapse-item key="rules" header="开通前须知（抽检期、收入怎么用）">
           <p class="og-hero__desc">上架不需要先绑定收款账户，发起结算申请时才需要（企业卖家建议开通后先加，核验和冷却期能提前走完）。</p>
-          <p class="og-hero__desc">验真通过、没有例外情形的挂牌由系统直接上架；开通后前 14 天上架的挂牌平台会加密抽检，抽查期内的收入暂不结算。个人实名的卖出收入只能转入余额在平台消费，暂不能提现。</p>
+          <p class="og-hero__desc">验真通过且无异常时自动上架。开通后前 14 天上架的挂牌会加密抽检，抽查期内的收入暂不结算。个人卖家{{ personalSettlement }}。</p>
         </a-collapse-item>
         <a-collapse-item key="more" header="卖家权益、上架方式与费率">
       <!-- 卖家能得到什么 -->
@@ -282,7 +290,7 @@ const statementDay = computed(() => props.elig?.statement_day ?? null)
             <Money :value="elig?.settle_min_micros ?? null" />
           </a-descriptions-item>
           <a-descriptions-item label="个人卖家">
-            {{ elig?.individual_settlement_enabled ? '可以发起结算申请' : '暂不支持结算申请，卖出收入可转入余额' }}
+            {{ personalSettlement }}
           </a-descriptions-item>
           <a-descriptions-item label="在售挂牌上限">
             <span class="st-num">{{ elig?.listing_limit ?? '—' }}</span> 个（需要更多可
@@ -304,7 +312,7 @@ const statementDay = computed(() => props.elig?.statement_day ?? null)
           <ul>
             <li>{{ individualEta }}</li>
             <li>需要：姓名、身份证号</li>
-            <li>收入只能转入余额在平台消费（暂不能提现到银行卡）</li>
+            <li>{{ personalSettlement }}</li>
           </ul>
           <a-button type="primary" long @click="startKyc('individual')">开始个人实名</a-button>
         </div>

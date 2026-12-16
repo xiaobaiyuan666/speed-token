@@ -4,6 +4,7 @@
  */
 import { http, p, type RequestOptions } from '../http'
 import type { ID, ISOTime, Micro, MicroPerMTok, OverheadBearer, Page, PageQuery, SourceTag } from '../types'
+import type { DisputeStatusCode } from './disputes'
 
 /* ---------------- 聚合 GET /buy/usage ---------------- */
 
@@ -137,7 +138,9 @@ export interface CallLog {
   duration_ms: number | null
   ttft_ms: number | null
   status_code: number | null
+  /** 完整交付。已扣费的流式中断也可能为 false。 */
   success: boolean
+  client_disconnected?: boolean
   error_code: string | null
   billing_state: BillingState
   usage_source: UsageSource
@@ -200,15 +203,36 @@ export interface LogMeter {
   overhead_included?: number | null
 }
 
-/** 切换链路的一次尝试（billing/poll.go attemptView）；只有挂牌短码，没有卖家名 */
+export interface RouteReceipt {
+  requested_model_code?: string | null
+  requested_listing_short_code?: string | null
+  fallback_allowed?: boolean | null
+  fallback_reason?: 'pinned_failure' | 'model_unavailable' | 'model_failed' | null
+}
+
+/** 一次调用尝试。单次指定也可保留回执。 */
 export interface LogAttempt {
   attempt: number
+  model_code?: string | null
+  route_receipt?: RouteReceipt | null
   listing_short_code: string | null
   status_code: number | null
   error_code?: string | null
 }
 
-export interface CallLogDetail extends CallLog {
+export interface CallLogDetail extends CallLog, RouteReceipt {
+  latest_dispute?: { id: ID; dispute_no: string; status: DisputeStatusCode; active: boolean }
+  /** 只取调用时保存的选择和价格版本。旧记录可能没有选择快照。 */
+  route_changed?: boolean | null
+  price_id?: ID | null
+  price_effective_from?: ISOTime | null
+  /** 对应冲正实际退回的买家流水，原扣款 cost_micros 不变。 */
+  refund?: {
+    amount_micros: Micro
+    cash_refundable_micros: Micro
+    cash_transferred_micros: Micro
+    gift_micros: Micro
+  }
   items: LogLineItem[]
   paid_by_cash_micros: Micro
   paid_by_cash_refundable_micros: Micro
@@ -221,6 +245,23 @@ export interface CallLogDetail extends CallLog {
   can_dispute: boolean
   dispute_deadline: ISOTime | null
 }
+
+export interface ChargeCheck extends Pick<CallLog, 'request_id' | 'model_code' | 'request_time' | 'cost_micros' | 'status_code'> {
+  dispute_deadline: ISOTime
+  disconnected: boolean
+  issues: ('status_error' | 'response_error' | 'stream_interrupted' | 'client_disconnected' | 'output_blocked' | 'token_mismatch' | 'token_mismatch_estimate')[]
+  detail: string
+}
+
+export interface ChargeReport {
+  from: ISOTime
+  as_of: ISOTime
+  items: ChargeCheck[]
+  truncated: boolean
+}
+
+export const getChargeChecks = (opts?: RequestOptions, after?: string) =>
+  http.get<ChargeReport>('/console/buy/charge-checks', { ...opts, query: { after } })
 
 export const getUsage = (q?: UsageQuery, opts?: RequestOptions) =>
   http.get<UsageSummary>('/console/buy/usage', { ...opts, query: { ...q } })

@@ -45,6 +45,7 @@ import (
 	"speedtoken/server/internal/platform/outbox"
 	"speedtoken/server/internal/platform/redisx"
 	"speedtoken/server/internal/platform/settings"
+	"speedtoken/server/internal/stepup"
 )
 
 // Register 注册本模块的全部接口。
@@ -427,7 +428,7 @@ func (s *service) create(w http.ResponseWriter, r *http.Request) error {
 	body, _ := json.Marshal(req)
 	return s.idempotent(w, r, uid, "create", body, func() (*Created, error) {
 		meta := httpx.MetaFrom(ctx)
-		return create(ctx, s.d.DB, createInput{UserID: uid, Spec: spec, Via: enum.KeyViaManual, DisclosureAck: req.DisclosureAck,
+		return create(ctx, s.d.DB, createInput{UserID: uid, VerifyDevice: stepup.KeyCheck(r, s.d), Spec: spec, Via: enum.KeyViaManual, DisclosureAck: req.DisclosureAck,
 			IP: meta.ClientIP, UA: meta.UserAgent})
 	})
 }
@@ -461,7 +462,7 @@ func (s *service) quickBuy(w http.ResponseWriter, r *http.Request) error {
 		if req.OfficialOnly {
 			route = enum.RouteOfficialOnly
 		}
-		return create(ctx, s.d.DB, createInput{UserID: uid, Spec: Spec{Name: DefaultKeyName, RouteSource: route},
+		return create(ctx, s.d.DB, createInput{UserID: uid, VerifyDevice: stepup.KeyCheck(r, s.d), Spec: Spec{Name: DefaultKeyName, RouteSource: route},
 			Via: enum.KeyViaQuickBuy, DisclosureAck: req.DisclosureAck, IP: meta.ClientIP, UA: meta.UserAgent})
 	})
 }

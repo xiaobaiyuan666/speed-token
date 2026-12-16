@@ -1,7 +1,7 @@
 // 争议时间线：按后端事件排、材料按对象键对上文件名与预览、按查看者写「你」、补进行中的一步。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTimeline, eventTitle, formatSize, type DisputeEvent, type TimelineDispute } from '../src/utils/dispute-timeline.ts'
+import { awaitingBuyer, buildTimeline, eventTitle, formatSize, type DisputeEvent, type TimelineDispute } from '../src/utils/dispute-timeline.ts'
 
 const ev = (kind: string, actor: string, extra: Partial<DisputeEvent> = {}): DisputeEvent => ({
   kind,
@@ -90,7 +90,9 @@ test('进行中：待回应 / 等买家表态 / 待复核', () => {
     now: new Date('2026-11-21T00:00:00Z'),
   })
   assert.equal(passed.at(-1)!.title, '平台裁决')
-  const offer = buildTimeline(base({ seller_offer: { buyer_deadline: '2026-11-21T00:00:00Z' } }), 'buyer')
+  const offer = buildTimeline(base({ seller_offer: { buyer_deadline: '2026-11-21T00:00:00Z' } }), 'buyer', {
+    now: new Date('2026-11-20T12:00:00Z'),
+  })
   assert.equal(offer.at(-1)!.title, '等待你表态')
   const appeal = buildTimeline(base({ status: 'rejected', buyer_appeal: { reason: 'x' } }), 'seller')
   assert.equal(appeal.at(-1)!.title, '平台复核')
@@ -109,4 +111,12 @@ test('标题与大小', () => {
   assert.equal(formatSize(512), '512 B')
   assert.equal(formatSize(2048), '2.0 KB')
   assert.equal(formatSize(3 * 1024 * 1024), '3.0 MB')
+})
+
+test('等待买家确认部分退款与等待平台裁决分开显示', () => {
+  const offer = { buyer_deadline: '2026-12-17T09:00:00Z' }
+  assert.ok(awaitingBuyer({ status: 'arbitrating', seller_offer: offer }))
+  assert.equal(awaitingBuyer({ status: 'arbitrating', seller_offer: { ...offer, buyer_response: 'contest' } }), false)
+  assert.equal(awaitingBuyer({ status: 'partial_refund', seller_offer: offer }), false)
+  assert.equal(awaitingBuyer({ status: 'arbitrating' }), false)
 })

@@ -21,10 +21,12 @@ import (
 type CodePurpose string
 
 const (
-	PurposeRegister CodePurpose = "register"
-	PurposeLogin    CodePurpose = "login"
-	PurposeReset    CodePurpose = "reset"
-	PurposeBind     CodePurpose = "bind"
+	PurposeRegister    CodePurpose = "register"
+	PurposeLogin       CodePurpose = "login"
+	PurposeReset       CodePurpose = "reset"
+	PurposeBind        CodePurpose = "bind"
+	PurposeKeyCreate   CodePurpose = "verify_key"
+	PurposeNotifyEmail CodePurpose = "verify_email"
 )
 
 // SMSSender 发送短信验证码。生产环境是阿里云短信（auth/alisms，经业务出站代理）。
@@ -75,6 +77,17 @@ func NewCodes(rdb *redis.Client, dev bool, devCode string, sender SMSSender, log
 }
 
 func codeKey(p CodePurpose, phone string) string { return redisx.Key("auth", "code", string(p), phone) }
+
+// 敏感操作的短信验证码只对当前登录会话和本次用途有效，手机号限频仍跨会话共享。
+func scopedCodeKey(ctx context.Context, p CodePurpose, phone string) string {
+	k := codeKey(p, phone)
+	if p == PurposeKeyCreate || p == PurposeNotifyEmail {
+		if session := UserSession(ctx); session != nil {
+			return k + ":" + session.hash
+		}
+	}
+	return k
+}
 
 // SMSUnavailableMessage 是没接短信时发码的提示（web errors.ts 的 sms_unavailable 同文）。
 const SMSUnavailableMessage = "短信服务暂不可用，无法注册或使用验证码登录"
@@ -160,7 +173,7 @@ func (c *Codes) Send(ctx context.Context, phone string, purpose CodePurpose) err
 			return err
 		}
 	}
-	k := codeKey(purpose, phone)
+	k := scopedCodeKey(ctx, purpose, phone)
 	pipe := c.rdb.TxPipeline()
 	pipe.HSet(ctx, k, "h", tokenHash(phone+":"+code), "n", 0)
 	pipe.Expire(ctx, k, c.TTL)
@@ -199,7 +212,7 @@ func (c *Codes) Check(ctx context.Context, phone string, purpose CodePurpose, co
 }
 
 func (c *Codes) verify(ctx context.Context, phone string, purpose CodePurpose, code string, consume bool) error {
-	k := codeKey(purpose, phone)
+	k := scopedCodeKey(ctx, purpose, phone)
 	vals, err := c.rdb.HMGet(ctx, k, "h", "n").Result()
 	if err != nil {
 		return httpx.Wrap(httpx.CodeUnavailable, "验证码服务不可用", err)

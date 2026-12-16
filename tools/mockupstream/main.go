@@ -6,6 +6,8 @@
 //	fixedid   每次返回同一个响应 id（测试 SpendLogs 主键冲突）
 //	slow      首字前等待 2 秒
 //	verylong  流式持续约 200 秒（测试对账窗口覆盖长请求）
+//	tenmin    Chat 模拟流预留 15 秒余量，供客户端验证至少 10 分钟的长流
+//	          为避免引擎刷新部署的延迟，最后一条用户消息以 ST-DRILL-600S 或 ST-DRILL-200S 开头也可触发
 //	e429      返回 429
 //	e500      返回 500
 //	e401      返回 401
@@ -50,6 +52,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -61,14 +64,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 var (
-	seq    atomic.Int64
 	logMu  sync.Mutex
 	reqLog []map[string]any
 )
@@ -119,7 +120,8 @@ func respID(f map[string]bool, prefix string) string {
 	if f["fixedid"] {
 		return prefix + "fixed-0001"
 	}
-	return fmt.Sprintf("%s%06d", prefix, seq.Add(1))
+	// SpendLogs 使用上游响应 ID 作主键。开发容器重启或并行运行时不能重用旧 ID。
+	return prefix + rand.Text()
 }
 
 func errorOut(w http.ResponseWriter, f map[string]bool) bool {
@@ -468,6 +470,17 @@ func chat(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(body, &req)
 	record(r, req.Model, body)
 	f := flags(req.Model)
+	if req.Stream && len(req.Messages) > 0 {
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == "user" {
+			prompt := textOf(last.Content)
+			if strings.HasPrefix(prompt, "ST-DRILL-600S ") {
+				f["tenmin"] = true
+			} else if strings.HasPrefix(prompt, "ST-DRILL-200S ") {
+				f["verylong"] = true
+			}
+		}
+	}
 	if errorOut(w, f) {
 		return
 	}
@@ -537,6 +550,12 @@ func chat(w http.ResponseWriter, r *http.Request) {
 	if f["verylong"] {
 		delay = 200 * time.Second / time.Duration(len(parts)+1)
 	}
+	if f["tenmin"] && rep.Tool == nil && rep.Text != "" {
+		// 演练使用固定回答，按字发送，保证持续有进度且不改变计量。
+		parts = pieces(rep.Text, 1)
+		// 容器和宿主机计时可能有偏差。验收按客户端实际经过时间计算，阈值仍是 600 秒。
+		delay = 615 * time.Second / time.Duration(len(parts))
+	}
 	for i, p := range parts {
 		if f["midfail"] && i > 0 && i >= len(parts)/2 {
 			fmt.Fprintf(w, "data: %s\n\n", `{"error":{"message":"mock upstream SECRET-INTERNAL-DETAIL mid-stream","type":"server_error"}}`)
@@ -550,7 +569,11 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		} else {
 			chunk(map[string]any{"content": p})
 		}
-		time.Sleep(delay)
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	send(map[string]any{"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": req.Model,
 		"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}})

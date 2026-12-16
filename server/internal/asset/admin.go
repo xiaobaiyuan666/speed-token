@@ -16,26 +16,28 @@ import (
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/platform/sellerpolicy"
 )
 
 // 管理端「上架审核」的资产、挂牌视图与强制操作（「在售」「已暂停」页签）。运营可看完整接口地址，不可看 Key。
 
 type sellerBrief struct {
-	ID          string       `json:"id"`
-	PhoneMasked string       `json:"phone_masked"`
-	RealName    *string      `json:"real_name"`
-	KYCType     enum.KYCType `json:"kyc_type"`
-	SellerSince *time.Time   `json:"seller_since"`
+	ID           string       `json:"id"`
+	PhoneMasked  string       `json:"phone_masked"`
+	RealName     *string      `json:"real_name"`
+	KYCType      enum.KYCType `json:"kyc_type"`
+	SellerSince  *time.Time   `json:"seller_since"`
+	SelfOperated *bool        `json:"self_operated"`
 }
 
-// SellerBrief 读卖家摘要（只读 users、identity_verifications）。
+// SellerBrief 读管理端卖家摘要，未能读取归属时保留 null。
 func SellerBrief(ctx context.Context, q db.Querier, sellerID int64) sellerBrief {
 	b := sellerBrief{ID: ids.Format(ids.User, sellerID)}
 	var phone string
 	var kyc int16
-	_ = q.QueryRow(ctx, `SELECT u.phone, u.kyc_type, u.kyc_verified_at,
+	_ = q.QueryRow(ctx, `SELECT u.phone, u.kyc_type, u.kyc_verified_at, `+sellerpolicy.SelfOperatedSQL("u.id")+`,
 		(SELECT iv.real_name FROM identity_verifications iv WHERE iv.user_id = u.id AND iv.status = $2 ORDER BY iv.decided_at DESC NULLS LAST LIMIT 1)
-		FROM users u WHERE u.id = $1`, sellerID, enum.KYCApproved).Scan(&phone, &kyc, &b.SellerSince, &b.RealName)
+		FROM users u WHERE u.id = $1`, sellerID, enum.KYCApproved).Scan(&phone, &kyc, &b.SellerSince, &b.SelfOperated, &b.RealName)
 	b.KYCType = enum.KYCType(kyc)
 	b.PhoneMasked = maskPhone(phone)
 	return b
@@ -58,7 +60,21 @@ type adminListingDTO struct {
 	LastSample *lastSampleDTO `json:"last_sample"`
 }
 
-// GET /api/admin/listings?status=&tab=&model=&source=&seller_id=&pause_reason=&q=&page=&page_size=
+// ListingOwnershipSQL 在审核和挂牌两个队列中按经营归属筛选，独立于官方直连 / 中转。
+func ListingOwnershipSQL(value string) (string, error) {
+	switch value {
+	case "":
+		return "true", nil
+	case "self":
+		return sellerpolicy.SelfOperatedSQL("l.seller_id"), nil
+	case "third":
+		return "NOT " + sellerpolicy.SelfOperatedSQL("l.seller_id"), nil
+	default:
+		return "", httpx.BadRequest("ownership 取 self 或 third")
+	}
+}
+
+// GET /api/admin/listings?status=&tab=&model=&source=&ownership=&seller_id=&pause_reason=&q=&page=&page_size=
 func adminListings(d *app.Deps) http.Handler {
 	return httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		ctx := r.Context()

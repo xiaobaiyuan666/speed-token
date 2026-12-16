@@ -184,7 +184,7 @@ func (s *Service) SuspectList(ctx context.Context, days int) (links, wash int, e
 	return links, wash, nil
 }
 
-// KeySpike 检查 Key 用量突增（risk.key_spike，12.2）：近 10 分钟消费 > 过去 7 天日均 × spike_ratio 且 > spike_min，仅记录告警。
+// KeySpike 检查 Key 用量突增（risk.key_spike，12.2）：近 10 分钟消费 > 过去 7 天日均 × spike_ratio 且 > spike_min。默认仅告警，临时限速与叠加来源异常时的暂停由不同设置控制。
 func (s *Service) KeySpike(ctx context.Context) (int, error) {
 	ratio, err := s.Settings.Int64(ctx, "spike_ratio")
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Service) KeySpike(ctx context.Context) (int, error) {
 		hist AS (
 		  SELECT api_key_id, sum(buyer_cost) / 7 avg FROM usage_records
 		  WHERE request_time >= $3 AND request_time < $1 AND api_key_id IN (SELECT api_key_id FROM recent) AND billing_state = 1 GROUP BY api_key_id)
-		SELECT r.api_key_id, r.user_id, r.c, COALESCE(h.avg, 0) FROM recent r LEFT JOIN hist h ON h.api_key_id = r.api_key_id
+		SELECT r.api_key_id, r.user_id, r.c, trunc(COALESCE(h.avg, 0))::bigint FROM recent r LEFT JOIN hist h ON h.api_key_id = r.api_key_id
 		WHERE r.c > $4 AND r.c > COALESCE(h.avg, 0) * $5`, now.Add(-10*time.Minute), now, now.AddDate(0, 0, -7), minAmt, ratio)
 	if err != nil {
 		return 0, err
@@ -217,24 +217,31 @@ func (s *Service) KeySpike(ctx context.Context) (int, error) {
 		hits = append(hits, h)
 	}
 	rows.Close()
-	n := 0
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rpm, settingErr := s.Settings.Int64(ctx, "key_spike_rpm")
+	if err := s.restoreSpikeLimits(ctx, now, settingErr == nil && rpm == 0); err != nil {
+		return 0, err
+	}
+	spikes := make(map[int64]bool, len(hits))
 	for _, h := range hits {
-		eid, created, err := riskcore.RecordEvent(ctx, s.DB, riskcore.Event{RuleCode: riskcore.RuleKeySpike, SubjectType: enum.SubjectKey,
-			SubjectID: h.key, Action: enum.RiskAlert, DedupeKey: fmt.Sprintf("%d:%s", h.key, now.Format("2006010215")),
-			Evidence: map[string]any{"user_id": ids.Format(ids.User, h.user), "recent_10m_micros": h.c, "daily_avg_7d_micros": h.avg,
-				"spike_ratio": ratio, "spike_min_micros": minAmt}})
+		spikes[h.key] = true
+	}
+	// 先执行双条件暂停。已停用的 Key 不再叠加临时限速。
+	n, spreadErr := s.keyIPSpread(ctx, now, spikes)
+	for _, h := range hits {
+		created, err := s.recordSpike(ctx, now, h.key, rpm, map[string]any{
+			"user_id": ids.Format(ids.User, h.user), "recent_10m_micros": h.c, "daily_avg_7d_micros": h.avg,
+			"spike_ratio": ratio, "spike_min_micros": minAmt})
 		if err != nil {
 			return n, err
 		}
 		if created {
 			n++
-			// Key 突增可能是 Key 泄露，先给 Key 所有人发站内信（自动关闭前须已发过）
-			if _, err := keySpikeNotice(ctx, s.DB, eid, h.key); err != nil {
-				return n, err
-			}
 		}
 	}
-	return n, nil
+	return n, spreadErr
 }
 
 // ---- 收入转入余额前的检查（wallet 调用）----
@@ -641,6 +648,9 @@ var ruleSummary = map[string]string{
 	riskcore.RuleSelfPurchase:     "自买拦截",
 	riskcore.RuleConcentration:    "单一买家占比超限",
 	riskcore.RuleKeySpike:         "API Key 用量突增",
+	"key_4xx_ratio":               "API Key 客户端错误率过高",
+	"probe_traffic_gap":           "平台探测与买家调用表现差异过大",
+	riskcore.RuleKeyIPs:           "API Key 来源地址增多",
 	riskcore.RuleWashTrade:        "疑似对倒交易",
 	riskcore.RuleEgressDenied:     "上游地址安全拦截",
 	riskcore.RuleContentSafety:    "内容安全重复命中", // 同一用户短时间内反复命中，须人工结论
@@ -652,6 +662,7 @@ var ruleSummary = map[string]string{
 	"dns_change":                  "上游地址解析变化",
 	"po_low_balance":              "采购单预付余额低",
 	"po_overshoot":                "采购单预付超额使用",
+	"stream_delivery_risk":        "连续两小时断流偏多",
 	"low_success":                 "成功率过低自动暂停",
 	"liveness_failed":             "可用性检测失败自动暂停",
 	"reconcile_gap":               "对账差异自动暂停",

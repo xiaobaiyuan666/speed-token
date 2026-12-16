@@ -29,8 +29,8 @@ import (
 // 卖家结算链路自动化。发票查验见 invoice_verify.go。
 //
 //	收款账户保存（新增、改账号）后事务外调账户核验渠道（platform/accountverify；开发 Fake，生产接入前 Unconfigured）：
-//	    一致且户名仍等于实名主体 → 系统「已验证」（verify_method = channel）；不一致、退票、服务不可用只记结论，账户留在待验证进财务待办。
-//	    冷却期与变更通知不省；账户第一次收款的结算申请不走系统初审。渠道没接入（生产现状）时按户名与实名主体一致、
+//	    一致且户名仍等于实名主体 → 系统「已验证」（verify_method = channel）；不一致、退票只记结论，账户留在待验证进财务待办。
+//	    冷却期与变更通知不省；账户第一次收款的结算申请不走系统初审。渠道未接入或不可用时按户名与实名主体一致、
 //	    账户类型与实名类型相符自动验证（verify_method = kyc_name_match）；同一账户付款失败两次及以上的不再自动验证，转财务。
 //	    首次收款仍由人工在结算审核时把关（不放行账户第一次收款）。
 //	卖家确认对账单时选「锁定后：自动转入余额 / 自动申请结算 / 自己来」（可记住偏好 seller_settle_prefs）。对账单锁定后任务
@@ -45,7 +45,7 @@ import (
 //	    规则内置（不再有开关）；个人凭证（不开票）的申请不看发票条件。
 
 var (
-	rulePayoutVerify = automation.Define(automation.Rule{Name: "payout_account.auto_verify", Version: 1, Desc: "收款账户保存后经核验渠道核验，一致的自动标记为已验证；核验渠道未接入时户名与实名主体一致、账户类型相符的自动验证；不一致、退票或同一账户反复付款失败的转财务人工核验。",
+	rulePayoutVerify = automation.Define(automation.Rule{Name: "payout_account.auto_verify", Version: 1, Desc: "收款账户保存后经核验渠道核验，一致的自动标记为已验证；核验渠道未接入或不可用时户名与实名主体一致、账户类型相符的自动验证；不一致、退票或同一账户反复付款失败的转财务人工核验。",
 		Label: "收款账户自动核验"})
 	ruleAfterLockTransfer = automation.Define(automation.Rule{Name: "statement.auto_transfer", Version: 1, Desc: "卖家选择「锁定后自动转入余额」或「锁定后自动申请结算」的对账单，锁定后由系统代为提交（前置校验不变）。",
 		Label: "对账单锁定后按卖家选择自动转入余额"})
@@ -67,43 +67,59 @@ func channelOutcomeCode(v *int16) *string {
 	return &c
 }
 
-// channelVerifyPayout 在收款账户保存后（事务外）调账户核验渠道。accountNo 是这次保存的账号明文（不落库、不写日志）。
-// 规则内置（不再有开关）；没接渠道（nil / Unconfigured，生产现状）按「户名与实名主体一致、账户类型与实名类型相符」自动验证
-// （verify_method = kyc_name_match）。出错只记日志：核验是加速，不影响保存本身；没验证的账户照旧在财务「收款账户核验」队列里。
-func (s *Service) channelVerifyPayout(ctx context.Context, id int64, accountNo string) {
-	p, err := scanPayout(s.DB.QueryRow(ctx, `SELECT `+payoutCols+` FROM payout_accounts WHERE id = $1`, id))
-	if err != nil || p.Status != enum.PayoutPending {
+// 账号明文只与本次保存返回的账户快照配对。回写前再次确认资料没有变化。
+func (s *Service) channelVerifyPayout(ctx context.Context, p *payoutAccount, accountNo string) {
+	if p.Status != enum.PayoutPending {
 		return
 	}
 	kind := accountverify.KindPersonal
 	if p.Kind == enum.AccountCorporate {
 		kind = accountverify.KindCorporate
 	}
+	// 只改开户行等资料时没有账号明文。未接入渠道仍可走实名比对，有渠道则转财务。
+	if accountNo == "" && s.AccountVerify != nil && s.AccountVerify.Name() != "unconfigured" {
+		return
+	}
 	res := accountverify.Check(ctx, s.AccountVerify, accountverify.Query{Kind: kind, Holder: p.Holder, AccountNo: accountNo, Bank: p.Bank})
+	if accountNo == "" && res.Outcome != accountverify.OutcomeUnavailable {
+		return
+	}
 	if err := s.applyChannelVerify(ctx, p, res); err != nil {
-		s.Log.Warn("settlement: 收款账户核验结果回写失败", "payout_account", id, "err", err)
+		s.Log.Warn("settlement: 收款账户核验结果回写失败", "payout_account", p.ID, "err", err)
 	}
 }
 
-// verifyPayoutWithoutNumber 是只改了户名 / 开户行 / 账户类型（没有账号明文、解不开密文）时的核验：
-// 核验渠道没接入（返回服务不可用）的按实名户名比对自动验证；渠道可用时没有账号无法核验，账户照旧留在待验证给财务。
-// 否则卖家修正户名 / 开户行后账户会一直卡在「待验证」，既不能发起结算申请、也不会有人被提示。
-func (s *Service) verifyPayoutWithoutNumber(ctx context.Context, id int64) {
-	p, err := scanPayout(s.DB.QueryRow(ctx, `SELECT `+payoutCols+` FROM payout_accounts WHERE id = $1`, id))
-	if err != nil || p.Status != enum.PayoutPending {
-		return
+// 核验渠道可能返回未经脱敏的异常详情。只存受控摘要，明确区分没接入和调用失败。
+func payoutChannelSummary(res accountverify.Result) (source, note string) {
+	switch res.Provider {
+	case "unconfigured":
+		return "unconfigured", "账户核验渠道未接入"
+	case "fake":
+		source = "fake"
+	default:
+		source = "provider"
 	}
-	kind := accountverify.KindPersonal
-	if p.Kind == enum.AccountCorporate {
-		kind = accountverify.KindCorporate
+	note = res.Outcome.Text()
+	if res.Outcome == accountverify.OutcomeUnavailable {
+		lower := strings.ToLower(res.Note)
+		if strings.Contains(lower, "超时") || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") {
+			note = "核验渠道超时"
+		}
 	}
-	res := accountverify.Check(ctx, s.AccountVerify, accountverify.Query{Kind: kind, Holder: p.Holder, Bank: p.Bank})
-	if res.Outcome != accountverify.OutcomeUnavailable {
-		return // 渠道可用但这次没有账号可比：留给财务，不猜
+	return source, note
+}
+
+func payoutVerifyNote(method string, source *string) string {
+	if method == "kyc_name_match" {
+		return "户名及账户类型与实名资料一致，银行账户归属未经渠道确认"
 	}
-	if err := s.applyChannelVerify(ctx, p, res); err != nil {
-		s.Log.Warn("settlement: 收款账户核验结果回写失败", "payout_account", id, "err", err)
+	if source == nil {
+		return "渠道核验一致，历史记录未注明渠道来源"
 	}
+	if *source == "fake" {
+		return "模拟渠道返回一致，未核实真实银行账户"
+	}
+	return "外部核验渠道返回一致"
 }
 
 // payoutAutoFailLimit：同一收款账户付款失败达到这个次数，不再自动验证（例外：反复付款失败转人工）。
@@ -117,14 +133,15 @@ func (s *Service) applyChannelVerify(ctx context.Context, p0 *payoutAccount, res
 		if err != nil {
 			return err
 		}
-		if p.Status != enum.PayoutPending || !p.ChangedAt.Equal(p0.ChangedAt) {
+		if p.Status != enum.PayoutPending || !p.ChangedAt.Equal(p0.ChangedAt) || p.Hash != p0.Hash || p.Bank != p0.Bank || p.Holder != p0.Holder || p.Kind != p0.Kind {
 			return nil // 核验期间卖家又改了账户，或财务已处理
 		}
-		if _, err := tx.Exec(ctx, `UPDATE payout_accounts SET channel_outcome = $2, channel_note = $3, channel_checked_at = $4 WHERE id = $1`,
-			p.ID, int16(res.Outcome), res.Note, now); err != nil {
+		source, summary := payoutChannelSummary(res)
+		if _, err := tx.Exec(ctx, `UPDATE payout_accounts SET channel_outcome = $2, channel_note = $3, channel_checked_at = $4, channel_source = $5 WHERE id = $1`,
+			p.ID, int16(res.Outcome), summary, now, source); err != nil {
 			return err
 		}
-		basis := map[string]any{"provider": res.Provider, "outcome": channelOutcomeCodes[int16(res.Outcome)], "account_kind": enum.PayoutAccountKind(p.Kind).Code(),
+		basis := map[string]any{"provider": res.Provider, "channel_source": source, "channel_summary": summary, "outcome": channelOutcomeCodes[int16(res.Outcome)], "account_kind": enum.PayoutAccountKind(p.Kind).Code(),
 			"account_no_tail": p.Tail}
 		// 渠道一致 → channel；渠道没接 / 不可用 → 实名户名比对（kyc_name_match）；不一致、退票一律留给财务
 		method := ""
@@ -151,10 +168,7 @@ func (s *Service) applyChannelVerify(ctx context.Context, p0 *payoutAccount, res
 			basis["kind_matches_subject"] = kindOK
 			basis["failed_payments"] = failed
 			if name != "" && normHolder(name) == normHolder(p.Holder) && kindOK && failed < payoutAutoFailLimit {
-				note := res.Outcome.Text() + "（" + res.Provider + "）"
-				if method == "kyc_name_match" {
-					note = "户名与实名主体一致（核验渠道未接入）"
-				}
+				note := payoutVerifyNote(method, &source)
 				if _, err := tx.Exec(ctx, `UPDATE payout_accounts SET status = $2, verified_at = $3, verified_by = NULL, verify_method = $5, verify_note = $4
 					WHERE id = $1`, p.ID, enum.PayoutVerified, now, note, method); err != nil {
 					return err
@@ -166,7 +180,7 @@ func (s *Service) applyChannelVerify(ctx context.Context, p0 *payoutAccount, res
 				}
 				until := p.ChangedAt.Add(s.cooldown(ctx))
 				_, err := notify.Send(ctx, tx, notify.Message{UserID: p.UserID, Kind: notify.KindStatementLocked, Title: "收款账户已验证",
-					Body:   fmt.Sprintf("收款账户（尾号 %s）已通过核验。变更冷却期到 %s，之后可以用它申请结算。", p.Tail, until.In(clock.Shanghai).Format("2006-01-02 15:04")),
+					Body:   fmt.Sprintf("收款账户（尾号 %s）已通过核验。%s。变更冷却期至 %s。", p.Tail, note, until.In(clock.Shanghai).Format("2006-01-02 15:04")),
 					Target: "/sell/profile?tab=payout", DedupeKey: "payout:" + ext + ":channel_verified:" + p.ChangedAt.Format(time.RFC3339Nano)})
 				return err
 			}

@@ -55,6 +55,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	r.Console("GET /api/console/account", httpx.Handle(h.getAccount))
 	r.Console("GET /api/console/me", httpx.Handle(h.getAccount))
 	r.Console("PATCH /api/console/account", httpx.Handle(h.patchAccount))
+	r.Console("POST /api/console/account/verification-code", httpx.Handle(h.sendOperationCode))
 	r.Console("POST /api/console/account/phone/code", httpx.Handle(h.sendPhoneChangeCode)) // 更换手机号
 	r.Console("POST /api/console/account/phone", httpx.Handle(h.changePhone))
 	r.Console("GET /api/console/account/invoice-profile", httpx.Handle(h.getInvoice))

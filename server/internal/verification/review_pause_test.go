@@ -26,11 +26,11 @@ func TestReviewPauseFingerprintNeedsTwoPassesTwoHoursApart(t *testing.T) {
 	s, _ := newTestService(t, pool, &fakeProber{prices: f.prices})
 
 	// 第一次自动重测（RunAutoRetest 建跟踪行、排到期的重测）通过：不恢复，2 小时后再测一次
-	if _, err := s.RunAutoRetest(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if n, err := s.RunAutoRetest(ctx); err != nil || n != 1 {
 		t.Fatalf("schedule %d %v", n, err)
+	}
+	if n, err := s.RunAutoRetest(ctx); err != nil || n != 0 {
+		t.Fatalf("second scan should keep the queued test: %d %v", n, err)
 	}
 	runAll(t, s)
 	if st, reason, _, _ := f.listing(t); st != enum.ListingPaused || reason != enum.PauseFingerprint {
@@ -232,4 +232,34 @@ func countRows(t testing.TB, q db.Querier, sql string, args ...any) int64 {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func TestReviewPauseFingerprintUsesLatestComparableReport(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	f := newFixture(t, pool, enum.ListingPaused, nil, nil)
+	mustExec(t, pool, `UPDATE listings SET pause_reason=$2, paused_by=$3, paused_at=now()-interval '7 hours' WHERE id=$1`, f.listingID, enum.PauseFingerprint, enum.PausedBySystem)
+	s, _ := newTestService(t, pool, &fakeProber{prices: f.prices})
+	previous := ids.New()
+	mustExec(t, pool, `INSERT INTO verification_reports(id,listing_id,trigger,scope,state,requested_by_type,created_at,finished_at,verdict,recovery_reason)
+ VALUES($1,$2,$3,$4,$5,$6,now()-interval '4 hours',now()-interval '3 hours',$7,'low_success')`, previous, f.listingID, enum.TriggerSample, ScopeFull, StateFinished, enum.ActorSystem, enum.VerdictPass)
+	check := func(want bool) {
+		t.Helper()
+		err := db.InTx(ctx, pool, func(tx pgx.Tx) error {
+			res, err := s.reviewPauseRetest(ctx, tx, &reportRow{ID: ids.New(), ListingID: f.listingID}, enum.PauseFingerprint, enum.VerdictPass, nil, true)
+			if err == nil && res.resume != want {
+				t.Errorf("resume=%v want %v", res.resume, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	mustExec(t, pool, `UPDATE verification_reports SET recovery_reason='fingerprint' WHERE id=$1`, previous)
+	check(true)
+	mustExec(t, pool, `INSERT INTO verification_reports(id,listing_id,trigger,scope,state,requested_by_type,created_at,finished_at,verdict,recovery_reason)
+ VALUES($1,$2,$3,$4,$5,$6,now()-interval '2 hours',now()-interval '1 hour',$7,'fingerprint')`, ids.New(), f.listingID, enum.TriggerSample, ScopeFull, StateFinished, enum.ActorSystem, enum.VerdictGray)
+	check(false)
 }

@@ -347,3 +347,24 @@ func TestSellerAnalyticsAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestSellerQualityHints(t *testing.T) {
+	in := HintInput{
+		Listed: true, MinSamples: 50,
+		Recent: &RecentQuality{Status: "attention", Ongoing: []OngoingIssue{{Issue: "failure", Trend: "worse"}}},
+		Price:  &PricePos{Total: 5, PosPPM: i64p(900_000)},
+		Route:  RouteShare{CandidateN: 400, SharePPM: i64p(10000), ModelSharePPM: i64p(300000)},
+	}
+	if hs := strings.Join(BuildHints(in), ""); !strings.Contains(hs, "连续两小时") || strings.Contains(hs, "调价") {
+		t.Fatalf("优先排查持续异常，得到 %s", hs)
+	}
+	in.Recent, in.Price = nil, nil
+	in.Quality = Quality{ReqN: 100, Err429N: 99, SuccessRatePPM: i64p(100_000), ModelSuccessPPM: i64p(990_000)}
+	if hs := strings.Join(BuildHints(in), ""); !strings.Contains(hs, "样本不足") || strings.Contains(hs, "建议先看") {
+		t.Fatalf("限流后样本不足，得到 %s", hs)
+	}
+	in.Quality.Err429N, in.ClientClosed = 0, 30
+	if hs := strings.Join(BuildHints(in), ""); !strings.Contains(hs, "客户端断开") || strings.Contains(hs, "建议先看") {
+		t.Fatalf("客户端断开，得到 %s", hs)
+	}
+}

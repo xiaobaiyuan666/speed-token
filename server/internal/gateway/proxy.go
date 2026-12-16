@@ -119,6 +119,7 @@ type exchange struct {
 	fbModels   []string // 这把 Key 为请求模型配置的备用模型
 	fbIdx      int
 	fbFrom     string // 已换到备用模型时为原模型（响应头 X-ST-Model-Fallback 写实际模型）
+	fbReason   string // 记录离开原模型的原因，不随后续备用模型重试改变
 }
 
 func (g *Gateway) inferenceHandler(ct int16) http.Handler {
@@ -166,6 +167,12 @@ func (x *exchange) baseMeter(callID string, attempt int) *Meter {
 	if x.model != nil {
 		m.ModelCode = x.model.Code
 		m.CountMethod = x.model.CountMethod
+	}
+	if x.pinned != nil {
+		allowed := x.fallbackSmart
+		m.RouteReceipt = &routeReceipt{RequestedModel: x.pinned.ModelCode, RequestedListing: x.pinned.ShortCode, FallbackAllowed: &allowed}
+	} else if x.fbFrom != "" {
+		m.RouteReceipt = &routeReceipt{RequestedModel: x.fbFrom, FallbackReason: x.fbReason}
 	}
 	if m.ModelCode == "" {
 		m.ModelCode = "-"
@@ -221,53 +228,22 @@ func (x *exchange) run() {
 		return
 	}
 
-	// 4. 余额预检第一步（欠款即拦截）
-	minBal := g.setInt(x.ctx, settings.MinBalance, 10_000)
-	switch {
-	case c.Cash < 0:
-		x.reject(errBalanceDebt)
-		return
-	case c.Cash >= minBal:
-		x.avail = c.Cash
-	case c.Gift > 0 && c.Cash+c.Gift >= minBal:
-		x.giftMode, x.avail = true, c.Cash+c.Gift // 只剩赠送余额：只在自营挂牌里选路
-	default:
-		x.reject(errBalance)
+	x.fallbackSmart = strings.EqualFold(strings.TrimSpace(x.r.Header.Get("X-ST-Fallback")), "smart")
+	if e := x.prepareModel(); e != nil {
+		x.reject(e)
 		return
 	}
-
-	// 5. model：别名映射、模型@短码、Key 模型范围
-	sn, e := g.snapshot(x.ctx)
+	if e := x.checkKind(); e != nil {
+		x.reject(e)
+		return
+	}
+	projectRemaining, projectReset, e := x.checkAllowance()
 	if e != nil {
 		x.reject(e)
 		return
 	}
-	x.sn = sn
-	if e := x.resolveModel(); e != nil {
-		x.reject(e)
-		return
-	}
-	if e := x.checkKind(); e != nil { // 接口与目录模型类型对应、向量 / 重排不流式（embed.go）
-		x.reject(e)
-		return
-	}
-	if !c.allows(x.model.Code) {
-		x.reject(c.modelErr(x.model.Code)) // Key 范围内但项目不允许时点名项目
-		return
-	}
 
-	// 6. Key 额度（quota_used + 在途预估 ≥ quota_limit → 403）
-	if c.QuotaLimit != nil && c.QuotaUsed+g.peek(x.ctx, "keyres:"+ids.Encode(c.KeyID)) >= *c.QuotaLimit {
-		x.reject(errQuota)
-		return
-	}
-	// 6b.：Key 周期额度（本周期已入账 + 在途预留 ≥ 周期上限 → 403，文案带周期与重置时间）
-	if e := x.checkPeriodQuota(); e != nil {
-		x.reject(e)
-		return
-	}
-	// 6c.：项目周期预算（项目本周期已入账 + 项目在途预留 ≥ 预算 → 403，文案点名项目）
-	if e := x.checkProjectBudget(); e != nil {
+	if e := x.checkExpectedPrice(); e != nil {
 		x.reject(e)
 		return
 	}
@@ -308,7 +284,6 @@ func (x *exchange) run() {
 
 	// 8. 候选集（排除本人、拦截名单、只用官方直连、附加提示词偏好、协议匹配、赠金限定）
 	x.officialOnly = c.officialOnly() || strings.EqualFold(strings.TrimSpace(x.r.Header.Get("X-ST-Route")), "official-only")
-	x.fallbackSmart = strings.EqualFold(strings.TrimSpace(x.r.Header.Get("X-ST-Fallback")), "smart")
 	var pl *plan
 	if x.pinned != nil {
 		if e := x.checkPinned(); e != nil {
@@ -321,7 +296,7 @@ func (x *exchange) run() {
 		pl, e = x.defaultPlan(nil)
 		if e != nil {
 			// 本模型没有可用候选时按跨模型回退链换备用模型（同样受全部约束）；都不行按本模型的错误返回
-			np, ok := x.nextModelPlan(nil)
+			np, ok := x.nextModelPlan("model_unavailable", nil)
 			if !ok {
 				x.reject(e)
 				return
@@ -350,7 +325,12 @@ func (x *exchange) run() {
 		defer releaseQuota()
 	}
 	if c.projectBudgetActive() { // 项目预算同额预留在途
-		defer x.reserveProject(b.reserve)()
+		ok, releaseProject := x.reserveProject(b.reserve, projectRemaining)
+		if !ok {
+			x.reject(projectBudgetErr(c.Project.Name, c.Project.Period, projectReset))
+			return
+		}
+		defer releaseProject()
 		x.reserved = b.reserve
 	}
 	defer func() {
@@ -377,9 +357,48 @@ func (x *exchange) run() {
 		return
 	}
 
-	// 12. 转发（含网关层重试）；从这里起输入 token 已真正发往上游，TPM 计数不再退回
-	x.tpmRelease = nil
+	// 12. 转发（含网关层重试）；转发前仍可能因挂牌刚刚暂停而拒绝。
 	x.forwardLoop(pl, engineKey)
+}
+
+// prepareModel 供真实调用和控制台预检共用。余额不足或仅有赠金时，两条路径必须一致。
+func (x *exchange) prepareModel() *apiErr {
+	c := x.c
+	minBal := x.g.setInt(x.ctx, settings.MinBalance, 10_000)
+	switch {
+	case c.Cash < 0:
+		return errBalanceDebt
+	case c.Cash >= minBal:
+		x.avail = c.Cash
+	case c.Gift > 0 && c.Cash+c.Gift >= minBal:
+		x.giftMode, x.avail = true, c.Cash+c.Gift
+	default:
+		return errBalance
+	}
+	sn, e := x.g.snapshot(x.ctx)
+	if e != nil {
+		return e
+	}
+	x.sn = sn
+	if e := x.resolveModel(); e != nil {
+		return e
+	}
+	return x.prepareQuotes()
+}
+
+// checkAllowance 只读已入账和在途额度，不预占。预占仍在真实请求的预算确定后执行。
+func (x *exchange) checkAllowance() (int64, time.Time, *apiErr) {
+	c := x.c
+	if !c.allows(x.model.Code) {
+		return 0, time.Time{}, c.modelErr(x.model.Code)
+	}
+	if c.QuotaLimit != nil && c.QuotaUsed+x.g.peek(x.ctx, "keyres:"+ids.Encode(c.KeyID)) >= *c.QuotaLimit {
+		return 0, time.Time{}, errQuota
+	}
+	if e := x.checkPeriodQuota(); e != nil {
+		return 0, time.Time{}, e
+	}
+	return x.checkProjectBudget()
 }
 
 // countInput 按当前模型的计数口径数输入（换备用模型时重数：不同模型的分词器、系数不同）。
@@ -477,7 +496,8 @@ func (x *exchange) rebudget(np *plan) bool {
 			_, rel := g.acquire(x.ctx, "keyres:"+ids.Encode(c.KeyID), delta, 0)
 			x.releases = append(x.releases, rel)
 		}
-		x.releases = append(x.releases, x.reserveProject(delta)) // 项目预算同额补预留
+		_, releaseProject := x.reserveProject(delta, 0)
+		x.releases = append(x.releases, releaseProject)
 		x.reserved = b.reserve
 	}
 	x.applyBudget(b)
@@ -685,6 +705,7 @@ type plan struct {
 	cands      []*Listing
 	prices     []*Listing // 用来估算成本的挂牌
 	tried      map[int64]bool
+	deferred   bool // 首选协议或能力筛掉了其他候选，耗尽后可在原约束内重算
 
 	// Key 级自定义路由：custom 为真时 pick / primary 用买家设的优先级与权重（prio、wt），不用 route_tier 与平台权重；
 	// fallbackSmart 为真时自定义挂牌都试过仍失败，改走一次平台智能路由（排除已试过的）。
@@ -847,6 +868,9 @@ func (x *exchange) smartPlan(exclude *Listing) (*plan, *apiErr) {
 
 // smartPlanEx 同 smartPlan，排除一组挂牌（自定义路由都失败后回落智能路由时排除已试过的）。
 func (x *exchange) smartPlanEx(exclude map[int64]bool) (*plan, *apiErr) {
+	if allow := x.c.Prefs.AllowSellers; allow != nil && len(allow) == 0 {
+		return nil, errPrefAllowEmpty
+	}
 	all := x.sn.byModel[x.model.Code]
 	if len(all) == 0 {
 		return nil, errNoListing
@@ -882,7 +906,7 @@ func (x *exchange) smartPlanEx(exclude map[int64]bool) (*plan, *apiErr) {
 			return nil, x.c.noSelfErr()
 		}
 	}
-	// 路由偏好（排除卖家、单价上限、只用不留存 / 不训练）；筛空时写明是哪一项
+	// 路由偏好（放行和排除卖家、单价上限、只用不留存 / 不训练）；筛空时写明是哪一项
 	var pe *apiErr
 	if c, pe = x.prefFilter(c); pe != nil {
 		return nil, pe
@@ -896,50 +920,46 @@ func (x *exchange) smartPlanEx(exclude map[int64]bool) (*plan, *apiErr) {
 		}
 		return nil, errNoClean
 	}
-	if x.ct == enum.CallMessages {
-		native := keep(c, func(l *Listing) bool { return l.Protocol == enum.ProtocolAnthropic })
-		switch {
-		case len(native) > 0:
-			c = native
-		case !x.g.ProtocolFallback:
-			return nil, errNoNative
-		}
-	}
 	if x.giftMode {
 		c = keep(c, func(l *Listing) bool { return l.SelfOperated })
 		if len(c) == 0 {
 			return nil, errGiftNoSelf
 		}
 	}
-	// 按能力路由（请求用到工具、图片、JSON 模式时）
-	if x.caps.any() {
-		if c, pe = capFilter(c, x.caps); pe != nil {
-			return nil, pe
-		}
-	}
-	// 按卖家声明的上下文长度 / 最大输出排除装不下本次请求的挂牌（limits.go）
-	if c, pe = limitFilter(c, x.ct, x.inCount, x.reqMax); pe != nil {
-		return nil, pe
-	}
+	// 先剔除已失败的挂牌，再优先原生协议和已声明的能力。否则唯一原生挂牌
+	// 已失败时会把允许转换的备选一起筛掉。
 	if len(exclude) > 0 {
 		c = keep(c, func(l *Listing) bool { return !exclude[l.ID] })
 		if len(c) == 0 {
 			return nil, errNoListing
 		}
 	}
-	if x.ct == enum.CallResponses {
-		// 放在赠金、排除两道之后——先按硬约束筛，再在剩下的里优先原生；有原生支持 Responses 的挂牌时只在它们里选（直通）；没有时转换，请求转不了则 503
-		native := keep(c, func(l *Listing) bool { return l.ResponsesNative })
-		switch {
-		case len(native) > 0:
-			c = native
-		case x.rsp != nil && x.rsp.convErr != nil:
+	// 无法转换的请求必须走原生协议。可转换时，只在能承接本次请求的挂牌里择优。
+	if x.ct == enum.CallMessages && !x.g.ProtocolFallback {
+		c = keep(c, func(l *Listing) bool { return l.Protocol == enum.ProtocolAnthropic })
+		if len(c) == 0 {
+			return nil, errNoNative
+		}
+	}
+	if x.ct == enum.CallResponses && x.rsp != nil && x.rsp.convErr != nil {
+		c = keep(c, x.rspNativeOK)
+		if len(c) == 0 {
 			return nil, x.rsp.convErr
 		}
 	}
-	p := &plan{cands: c, prices: c, tried: map[int64]bool{}}
+	beforeFit := len(c)
+	if c, pe = x.fitRequest(c, true); pe != nil {
+		return nil, pe
+	}
+	if x.ct == enum.CallResponses {
+		if native := keep(c, func(l *Listing) bool { return l.ResponsesNative }); len(native) > 0 {
+			c = native
+		}
+	}
+	p := &plan{cands: c, prices: c, tried: map[int64]bool{}, deferred: len(c) < beforeFit}
 	// /v1/responses 直通时由网关按挂牌 ID 定向（不交给引擎组内选路），每次都确知用的是哪个挂牌
-	p.restricted = len(c) != len(all) || x.ct == enum.CallResponses && c[0].ResponsesNative
+	// 放行名单开启后始终定向，避免引擎按组选择快照以外的新卖家。
+	p.restricted = x.c.Prefs.AllowSellers != nil || len(c) != len(all) || x.ct == enum.CallResponses && c[0].ResponsesNative
 	// 买家选了排序方式时由网关按顺序定向（Key 级自定义路由不经过这里，优先级与权重优先于排序）
 	wIn, wOut := int64(3), int64(1)
 	sortMode := x.effectiveSort() // 模型名后缀可以覆盖本次请求的排序方式
@@ -962,6 +982,24 @@ func (x *exchange) smartPlanEx(exclude map[int64]bool) (*plan, *apiErr) {
 	return p, nil
 }
 
+// fitRequest 先按卖家声明的长度筛选，再考虑协议、已核实能力等偏好。
+// 自定义路由保留买家设定的协议间优先级。
+func (x *exchange) fitRequest(c []*Listing, smart bool) ([]*Listing, *apiErr) {
+	c, e := limitFilter(c, x.ct, x.inCount, x.reqMax)
+	if e != nil {
+		return nil, e
+	}
+	if smart && x.ct == enum.CallMessages && x.g.ProtocolFallback {
+		native := keepL(c, func(l *Listing) bool {
+			return l.Protocol == enum.ProtocolAnthropic && x.caps.unsupported(l) == nil
+		})
+		if len(native) > 0 {
+			c = native
+		}
+	}
+	return capFilter(c, x.caps)
+}
+
 // defaultPlan 是这把 Key 对该模型的默认选路：配置了自定义路由用 customPlan，否则平台智能路由。exclude 是要排除的挂牌
 // （「模型@短码」指定失败后 X-ST-Fallback: smart 回落时排除指定的那个）。
 func (x *exchange) defaultPlan(exclude map[int64]bool) (*plan, *apiErr) {
@@ -977,12 +1015,16 @@ func (x *exchange) defaultPlan(exclude map[int64]bool) (*plan, *apiErr) {
 // 附加提示词偏好 allow_overhead 不限制自定义路由（与「模型@短码」相同，买家明确选的）。卖家等级「观察」不改买家设的权重。
 // 一个都不剩时：fallback = smart 走平台智能路由（同一个 exclude），none 返回 503。
 func (x *exchange) customPlan(rt *apikey.RouteModel, exclude map[int64]bool) (*plan, *apiErr) {
+	if allow := x.c.Prefs.AllowSellers; allow != nil && len(allow) == 0 {
+		return nil, errPrefAllowEmpty
+	}
 	if len(rt.Targets) == 0 {
 		return x.smartPlanEx(exclude) // 只配了跨模型回退链，本模型照常智能路由
 	}
 	p := &plan{custom: true, restricted: true, fallbackSmart: rt.FallbackSmart(), tried: map[int64]bool{},
 		prio: map[int64]int{}, wt: map[int64]int{}}
 	uid := x.c.UserID
+	blockedByAllow := false
 	for _, t := range rt.Targets {
 		l := x.sn.byID[t.ListingID]
 		switch {
@@ -993,30 +1035,20 @@ func (x *exchange) customPlan(rt *apikey.RouteModel, exclude map[int64]bool) (*p
 		case x.ct == enum.CallMessages && l.Protocol != enum.ProtocolAnthropic && !x.g.ProtocolFallback:
 		case x.ct == enum.CallResponses && !x.rspNativeOK(l):
 		case l.OverheadBearer == enum.OverheadBuyer && x.model.ContextLength > 0 && x.inCount+l.OverheadIn > x.model.ContextLength:
-		case !x.prefOK(l): // 与路由偏好（排除卖家、单价上限、不留存 / 不训练）冲突
+		case !x.prefOK(l): // 与路由偏好（放行和排除卖家、单价上限、不留存 / 不训练）冲突
+			if allow := x.c.Prefs.AllowSellers; allow != nil && !allow[l.RouteSellerID] {
+				blockedByAllow = true
+			}
 		default:
 			p.cands = append(p.cands, l)
 			p.prio[l.ID], p.wt[l.ID] = max(t.Priority, 1), max(t.Weight, 1)
 		}
 	}
 	var capErr *apiErr
-	if len(p.cands) > 0 && x.caps.any() {
-		// 按能力路由，口径同智能路由（只在买家选的挂牌里比）
-		var kept []*Listing
-		if kept, capErr = capFilter(p.cands, x.caps); capErr == nil {
-			p.cands = kept
-		} else {
-			p.cands = nil
-		}
-	}
-	if len(p.cands) > 0 && capErr == nil {
-		// 卖家声明的上下文长度 / 最大输出，口径同智能路由
-		var kept []*Listing
-		if kept, capErr = limitFilter(p.cands, x.ct, x.inCount, x.reqMax); capErr == nil {
-			p.cands = kept
-		} else {
-			p.cands = nil
-		}
+	if len(p.cands) > 0 {
+		beforeFit := len(p.cands)
+		p.cands, capErr = x.fitRequest(p.cands, false)
+		p.deferred = len(p.cands) < beforeFit
 	}
 	if len(p.cands) == 0 {
 		if rt.FallbackSmart() {
@@ -1024,6 +1056,9 @@ func (x *exchange) customPlan(rt *apikey.RouteModel, exclude map[int64]bool) (*p
 		}
 		if capErr != nil {
 			return nil, capErr
+		}
+		if blockedByAllow {
+			return nil, errPrefAllowUnavailable
 		}
 		return nil, errCustomNone
 	}
@@ -1047,41 +1082,73 @@ func (x *exchange) overheadOK(l *Listing) bool {
 
 // target 是一次尝试的去向：listing 为空表示用统一模型名（引擎组内选路）。
 type target struct {
-	listing *Listing
-	pinned  bool
+	listing    *Listing
+	pinned     bool
+	generation uint64
+	trial      bool
+	shared     *lineSnapshot
+}
+
+func (x *exchange) replayWindowOpen() bool {
+	return x.ctx.Err() == nil && x.g.now().Sub(x.start) < replayBudget
 }
 
 func (x *exchange) forwardLoop(pl *plan, engineKey string) {
+	var previous *apiErr
 	smartUsed := false // 已经换过一次方案（指定挂牌 → 默认选路，或自定义路由 → 智能路由）；只换一次
 	cur := pl
 	modelAttempt := 0 // 当前模型上的尝试次数（换备用模型后重新计，网关层重试上限按模型算）
-	for attempt := 0; ; attempt, modelAttempt = attempt+1, modelAttempt+1 {
-		var t target
-		switch {
-		case cur.pinned != nil:
-			t = target{listing: cur.pinned, pinned: true}
-		case cur.group:
-			t = target{}
-		default:
-			t = target{listing: cur.pick()}
-			if t.listing == nil {
-				x.reject(errNoListing)
-				return
+	for attempt := 0; ; {
+		if e := x.checkLiveListings(cur); e != nil {
+			// 尚未向引擎发请求，替换失效方案不消耗重试次数，也不生成额外账单。
+			if e == errAllBlocked {
+				// 自定义转智能后，若智能首选在发出前失效，仍可在智能范围内重选。
+				if x.pinned == nil && cur.canReplan() {
+					if np, ok := x.switchPlan(func() (*plan, *apiErr) { return x.remainingPlan(cur) }); ok {
+						smartUsed, cur = smartUsed || cur.custom && !np.custom, np
+						continue
+					}
+				}
+				if np, ok := x.nextModelPlan("model_unavailable", x.rebudget); ok {
+					cur, smartUsed, modelAttempt = np, false, 0
+					continue
+				}
 			}
-			cur.tried[t.listing.ID] = true
+			if attempt == 0 {
+				x.reject(e)
+			} else {
+				writeErr(x.w, x.st, e, x.reqID)
+			}
+			return
 		}
 		callID := x.reqID
 		if attempt > 0 {
+			// 重算价格和实时复核也耗时，发出下一次尝试前再次检查累计等待时间。
+			if !x.replayWindowOpen() {
+				if x.ctx.Err() == nil {
+					writeErr(x.w, x.st, previous, x.reqID)
+				}
+				return
+			}
 			callID = x.reqID + "." + strconv.Itoa(attempt)
 		}
+		t := x.selectLine(cur, nil)
+		if !cur.group && t.listing == nil {
+			x.reject(errNoListing)
+			return
+		}
+		x.tpmRelease = nil
 		fail := x.attempt(t, cur, callID, attempt, engineKey)
 		if fail == nil {
 			return
 		}
+		previous = fail.err
+		attempt++
+		modelAttempt++
 		// 只在还没向买家写出任何字节时切换；请求体 ≤ replay_max_bytes；首字节前累计 ≤ 20 秒
 		replayOK := !x.committed && fail.retryable && int64(x.rawSize) <= x.g.setInt(x.ctx, "replay_max_bytes", 1<<20) &&
-			x.g.now().Sub(x.start) < replayBudget && x.ctx.Err() == nil
-		canReplay := replayOK && modelAttempt+1 < maxGatewayAttempts
+			x.replayWindowOpen()
+		canReplay := replayOK && modelAttempt < maxGatewayAttempts
 		switch {
 		case !canReplay:
 		case cur.pinned != nil && x.fallbackSmart && !smartUsed:
@@ -1092,31 +1159,22 @@ func (x *exchange) forwardLoop(pl *plan, engineKey string) {
 				cur.pinned = nil
 				continue
 			}
-		case cur.custom:
-			// 自定义路由：同优先级里没试过的按权重换一个，这一层都试过了降到下一优先级
+		case cur.pinned == nil && !cur.group && (cur.custom || !smartUsed):
+			// 在当前层里先换挂牌，再排除已试项，重算同一模型的下一批候选。
 			if cur.pick() != nil {
 				continue
 			}
-			// 都试过了：fallback = smart 时改走一次平台智能路由（排除已试过的挂牌）
-			if cur.fallbackSmart && !smartUsed {
-				tried := cur.tried
-				if np, ok := x.switchPlan(func() (*plan, *apiErr) { return x.smartPlanEx(tried) }); ok {
-					smartUsed, cur = true, np
+			if !smartUsed && cur.canReplan() {
+				if np, ok := x.switchPlan(func() (*plan, *apiErr) { return x.remainingPlan(cur) }); ok {
+					smartUsed, cur = cur.custom && !np.custom, np
 					continue
 				}
 			}
-		case cur.pinned == nil && !cur.group && !smartUsed:
-			// 受限选路：在候选集里换下一个
-			if cur.pick() != nil {
-				continue
-			}
-		case cur.pinned == nil && !cur.group && smartUsed:
-			// smart 回退只发一次
 		}
 		// 本模型都试过仍是可重试的失败：按跨模型回退链换备用模型（重新预检余额；同样受全部约束）
 		if replayOK && cur.pinned == nil {
-			if np, ok := x.nextModelPlan(func(np *plan) bool { return x.rebudget(np) }); ok {
-				cur, smartUsed, modelAttempt = np, false, -1
+			if np, ok := x.nextModelPlan("model_failed", x.rebudget); ok {
+				cur, smartUsed, modelAttempt = np, false, 0
 				continue
 			}
 		}
@@ -1170,6 +1228,9 @@ func (x *exchange) buildBody(t target, p *plan) ([]byte, error) {
 func (x *exchange) attempt(t target, p *plan, callID string, attempt int, engineKey string) *attemptFail {
 	g := x.g
 	m := x.baseMeter(callID, attempt)
+	if x.pinned != nil && !t.pinned {
+		m.RouteReceipt.FallbackReason = "pinned_failure"
+	}
 	m.Restricted = t.listing != nil && !t.pinned
 	inC := x.inCount
 	m.InCount, m.CountSkipped = &inC, x.inSkip
@@ -1177,6 +1238,7 @@ func (x *exchange) attempt(t target, p *plan, callID string, attempt int, engine
 	result := "" // 指标结果标签（在出错处判定的；空 = 按 m 的终态归类）
 	defer func() {
 		m.EndedAt = g.now()
+		g.observeLine(t, m)
 		if attempt == 0 {
 			// 路由份额（只记首次尝试；指定挂牌没有候选集，不记）；异步一次 Redis 管道，不拖慢请求
 			if len(p.cands) > 0 && g.rdb != nil && x.ctx.Value(noStatsKey{}) == nil {
@@ -1388,6 +1450,9 @@ func (x *exchange) writeHeaders(contentType string, lst *Listing, status int) {
 	}
 	if lst != nil {
 		h.Set("X-ST-Listing", lst.ShortCode)
+		if lst.PriceID > 0 {
+			h.Set("X-ST-Price-Id", ids.Format(ids.ListingPrice, lst.PriceID))
+		}
 		h.Set("X-ST-Source", enum.SourceTag(lst.SourceTag).Code())
 		if x.ct == enum.CallMessages && lst.Protocol != enum.ProtocolAnthropic {
 			h.Set("X-ST-Protocol-Converted", "1")
@@ -1429,6 +1494,7 @@ func (x *exchange) relayBody(resp *http.Response, lst *Listing, m *Meter, ttfb i
 		return &attemptFail{err: errUpstream, retryable: true}
 	}
 	if int64(len(b)) > limit {
+		m.responseLimit = true
 		g.log.Warn("gateway: response too large", "request_id", m.RequestID)
 		m.StatusCode, m.ErrorCode = 502, string(httpx.CodeUpstreamError)
 		return &attemptFail{err: errUpstream}
@@ -1509,6 +1575,11 @@ type sseEvent struct {
 	data  []byte
 }
 
+// SSE 注释和心跳不构成首帧，仍允许按原路由约束重试。
+func (ev *sseEvent) heartbeat() bool {
+	return ev.event == "ping" || (ev.event == "" && len(bytes.TrimSpace(ev.data)) == 0)
+}
+
 func (s *sseReader) next() (*sseEvent, error) {
 	ev := &sseEvent{}
 	var data [][]byte
@@ -1562,6 +1633,9 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 	rd := &sseReader{br: bufio.NewReaderSize(resp.Body, maxChunk+16), maxEvent: maxChunk}
 	su := engine.NewStreamUsage(x.ct)
 	cnt := newOutCounter(x.model.Coef)
+	if raw := x.body["n"]; x.ct == enum.CallChat && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &cnt.expected)
+	}
 	cnt.tc, cnt.jc = x.newToolCheck(), x.newJSONCheck()
 	rc := http.NewResponseController(x.w)
 	activeStreams.Inc()
@@ -1618,12 +1692,13 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 				if o := og.Finish(); o != nil { // 上游没发 [DONE] / message_stop 就结束：同样先查最后一段
 					return safetyStop(o, first)
 				}
-				if first {
-					commit()
+				if !first && cnt.streamFinished() {
+					finish(http.StatusOK, "")
+					return nil
 				}
-				finish(http.StatusOK, "")
-				return nil
+				err = io.ErrUnexpectedEOF
 			}
+			m.responseLimit = errors.Is(err, errChunkTooLarge)
 			g.log.Warn("gateway: stream read failed", "request_id", m.RequestID, "err", err)
 			if first {
 				finish(502, string(httpx.CodeUpstreamError))
@@ -1637,6 +1712,7 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 		resetIdle()
 		total += int64(len(ev.raw))
 		if total > maxTotal {
+			m.responseLimit = true
 			g.log.Warn("gateway: stream too large", "request_id", m.RequestID)
 			if first {
 				finish(502, string(httpx.CodeUpstreamError))
@@ -1661,6 +1737,20 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 			_, _ = x.w.Write(streamErrorEvent(x.st, e, x.reqID))
 			_ = rc.Flush()
 			finish(http.StatusOK, string(e.Code))
+			return nil
+		}
+		if first && ev.heartbeat() {
+			continue
+		}
+		terminal := bytes.Equal(bytes.TrimSpace(ev.data), []byte("[DONE]")) || ev.event == "message_stop"
+		if terminal && (first || len(cnt.choices) < cnt.expected) {
+			if first {
+				finish(502, string(httpx.CodeUpstreamError))
+				return &attemptFail{err: errUpstream, retryable: true}
+			}
+			_, _ = x.w.Write(streamErrorEvent(x.st, errUpstream, x.reqID))
+			_ = rc.Flush()
+			finish(http.StatusOK, string(httpx.CodeUpstreamError))
 			return nil
 		}
 		su.Feed(sev)
@@ -1707,12 +1797,15 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 			if o == nil {
 				o = og.poll()
 			}
-			if o == nil && (string(bytes.TrimSpace(ev.data)) == "[DONE]" || ev.event == "message_stop") {
+			if o == nil && terminal {
 				o = og.Finish()
 			}
 			if o != nil {
 				return safetyStop(o, first)
 			}
+		}
+		if !forward {
+			continue
 		}
 		if first {
 			commit()
@@ -1723,9 +1816,6 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 			t := x.g.now().Sub(x.start).Milliseconds()
 			m.TTFTMs = &t
 		}
-		if !forward {
-			continue
-		}
 		if _, err := x.w.Write(ev.raw); err != nil {
 			m.ClientDisconnect = true
 			finish(499, "client_disconnected")
@@ -1734,6 +1824,10 @@ func (x *exchange) relayStream(resp *http.Response, lst *Listing, m *Meter, ttfb
 		if err := rc.Flush(); err != nil {
 			m.ClientDisconnect = true
 			finish(499, "client_disconnected")
+			return nil
+		}
+		if terminal {
+			finish(http.StatusOK, "")
 			return nil
 		}
 	}

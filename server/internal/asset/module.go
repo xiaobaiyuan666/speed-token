@@ -4,7 +4,7 @@
 //
 //	接口（「我的卖出」、「上架审核」）：
 //	  POST /api/console/sell/quick/probe；GET /api/console/sell/quick/probe/{task_id}
-//	  PUT  /api/console/sell/assets/{id}/listings
+//	  PUT / PATCH /api/console/sell/assets/{id}/listings（全量保存 / 仅保存所选）
 //	  POST /api/console/sell/assets/{id}/submit
 //	  GET  /api/console/sell/listings
 //	  POST /api/console/sell/listings/{id}/pause、/resume、/delist
@@ -46,6 +46,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	r.Seller("POST /api/console/sell/quick/probe", quickProbe(d))
 	r.Console("GET /api/console/sell/quick/probe/{task_id}", quickProbeResult(d))
 	r.Seller("PUT /api/console/sell/assets/{id}/listings", putListings(d))
+	r.Seller("PATCH /api/console/sell/assets/{id}/listings", putListings(d))
 	r.Seller("POST /api/console/sell/assets/{id}/submit", submitAsset(d))
 
 	// 我的挂牌

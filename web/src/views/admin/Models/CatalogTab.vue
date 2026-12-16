@@ -16,6 +16,7 @@ import { formatNumber, formatTime } from '@/utils/format'
 import { kindLabel, kindTagColor } from '@/utils/model-kind'
 import ModelForm from './ModelForm.vue'
 import OnboardingDrawer from './OnboardingDrawer.vue'
+import SupplyDrawer from './SupplyDrawer.vue'
 import RegisterBaselineModal from './RegisterBaselineModal.vue'
 import FamilyBaselineModal from './FamilyBaselineModal.vue'
 import { detailLines, needsOnboarding } from './catalog-row'
@@ -43,6 +44,7 @@ async function load() {
 }
 /** 官方端点条数（筛选栏右侧文字链接）；读不到时只显示「官方端点」 */
 const endpointTotal = ref<number | null>(null)
+const supplyOpen = ref(false)
 async function loadEndpointTotal() {
   try {
     endpointTotal.value = (await listEndpoints({ page_size: 1 }, { silent: true })).total
@@ -93,6 +95,7 @@ function onSaved(m: CatalogModel) {
 async function onObAction(a: 'edit' | 'endpoint' | 'baseline' | 'enable', code: string) {
   if (a === 'endpoint') {
     obVisible.value = false
+    supplyOpen.value = false
     emit('endpoint')
     return
   }
@@ -232,11 +235,13 @@ const filterQuery = useAutoQuery({ instant: () => [filter.origin, filter.status]
       <a-select v-model="filter.status" allow-clear placeholder="状态" style="width: 110px"><a-option value="enabled">启用</a-option><a-option value="disabled">停用</a-option></a-select>
       <span class="ct-ops">
         <a-button @click="onReset">重置</a-button>
+        <a-button @click="supplyOpen = true">市场供需</a-button>
         <a-tooltip content="用于识别「官方直连」挂牌，不影响上架" mini>
           <a-link class="ct-endpoints" @click="emit('endpoint')">官方端点{{ endpointTotal === null ? '' : `（${endpointTotal}）` }}</a-link>
         </a-tooltip>
       </span>
     </div>
+    <SupplyDrawer v-model:visible="supplyOpen" @onboard="openOnboarding" />
     <a-alert v-if="error" type="error" class="ct-alert">{{ error }}<template #action><a-button size="mini" @click="load">重试</a-button></template></a-alert>
     <a-table size="small" :data="rows" :loading="loading" row-key="model_code" :scroll="{ x: 1380 }"
       :pagination="{ current: page.current, pageSize: page.pageSize, total: page.total, showTotal: true }" @page-change="(p: number) => { page.current = p; load() }">
@@ -433,7 +438,7 @@ const filterQuery = useAutoQuery({ instant: () => [filter.origin, filter.status]
 
 <style scoped>
 .ct-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.ct-ops { margin-left: auto; display: inline-flex; gap: 8px; }
+.ct-ops { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ct-alert { margin-bottom: 12px; }
 .ct-sub { font-size: 12px; color: var(--st-text-3); }
 .ct-small { font-size: 12px; }

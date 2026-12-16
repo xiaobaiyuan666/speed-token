@@ -188,6 +188,9 @@ func TestAggregateAndTicker(t *testing.T) {
 		t.Fatalf("ticker items %d", len(items))
 	}
 	row := items[0].(map[string]any)
+	if num(row["listing_count"]) != 4 || num(row["seller_count"]) != 3 {
+		t.Fatalf("四条在售报价来自三家卖家，实际 %v", row)
+	}
 	if row["model_code"] != "gpt-4o" || num(row["min_price_in_micros_per_m"]) != 15_000_000 || row["min_price_listing"] != w.shA ||
 		num(row["relay_count"]) != 3 || row["origin"] != "overseas" || num(row["ref_price_out_micros_per_m"]) != 72_000_000 {
 		t.Fatalf("ticker row %v", row)

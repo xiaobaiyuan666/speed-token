@@ -339,7 +339,7 @@ func TestPausedListingResumesAfterSellerReverify(t *testing.T) {
 	if unblock != 1 {
 		t.Fatalf("unblock tasks %d", unblock)
 	}
-	// 指纹原因暂停的：通过后仍需运营解除
+	// 历史指纹暂停缺少暂停时刻，不能认作本轮连续通过。保留完整验真结论，不自动恢复。
 	f2 := newFixture(t, pool, enum.ListingListed, nil, nil)
 	baselineForFake(t, pool, f2.model, 0, 100000)
 	f2.setStatus(t, enum.ListingPaused, enum.PauseFingerprint, enum.PausedBySystem)
@@ -347,6 +347,9 @@ func TestPausedListingResumesAfterSellerReverify(t *testing.T) {
 		t.Fatal(err)
 	}
 	runAll(t, s)
+	if r := latestReport(t, pool, f2.listingID); r.State != StateFinished || r.Verdict == nil || *r.Verdict != enum.VerdictPass {
+		t.Fatalf("legacy pause should retain a completed check, got state=%d verdict=%v", r.State, r.Verdict)
+	}
 	if st, reason, _, _ := f2.listing(t); st != enum.ListingPaused || reason != enum.PauseFingerprint {
 		t.Fatalf("fingerprint paused listing changed: %d %s", st, reason)
 	}

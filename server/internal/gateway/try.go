@@ -30,8 +30,9 @@ import (
 const tryMaxTokens = 8
 
 type tryReq struct {
-	Key   string `json:"key"`
-	Model string `json:"model"`
+	Key             string `json:"key"`
+	Model           string `json:"model"`
+	ExpectedPriceID string `json:"expected_price_id"`
 }
 
 type tryResp struct {
@@ -100,7 +101,7 @@ func (g *Gateway) tryKey(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return g.tryRun(w, r, uid, model, limited, secret, nil)
+	return g.tryRun(w, r, uid, model, in.ExpectedPriceID, limited, secret, nil)
 }
 
 // 按 Key ID 由平台代为试调（POST /api/console/buy/keys/{id}/try {model}）。
@@ -117,7 +118,8 @@ func (g *Gateway) tryKeyByID(w http.ResponseWriter, r *http.Request) error {
 		return httpx.NotFound("未找到该 Key")
 	}
 	var in struct {
-		Model string `json:"model"`
+		Model           string `json:"model"`
+		ExpectedPriceID string `json:"expected_price_id"`
 	}
 	if err := httpx.ReadJSON(w, r, &in, 8<<10); err != nil {
 		return err
@@ -136,11 +138,11 @@ func (g *Gateway) tryKeyByID(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return g.tryRun(w, r, uid, model, limited, "", hash)
+	return g.tryRun(w, r, uid, model, in.ExpectedPriceID, limited, "", hash)
 }
 
 // tryRun 是两种试调共用的后半段：IP 白名单说明、每小时次数上限、进程内调用。secret 与 hash 二选一。
-func (g *Gateway) tryRun(w http.ResponseWriter, r *http.Request, uid int64, model string, limited bool, secret string, hash []byte) error {
+func (g *Gateway) tryRun(w http.ResponseWriter, r *http.Request, uid int64, model, expectedPrice string, limited bool, secret string, hash []byte) error {
 	ctx := r.Context()
 	// 设了 IP 白名单的 Key：试调是平台发出的，不是买家白名单里的机器，必然被白名单拦下。
 	// 不发请求、不写拒绝日志，直接说明原因。
@@ -163,7 +165,7 @@ func (g *Gateway) tryRun(w http.ResponseWriter, r *http.Request, uid int64, mode
 	if hash != nil {
 		tctx = withTrustedKeyHash(tctx, hash)
 	}
-	res := g.runTry(tctx, secret, model)
+	res := g.runTry(tctx, secret, model, expectedPrice)
 	httpx.OK(w, res)
 	return nil
 }
@@ -183,7 +185,7 @@ func trustedKeyHash(ctx context.Context) ([]byte, bool) {
 // runTry 用这把 Key 进程内调一次 /v1/chat/completions（与外部调用同一个处理函数）。
 // 调用来源是平台自己：去掉控制台请求里买家浏览器的 IP，否则会拿浏览器 IP 比白名单、
 // 记成调用 IP 信号（identity_signals kind 5）、占用这个 IP 的限速。请求 ID 等其他元数据照旧。
-func (g *Gateway) runTry(parent context.Context, secret, model string) tryResp {
+func (g *Gateway) runTry(parent context.Context, secret, model, expectedPrice string) tryResp {
 	meta := *httpx.MetaFrom(parent)
 	meta.ClientIP = ""
 	ctx, cancel := context.WithTimeout(httpx.WithMeta(parent, &meta), 60*time.Second)
@@ -199,6 +201,9 @@ func (g *Gateway) runTry(parent context.Context, secret, model string) tryResp {
 		req.Header.Set("Authorization", "Bearer "+secret)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if expectedPrice != "" {
+		req.Header.Set("X-ST-Expected-Price", expectedPrice)
+	}
 	rec := &tryRecorder{h: http.Header{}}
 	start := time.Now()
 	g.inferenceHandler(enum.CallChat).ServeHTTP(rec, req)

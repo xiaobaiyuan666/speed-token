@@ -67,9 +67,11 @@ func TestFourEyesChecksDropped(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	var left int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+	// 先限定当前测试的 schema，再读取约束定义。并行包可能正在删除自己的临时表。
+	if err := pool.QueryRow(ctx, `WITH local_checks AS MATERIALIZED (
+		SELECT c.oid FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
 		WHERE n.nspname = current_schema() AND c.contype = 'c'
-		AND pg_get_constraintdef(c.oid) ~ '\((reviewer_id|reviewed_by|approved_by|approver_id|confirm_reviewed_by|second_reviewer_id|reviewer|proposer_id) <> '`).Scan(&left); err != nil {
+	) SELECT count(*) FROM local_checks WHERE pg_get_constraintdef(oid) ~ '\((reviewer_id|reviewed_by|approved_by|approver_id|confirm_reviewed_by|second_reviewer_id|reviewer|proposer_id) <> '`).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {

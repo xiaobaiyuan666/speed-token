@@ -1,17 +1,14 @@
 /**
- * 卖家报价的归纳与区分（纯逻辑，便于 node --test）：
- * - 归纳：从可调用、纯净计费、质量正常、近 7 天样本充足的挂牌里挑出「价格最低」「最稳定」「响应最快」三家（pickSellers）；
- * - 条件筛选：官方直连、声明不留存、纯净计费、支持缓存、工具调用稳定、优选卖家、企业实名（TRAITS、hasTrait），多选取交集；
- * - 每行一句与众不同之处：在哪一项上是第一，或样本较少（distinctText）。
- * 口径：除「声明不留存」来自卖家自报的数据政策外，其余都是平台实测或平台核验的结果；卖家不能自己写特点。
- * 样本口径：买家请求近 7 天满 50 次用买家口径；不满时用平台探测（满 50 次探测），两者都不满才算样本不足。
- * 样本不足的挂牌不参加「最稳定」「响应最快」的评选（几次调用碰巧全成功不算稳定），也不隐藏，行内如实标「样本较少」。
+ * 在可调用、纯净计费、质量正常的报价中比较综合单价、成功率和首字延迟。
+ * 推荐卡优先使用近 7 天满 50 次的买家样本，探测补位时标明来源。
+ * 按量比价的实测排序只用买家样本。卖家的不留存声明单独标注。
  */
 
 /** 报价行里本文件用到的字段（QuoteRow 的子集） */
 export interface PickRow {
   short_code: string
   mine: boolean
+  self_operated?: boolean
   can_buy: boolean
   source_tag: 'official' | 'relay'
   seller_kyc_type: 'none' | 'individual' | 'enterprise'
@@ -30,13 +27,14 @@ export interface PickRow {
   probe_success_rate_7d_ppm?: number | null
   probe_ttft_p50_7d_ms?: number | null
   probe_n_7d?: number
+  probe_ttft_n_7d?: number
   /** 近 7 天工具调用正确率达到稳定线且样本够 */
   tool_stable?: boolean
 }
 
 /** 近 7 天买家请求数达到这个数才参加「最稳定」「响应最快」的评选 */
 export const PICK_MIN_SAMPLES = 50
-/** 可调用的挂牌达到这个数才显示归纳卡（一两家时直接看表就够了） */
+/** 可调用的挂牌达到这个数才显示归纳卡（一两份时直接看表就够了） */
 export const PICK_MIN_ROWS = 3
 
 export type PickKind = 'lowest' | 'stable' | 'fast'
@@ -58,8 +56,28 @@ export const enoughBuyerSamples = (q: PickRow) => q.sample_n_7d >= PICK_MIN_SAMP
 /** 参加「最稳定」「响应最快」评选的样本条件：买家请求够，或平台探测够 */
 export const enoughSamples = (q: PickRow) => enoughBuyerSamples(q) || (q.probe_n_7d ?? 0) >= PICK_MIN_SAMPLES
 /** 评选用的近 7 天成功率 / 首字延迟：买家样本够用买家口径，否则用平台探测 */
-export const pickSuccess = (q: PickRow): number | null => (enoughBuyerSamples(q) ? q.success_rate_7d_ppm : null) ?? q.probe_success_rate_7d_ppm ?? null
-export const pickTtft = (q: PickRow): number | null => (enoughBuyerSamples(q) ? q.ttft_p50_7d_ms : null) ?? q.probe_ttft_p50_7d_ms ?? null
+export function pickMetric(q: PickRow, metric: 'success' | 'ttft') {
+  const real = metric === 'success' ? q.success_rate_7d_ppm : q.ttft_p50_7d_ms
+  if (enoughBuyerSamples(q) && real != null) return { value: real, n: q.sample_n_7d, probe: false }
+  const probe = metric === 'success' ? q.probe_success_rate_7d_ppm : q.probe_ttft_p50_7d_ms
+  const n = (metric === 'ttft' ? q.probe_ttft_n_7d : q.probe_n_7d) ?? 0
+  return n >= PICK_MIN_SAMPLES && probe != null ? { value: probe, n, probe: true } : null
+}
+
+export const pickSuccess = (q: PickRow) => pickMetric(q, 'success')?.value ?? null
+export const pickTtft = (q: PickRow) => pickMetric(q, 'ttft')?.value ?? null
+
+export function pickTitle(p: SellerPick) {
+  if (p.kind === 'stable' && pickMetric(p.row, 'success')?.probe) return '探测成功率最高'
+  if (p.kind === 'fast' && pickMetric(p.row, 'ttft')?.probe) return '探测响应最快'
+  return PICK_TITLE[p.kind]
+}
+
+export function pickBasis(p: SellerPick) {
+  const m = pickMetric(p.row, p.kind === 'fast' ? 'ttft' : 'success')
+  if (!m) return '样本较少'
+  return (m.probe ? '平台探测 ' : '买家请求 ') + m.n.toLocaleString('zh-CN') + ' 次'
+}
 
 function best<T extends PickRow>(rows: T[], better: (a: T, b: T) => number): T | null {
   let top: T | null = null
@@ -67,7 +85,7 @@ function best<T extends PickRow>(rows: T[], better: (a: T, b: T) => number): T |
   return top
 }
 
-/** 三张归纳卡；可调用的挂牌不到 PICK_MIN_ROWS 家返回空数组。同一家可以同时是几项第一（如实显示） */
+/** 三张归纳卡；可调用的挂牌不到 PICK_MIN_ROWS 份返回空数组。同一家可以同时是几项第一（如实显示） */
 export function pickSellers<T extends PickRow>(items: T[]): SellerPick<T>[] {
   if (items.filter(callable).length < PICK_MIN_ROWS) return []
   const pool = items.filter(eligible)
@@ -101,9 +119,10 @@ export function aboveLowestText(ppm: number | null): string {
 
 /* ---- 条件筛选 ---- */
 
-export type TraitKey = 'official' | 'no_retention' | 'clean' | 'cache' | 'tool_stable' | 'preferred' | 'enterprise'
+export type TraitKey = 'self' | 'official' | 'no_retention' | 'clean' | 'cache' | 'tool_stable' | 'preferred' | 'enterprise'
 
 export const TRAITS: { key: TraitKey; label: string; hint: string }[] = [
+  { key: 'self', label: '平台自营', hint: '由平台经营，赠送余额仅可用于自营报价' },
   { key: 'official', label: '官方直连', hint: '接口地址是模型厂商的官方端点，请求不经过中转站' },
   { key: 'no_retention', label: '声明不留存', hint: '卖家声明不留存请求与响应内容；这一项是卖家自报，平台无法核实' },
   { key: 'clean', label: '纯净计费', hint: '平台实测没有附加提示词，或附加部分由平台扣除、不计入费用' },
@@ -115,6 +134,8 @@ export const TRAITS: { key: TraitKey; label: string; hint: string }[] = [
 
 export function hasTrait(q: PickRow, k: TraitKey): boolean {
   switch (k) {
+    case 'self':
+      return q.self_operated === true
     case 'official':
       return q.source_tag === 'official'
     case 'no_retention':
@@ -135,20 +156,54 @@ export function hasTrait(q: PickRow, k: TraitKey): boolean {
 /** 多选取交集；一个都没选时全部通过 */
 export const matchTraits = (q: PickRow, keys: readonly TraitKey[]) => keys.every((k) => hasTrait(q, k))
 
-/** 每个条件有多少家符合（筛选条上的数字；按当前模型的全部挂牌算，不随已选条件变） */
+/** 计算当前结果中可选用的报价份数，同一卖家的多份报价分别计数。 */
 export function traitCounts(items: PickRow[]): Record<TraitKey, number> {
-  const out = { official: 0, no_retention: 0, clean: 0, cache: 0, tool_stable: 0, preferred: 0, enterprise: 0 }
-  for (const q of items) for (const t of TRAITS) if (hasTrait(q, t.key)) out[t.key]++
+  const out = { self: 0, official: 0, no_retention: 0, clean: 0, cache: 0, tool_stable: 0, preferred: 0, enterprise: 0 }
+  for (const q of items) {
+    if (callable(q)) for (const t of TRAITS) if (hasTrait(q, t.key)) out[t.key]++
+  }
   return out
+}
+
+/** 没有可选报价时，列出能找回报价的最少变更。只给建议，不修改选择。 */
+export function filterAlternatives(items: PickRow[], active: readonly TraitKey[], hideDegraded: boolean) {
+  const options = new Map<string, { labels: string[]; keep: TraitKey[]; hideDegraded: boolean; count: number }>()
+  let fewest = Infinity
+  for (const q of items) {
+    if (!callable(q)) continue
+    const missing = TRAITS.filter(t => active.includes(t.key) && !hasTrait(q, t.key))
+    const labels = missing.map(t => t.label)
+    const showAll = hideDegraded && q.quality_tier !== 'normal'
+    if (showAll) labels.push('隐藏降权')
+    if (!labels.length) return []
+    if (labels.length > fewest) continue
+    if (labels.length < fewest) {
+      fewest = labels.length
+      options.clear()
+    }
+    // 全局最短的缺失集合之间不会互相包含，匹配份数可直接按集合计数。
+    const key = labels.join(',')
+    const prior = options.get(key)
+    if (prior) prior.count++
+    else options.set(key, {
+      labels, count: 1, hideDegraded: hideDegraded && !showAll,
+      keep: active.filter(k => !missing.some(t => t.key === k)),
+    })
+  }
+  return [...options.values()].sort((a, b) => b.count - a.count).slice(0, 3)
 }
 
 /* ---- 每行一句与众不同之处 ---- */
 
-const DISTINCT: Record<PickKind, string> = { lowest: '本模型价格最低', stable: '近 7 天成功率最高', fast: '近 7 天首字延迟最低' }
+const DISTINCT: Record<PickKind, string> = { lowest: '参评报价中综合单价最低', stable: '近 7 天成功率最高', fast: '近 7 天首字延迟最低' }
 
 /** 这一行在哪几项上是第一；没有第一、样本又不足时写「样本较少」；都没有返回空串 */
 export function distinctText(q: PickRow, picks: SellerPick[]): string {
-  const firsts = picks.filter((p) => p.row.short_code === q.short_code).map((p) => DISTINCT[p.kind])
+  const firsts = picks.filter((p) => p.row.short_code === q.short_code).map((p) => {
+    if (p.kind !== 'lowest' && pickMetric(p.row, p.kind === 'fast' ? 'ttft' : 'success')?.probe)
+      return p.kind === 'fast' ? '探测首字延迟最低' : '探测成功率最高'
+    return DISTINCT[p.kind]
+  })
   if (firsts.length) return firsts.join(' · ')
   return enoughSamples(q) ? '' : '近 7 天样本较少'
 }

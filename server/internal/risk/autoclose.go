@@ -174,11 +174,14 @@ func (s *Service) AutoClose(ctx context.Context) (AutoCloseResult, error) {
 // noticeDays 是告警类事件「已通知」后自动关闭的天数。
 const noticeDays = 7
 
+// 断流观察期以最近一次复查更新为准，持续有新样本时不能按首次告警时间归档。
 // notifiedAlerts 是告警类里不在条件恢复名单、也不在 NotifyKeepRules 的事件：熔断告警已过事件当天（北京时间），其余已满 7 天。
 func (s *Service) notifiedAlerts(ctx context.Context, now time.Time) ([]autoCandidate, error) {
 	keep := append(append([]string{}, riskcore.AutoAlertRules...), riskcore.NotifyKeepRules...)
 	today := automation.BeijingDayStart(now)
-	list, err := s.pendingCandidates(ctx, `action = $1 AND rule_code <> ALL($2) AND (
+	list, err := s.pendingCandidates(ctx, `action = $1 AND rule_code <> ALL($2) AND NOT `+riskcore.StreamReviewSQL+`
+  AND NOT (rule_code='stream_delivery_risk' AND (
+    coalesce(evidence->'recheck'->>'phase','')='recovered' OR (evidence ? 'recheck' AND updated_at >= $5))) AND (
 		(rule_code = $3 AND created_at < $4) OR (rule_code <> $3 AND created_at < $5))`,
 		enum.RiskAlert, keep, automation.RuleBreakerTripped, today, now.AddDate(0, 0, -noticeDays))
 	if err != nil {
@@ -326,7 +329,7 @@ func (s *Service) pendingCandidates(ctx context.Context, cond string, args ...an
 	return out, rows.Err()
 }
 
-// recoveredAlerts 找出五类只告警事件里条件已恢复的。
+// recoveredAlerts 找出经复查确认恢复、仍由系统处理的告警。
 func (s *Service) recoveredAlerts(ctx context.Context, now time.Time) ([]autoCandidate, error) {
 	// 采购单号在证据里是对外 ID（po_xxx），在 Go 里解析
 	var out []autoCandidate
@@ -336,6 +339,22 @@ func (s *Service) recoveredAlerts(ctx context.Context, now time.Time) ([]autoCan
 			c.basis[k] = v
 		}
 		out = append(out, c)
+	}
+	// 卖家与运营共用质量任务的复查证据。样本不足、仅一个小时正常或人工接管都不能自动结案。
+	streams, err := s.pendingCandidates(ctx, `rule_code=$1 AND action=$2 AND subject_type=$3
+  AND evidence->'recheck'->>'phase'='recovered' AND NOT `+riskcore.StreamReviewSQL,
+		riskcore.RuleStreamDelivery, enum.RiskAlert, enum.SubjectListing)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range streams {
+		var ev riskcore.StreamEvidence
+		if json.Unmarshal(c.evidence, &ev) != nil || ev.Recheck == nil || ev.Until.IsZero() || ev.Recheck.From.Before(ev.Until) ||
+			ev.Recheck.Until.Sub(ev.Recheck.From) != 2*time.Hour || ev.Recheck.Until.After(now) ||
+			ev.Recheck.StreamWindow.Phase(ev.Minimum, ev.Threshold) != "recovered" {
+			continue
+		}
+		add(c, "告警后连续两个小时段的流式中断均已回到阈值内", map[string]any{"recheck": ev.Recheck})
 	}
 	po, err := s.pendingCandidates(ctx, `rule_code IN ($1, $2)`, ruleLowBalance, ruleOvershoot)
 	if err != nil {
@@ -486,6 +505,16 @@ func (s *Service) closeOne(ctx context.Context, c autoCandidate, rule automation
 		}
 		if st != enum.RiskPending || repeat != nil {
 			return nil
+		}
+		// 运营接管或并发复查后，旧的通知归档任务不能再自动关闭它。
+		if c.rule == riskcore.RuleStreamDelivery {
+			var same bool
+			if err := tx.QueryRow(ctx, `SELECT evidence=$2::jsonb AND NOT `+riskcore.StreamReviewSQL+` FROM risk_events WHERE id=$1`, c.id, c.evidence).Scan(&same); err != nil {
+				return err
+			}
+			if !same {
+				return nil
+			}
 		}
 		oid := ids.Format(ids.RiskEvent, c.id)
 		act := automation.Action{Rule: rule, ObjectType: "risk_event", ObjectID: oid, RepeatKey: c.rule + ":" + subjectRef(c.subjectType, c.subject),

@@ -12,7 +12,7 @@ import type { TableSortable } from '@arco-design/web-vue'
  * 「24h 可用性」色条、「数据政策」列（未声明显示「未声明」）。列多了以后表格在卡片内横向滚动，卖家列固定在左侧。
  * 卖家列显示「卖家名 · 分组名」；同一卖家（seller_fold_key）的行放在一起，超过 1 行时默认只显示当前排序下最靠前的一行
  * （默认排序即最低价），点「展开同一卖家的其他挂牌」看全部；当前选中的挂牌不会被收起。
- * 卖家列显示卖家等级标（点击进该挂牌的可信报告 /trust/{短码}），短码下方「可信报告」链接。
+ * 卖家列显示卖家等级标（点击进该挂牌的可信报告 /trust/{短码}），点击「履约与价格」核对样本和现价。
  * （卖家变多后的区分）：表格上方「平台实测归纳」三张卡（SellerPicks.vue）；工具栏改为「按在意的条件筛选」
  * （官方直连、声明不留存、纯净计费、支持缓存、优选卖家、企业实名，多选取交集，只影响展示；取代原来的来源单选、只看纯净计费、卖家等级下拉）；
  * 卖家列多一行与众不同之处（在哪一项上第一，或近 7 天样本较少）；操作列按钮叫「选用」（原「指定此挂牌」）。口径见 picks.ts。
@@ -22,7 +22,6 @@ import { IconUser, IconUserGroup } from '@arco-design/web-vue/es/icon'
 import SourceTag from '@/components/SourceTag.vue'
 import UnitPrice from '@/components/UnitPrice.vue'
 import CopyText from '@/components/CopyText.vue'
-import EmptyState from '@/components/EmptyState.vue'
 import { supplierLine, type QuoteRow } from '@/api/market'
 import { formatLatency, formatNumber, formatTokens } from '@/utils/format'
 import { isEmbedLike } from '@/utils/model-kind'
@@ -30,6 +29,8 @@ import { OVERHEAD_UNSTABLE_HELP, cacheHitText, formatPerRequest, overheadSpan, p
 import { DEGRADE_PPM, TPS_HELP, ppmPercent, tpsText } from '../Hall/shared'
 import { DISCOUNT_HELP, discountText, rowDiscount } from '@/utils/discount'
 import VerifyBadge from './VerifyBadge.vue'
+import QuoteEstimator from './QuoteEstimator.vue'
+import type { Workload } from './quoteEstimate'
 import UptimeBar from '@/components/UptimeBar.vue'
 import ProbeMark from '@/components/ProbeMark.vue'
 import { shownQuality } from '@/utils/quality'
@@ -37,8 +38,9 @@ import DataPolicyBrief from '@/components/DataPolicyBrief.vue'
 import GradeTag from '@/components/GradeTag.vue'
 import CapBadges from '@/components/CapBadges.vue'
 import { ttftPromiseText } from '@/utils/caps'
+import OfferDrawer from './OfferDrawer.vue'
 import SellerPicks from './SellerPicks.vue'
-import { TRAITS, distinctText, enoughBuyerSamples, matchTraits, pickSellers, traitCounts, type TraitKey } from './picks'
+import { TRAITS, filterAlternatives, distinctText, enoughBuyerSamples, matchTraits, pickSellers, traitCounts, type TraitKey } from './picks'
 import { SELLER_GROUP_TITLE, foldBySeller, foldToggleText, sellerGroupLabel, toggleFold, type FoldMeta } from '@/utils/seller-group'
 
 // kind：模型类型；向量 / 重排模型的输出价列显示「—（不计费）」，不显示 0.00
@@ -49,20 +51,32 @@ const props = defineProps<{
   selected?: string | null
   relayHint: string
   kind?: string | null
+  maxOutput?: number | null
   refBasis?: string | null
 }>()
 const embed = computed(() => isEmbedLike(props.kind))
-const emit = defineEmits<{ buy: [shortCode: string]; sell: [] }>()
+const emit = defineEmits<{ refresh: []; buy: [shortCode: string]; sell: [usage?: Workload]; trial: [usage: Workload | null] }>()
 
+const inspected = ref<QuoteRow | null>(null)
 const hideDegraded = ref(false)
+const filtersOpen = ref(false)
 /** 条件筛选：选中的条件取交集 */
 const traits = ref<TraitKey[]>([])
 function toggleTrait(k: TraitKey) {
   traits.value = traits.value.includes(k) ? traits.value.filter((x) => x !== k) : [...traits.value, k]
 }
-const counts = computed(() => traitCounts(props.items))
-/** 平台实测归纳的三家（不随筛选变：筛选只影响下面的表） */
-const picks = computed(() => pickSellers(props.items))
+const filtering = computed(() => !!traits.value.length || hideDegraded.value)
+const counts = computed(() => traitCounts(rows.value))
+const choices = computed(() => filtering.value ? filterAlternatives(props.items, traits.value, hideDegraded.value) : [])
+function showSelf() {
+  filtersOpen.value = true
+  if (!traits.value.includes('self')) traits.value.push('self')
+}
+defineExpose({ showSelf })
+/** 推荐、估价和表格使用同一批筛选结果。 */
+const picks = computed(() => pickSellers(rows.value))
+const filteredOut = computed(() => props.selected && props.items.some((q) => q.short_code === props.selected)
+  && !rows.value.some((q) => q.short_code === props.selected))
 /**
  * 默认只显示比价最需要的几列：卖家、输入/输出价、较官方价、成功率、出字速度、操作。
  * 其余（短码、缓存价、附加提示词、状态、吞吐、可用性、数据政策、验真）点「显示全部指标」再看，选择记在本浏览器。
@@ -217,23 +231,45 @@ function rowClass(record: QuoteRow) {
 
 <template>
   <div class="qt">
-    <SellerPicks :picks="picks" :selected="selected" :embed="embed" @buy="(c) => emit('buy', c)" />
-    <!-- 只有一个挂牌时不出条件筛选和「隐藏降权」（没有可筛的） -->
-    <div v-if="items.length > 1" class="qt__bar">
-      <span class="qt__label">按在意的条件筛选：</span>
+    <div class="qt__bar">
+      <QuoteEstimator :quotes="rows" :max-output="maxOutput" :embed="embed" :selected="selected" :loading="loading"
+        @refresh="emit('refresh')" @buy="emit('buy', $event)" @sell="emit('sell', $event)" @trial="emit('trial', $event)" />
+      <a-button v-if="items.length > 1 || filtering" size="small" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+        {{ filtersOpen ? '收起筛选' : '筛选报价' }}{{ filtering ? ' (' + (traits.length + Number(hideDegraded)) + ')' : '' }}
+      </a-button>
+      <a-link v-if="filtering" @click="traits = []; hideDegraded = false">清除筛选</a-link>
+      <span class="qt__hint">{{ sort ? '按所选列排序' : '按综合单价升序' }} · ¥ / 百万 Token</span>
+    </div>
+    <div v-if="(items.length > 1 || filtering) && filtersOpen" class="qt__bar">
+      <span class="qt__label">可选报价</span>
       <a-tooltip v-for="t in TRAITS" :key="t.key" :content="t.hint" mini>
         <button type="button" class="qt__chip" :class="{ on: traits.includes(t.key) }" :aria-pressed="traits.includes(t.key)" @click="toggleTrait(t.key)">
           {{ t.label }}<span class="qt__chip-n st-num">{{ counts[t.key] }}</span>
         </button>
       </a-tooltip>
+      <a-checkbox v-model="hideDegraded">隐藏降权</a-checkbox>
     </div>
-    <div class="qt__bar">
-      <a-checkbox v-if="items.length > 1" v-model="hideDegraded">隐藏降权</a-checkbox>
+    <div v-else-if="filtering" class="qt__bar">
+      <button v-for="t in TRAITS.filter(t => traits.includes(t.key))" :key="t.key" type="button"
+        class="qt__chip on" :aria-label="'取消' + t.label" @click="toggleTrait(t.key)">{{ t.label }} ×</button>
+      <button v-if="hideDegraded" type="button" class="qt__chip on" @click="hideDegraded = false">隐藏降权 ×</button>
+    </div>
+    <p v-if="filteredOut" class="qt__hint">
+      当前筛选不包含已选报价 {{ selected }}，原选择仍保留。
+    </p>
+    <div v-if="!loading && choices.length" class="qt__recover" role="status">
+      <span>当前条件下没有可选报价</span>
+      <button v-for="choice in choices" :key="choice.labels.join(',')" type="button"
+        @click="traits = choice.keep; hideDegraded = choice.hideDegraded">
+        取消「{{ choice.labels.join('」「') }}」可选 {{ choice.count }} 份
+      </button>
+    </div>
+    <p v-else-if="!loading && !tableRows.length" class="qt__hint">当前没有可选报价。</p>
+    <SellerPicks :picks="picks" :filtered="filtering" :selected="selected" :embed="embed" @inspect="inspected = $event" @buy="(c) => emit('buy', c)" />
+    <div v-if="tableRows.length" class="qt__columns">
       <a-checkbox :model-value="moreCols" @change="setMore">显示全部指标</a-checkbox>
-      <span class="qt__hint">价格从低到高（综合单价）· ¥ / 百万 token</span>
     </div>
-
-    <a-table
+    <a-table v-if="tableRows.length || loading"
       :data="tableRows"
       row-key="short_code"
       :loading="loading"
@@ -244,17 +280,6 @@ function rowClass(record: QuoteRow) {
       size="medium"
       @sorter-change="onSorter"
     >
-      <template #empty>
-        <EmptyState
-          v-if="items.length === 0"
-          compact
-          title="该模型暂无在售挂牌"
-          description="已暂停的挂牌（含模型一致性复核中）不出现在报价表里。"
-        >
-          <a-button size="small" type="primary" @click="emit('sell')">我要卖</a-button>
-        </EmptyState>
-        <EmptyState v-else compact title="没有符合条件的挂牌" description="没有同时满足所选条件的挂牌，请减少一个条件" />
-      </template>
       <template #columns>
         <a-table-column :title="hasGroups ? SELLER_GROUP_TITLE : '卖家'" :width="hasGroups ? 168 : 136" fixed="left">
           <template #cell="{ record }">
@@ -264,7 +289,9 @@ function rowClass(record: QuoteRow) {
                   <IconUserGroup v-if="record.seller_kyc_type === 'enterprise'" class="qt__kyc" />
                   <IconUser v-else class="qt__kyc" />
                 </a-tooltip>
-                <span class="qt__name" :title="sellerGroupLabel(record as QuoteRow)">{{ sellerGroupLabel(record as QuoteRow) }}</span>
+                <router-link v-if="record.seller_ref" class="qt__name" :to="{ name: 'seller-storefront', params: { sellerRef: record.seller_ref } }"
+                  :title="'查看卖家店铺 · ' + sellerGroupLabel(record as QuoteRow)">{{ sellerGroupLabel(record as QuoteRow) }}</router-link>
+                <span v-else class="qt__name" :title="sellerGroupLabel(record as QuoteRow)">{{ sellerGroupLabel(record as QuoteRow) }}</span>
               </div>
               <a v-if="foldText(record as QuoteRow)" class="qt__fold" role="button" @click.stop="onToggleFold(record as QuoteRow)">
                 {{ foldText(record as QuoteRow) }}
@@ -285,7 +312,7 @@ function rowClass(record: QuoteRow) {
               <!-- 近 7 天调用次数（样本够才写，没量时不写 0） -->
               <div v-if="enoughBuyerSamples(record as QuoteRow)" class="qt__distinct">近 7 天 {{ formatNumber(record.sample_n_7d) }} 次调用</div>
               <div v-if="record.self_operated && record.supplier" class="qt__supplier" :title="supplierLine(record.supplier)">{{ supplierLine(record.supplier) }}</div>
-              <router-link v-if="!moreCols" :to="reportTo(record as QuoteRow)" class="qt__report">可信报告</router-link>
+              <button type="button" class="qt__report" @click.stop="inspected = record as QuoteRow">履约与价格 ›</button>
             </div>
           </template>
         </a-table-column>
@@ -470,11 +497,13 @@ function rowClass(record: QuoteRow) {
               :type="record.short_code === selected ? 'primary' : 'outline'"
               :disabled="!record.can_buy"
               @click="emit('buy', record.short_code)"
-            >选用</a-button>
+            >{{ record.short_code === selected ? '已选' : '选用' }}</a-button>
           </template>
         </a-table-column>
       </template>
     </a-table>
+    <OfferDrawer :target="inspected" :quotes="rows" :kind="kind" :loading="loading"
+      @buy="emit('buy', $event)" @refresh="emit('refresh')" @close="inspected = null" />
     <div v-if="clipped" class="qt__more">
       <a-link :hoverable="false" @click="showAll = true">查看全部 {{ allRows.length }} 个挂牌</a-link>
       <span class="qt__hint qt__hint--inline">当前按{{ sort ? '所选列' : '综合单价' }}排序，显示前 {{ ROWS_DEFAULT }} 个</span>
@@ -483,6 +512,10 @@ function rowClass(record: QuoteRow) {
 </template>
 
 <style scoped>
+.qt__columns { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.qt__recover { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px; font-size: 13px; border-radius: 6px; background: var(--st-bg-page); color: var(--st-text-2); }
+.qt__recover button { padding: 0; background: none; border: 0; cursor: pointer; color: var(--st-primary-fill); font: inherit; text-align: left; }
+.qt__recover button:hover { text-decoration: underline; }
 .qt__bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
 .qt__label { font-size: 13px; color: var(--st-text-3); }
 .qt__hint { margin-left: auto; font-size: 12px; color: var(--st-text-3); }
@@ -490,6 +523,8 @@ function rowClass(record: QuoteRow) {
 .qt__seller-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .qt__kyc { color: var(--st-text-3); flex: none; }
 .qt__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.qt__name { color: var(--st-primary-fill); }
+a.qt__name:hover { text-decoration: underline; }
 .qt__tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .qt__gift { font-size: 11px; color: var(--st-success); }
 .qt__gift.is-warn { color: var(--st-warning, #d25f00); cursor: help; }
@@ -509,7 +544,8 @@ function rowClass(record: QuoteRow) {
 .qt__clean { color: var(--st-success); }
 .qt__save { font-size: 12px; color: var(--st-success); white-space: nowrap; }
 .qt__none { color: var(--st-text-4); }
-.qt__report { font-size: 11px; color: var(--st-primary-fill); }
+.qt__report { padding: 3px 0; font-size: 12px; color: var(--st-primary-fill); text-align: left; background: transparent; border: 0; cursor: pointer; }
+.qt__report:hover { text-decoration: underline; }
 .qt__chip {
   display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; cursor: pointer;
   font-size: 12px; color: var(--st-text-2); background: transparent; border: 1px solid var(--st-table-line);

@@ -54,7 +54,8 @@ type Listing struct {
 	Weight        int
 	Tier          int16
 	SelfOperated  bool
-	Blocked       bool // 网关拦截名单（scope = listing）生效中
+	Blocked       bool  // 拦截名单生效中，或本次请求没有生效报价
+	PriceID       int64 // 仅在本次请求的报价副本中填充
 	PriceIn       int64
 	PriceOut      int64
 	PriceCR       int64
@@ -218,7 +219,6 @@ func (s *snapStore) build(ctx context.Context) (*snapshot, error) {
 		SELECT l.id, l.short_code, l.model_code, l.seller_id, COALESCE(a.seller_id, l.seller_id), `+apikey.RouteSellerSQL+`, l.protocol, l.source_tag, l.weight, l.route_tier,
 		       COALESCE(sp.is_self_operated, false),
 		       EXISTS (SELECT 1 FROM gateway_blocklist b WHERE b.scope = $3 AND b.scope_id = l.id AND b.lifted_at IS NULL),
-		       COALESCE(p.price_in, 0), COALESCE(p.price_out, 0), COALESCE(p.price_cache_read, 0), COALESCE(p.price_cache_write, 0),
 		       l.overhead_bearer, COALESCE(l.overhead_in_tokens, 0),
 		       COALESCE(l.overhead_min_tokens, l.overhead_in_tokens, 0),
 		       (l.protocol = $4 AND (COALESCE(a.responses_native, false) OR l.cap_responses = 2 OR EXISTS (SELECT 1 FROM official_endpoints oe
@@ -231,7 +231,6 @@ func (s *snapStore) build(ctx context.Context) (*snapshot, error) {
 		       COALESCE(lm7.tool_calls_n, 0), COALESCE(lm7.tool_calls_bad, 0)
 		FROM listings l
 		LEFT JOIN seller_profiles sp ON sp.user_id = l.seller_id
-		LEFT JOIN listing_prices p ON p.id = l.current_price_id
 		LEFT JOIN assets a ON a.id = l.asset_id
 		LEFT JOIN listing_metrics lm ON lm.listing_id = l.id AND lm.time_window = $6
 		LEFT JOIN listing_metrics lm7 ON lm7.listing_id = l.id AND lm7.time_window = $7
@@ -248,7 +247,7 @@ func (s *snapStore) build(ctx context.Context) (*snapshot, error) {
 		var dpCur, dpPending, poTerms []byte
 		var dpPassed bool
 		if err := rows.Scan(&l.ID, &l.ShortCode, &l.ModelCode, &l.SellerID, &l.OwnerID, &l.RouteSellerID, &l.Protocol, &l.SourceTag, &l.Weight, &l.Tier,
-			&l.SelfOperated, &l.Blocked, &l.PriceIn, &l.PriceOut, &l.PriceCR, &l.PriceCW, &l.OverheadBearer, &l.OverheadIn, &l.OverheadMin, &l.ResponsesNative,
+			&l.SelfOperated, &l.Blocked, &l.OverheadBearer, &l.OverheadIn, &l.OverheadMin, &l.ResponsesNative,
 			&l.CapTools, &l.CapVision, &l.CapJSON, &dpCur, &dpPending, &dpPassed, &poTerms, &l.TTFTp50, &l.TPSMilli,
 			&l.DeclaredCtx, &l.DeclaredMaxOut, &l.SuccessPPM, &l.ToolN, &l.ToolBad); err != nil {
 			return nil, err

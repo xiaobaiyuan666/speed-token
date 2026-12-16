@@ -1,35 +1,75 @@
-/**
- * 模型详情页「供应方式」（纯逻辑）：自动选择 / 按偏好选择 / 指定卖家三选一，由两样东西推出——
- * 当前页选没选定挂牌（请求级，写成「模型名@短码」），和账号级的路由排序（智能均衡 = 自动；低价优先、稳定优先等 = 按偏好）。
- */
-export type SupplyMode = 'auto' | 'pref' | 'pin'
+/** 请求级选择。待选状态不能生成模型名，也不能发起调用。 */
+export const SORT_SUFFIXES = [
+  { suffix: ':cheap', label: '低价优先' },
+  { suffix: ':fast', label: '首字延迟优先' },
+  { suffix: ':stable', label: '成功率优先' },
+] as const
+export type Priority = '' | (typeof SORT_SUFFIXES)[number]['suffix']
+export type SupplyChoice =
+  | { kind: 'platform'; priority: Priority }
+  | { kind: 'pick' }
+  | { kind: 'pin'; listing: string }
 
-/** sort：账号级路由排序（null / 缺省 = 智能均衡）；游客没有账号偏好，传 null */
-export function supplyMode(pinned: string | null | undefined, sort: string | null | undefined): SupplyMode {
-  if (pinned) return 'pin'
-  return sort && sort !== 'balanced' ? 'pref' : 'auto'
+export function platform(priority?: unknown): SupplyChoice {
+  return { kind: 'platform', priority: SORT_SUFFIXES.find((v) => v.suffix === priority)?.suffix ?? '' }
 }
 
-/** 请求级路由后缀：加在模型名后面，只对这一次请求生效；与「模型@短码」不能同时用 */
-export const SORT_SUFFIXES: { suffix: string; label: string }[] = [
-  { suffix: ':cheap', label: '本次低价优先' },
-  { suffix: ':fast', label: '本次首字延迟优先' },
-  { suffix: ':stable', label: '本次成功率优先' },
-]
+export function supplyChoice(q: { listing?: unknown; priority?: unknown; pick?: unknown }): SupplyChoice {
+  if (q.listing !== undefined) {
+    return typeof q.listing === 'string' && /^[a-z0-9]{6}$/.test(q.listing)
+      ? { kind: 'pin', listing: q.listing }
+      : { kind: 'pick' }
+  }
+  return q.pick === '1' ? { kind: 'pick' } : platform(q.priority)
+}
 
-/** 调用时填写的模型名 */
-export const supplyModelName = (modelCode: string, pinned: string | null | undefined) => (pinned ? `${modelCode}@${pinned}` : modelCode)
+export function supplyQuery(choice: SupplyChoice) {
+  return {
+    listing: choice.kind === 'pin' ? choice.listing : undefined,
+    pick: choice.kind === 'pick' ? '1' : undefined,
+    priority: choice.kind === 'platform' ? choice.priority || undefined : undefined,
+  }
+}
 
-/** 各方式下怎么选、怎么计费、失败了怎样的一句话；n = 可调用的挂牌数 */
-/** 只有一个可用挂牌、又没有指定时，三种方式没有区别：页面不出三张方式卡，只留一句说明 */
-export const supplySingle = (n: number, pinned: string | null | undefined) => n <= 1 && !pinned
+export function supplyModelName(model: string, choice: SupplyChoice): string {
+  if (choice.kind === 'pick') return ''
+  return choice.kind === 'pin' ? `${model}@${choice.listing}` : model + choice.priority
+}
 
-export function supplyNote(mode: SupplyMode, n: number, sortText = ''): string {
-  if (mode === 'pin') return '只使用选定的这一个挂牌，按它的挂牌价计费。它不可用时默认直接报错，可在右侧「高级」里改为改走智能路由一次。'
-  // 只有一个可用挂牌时不写「综合选择、失败自动切换」（没有第二个可切换），如实写现状和以后会怎样
-  if (n === 1) return '当前只有 1 个可用挂牌，调用时直接使用它，按它的挂牌价计费。更多挂牌上架后，平台会在其中自动选择，并在失败时切换。'
-  if (n <= 0) return '当前没有可调用的挂牌。'
-  const from = `在 ${n} 个可用挂牌中`
-  if (mode === 'pref') return `平台${from}按「${sortText || '你的偏好'}」选择，失败自动切换，按实际命中的挂牌计费。偏好保存在账号上，对全部模型生效。`
-  return `平台${from}按价格、成功率与延迟综合选择，失败自动切换，按实际命中的挂牌计费。`
+export function quoteIssue(choice: SupplyChoice, quotes: readonly { short_code: string; mine: boolean; can_buy: boolean }[]): string {
+  if (choice.kind !== 'pin') {
+    if (!quotes.length) return '这个模型暂无在售报价。'
+    if (quotes.every(q => q.mine)) return '在售报价均为自己发布，请到卖家中心自测。'
+    if (!quotes.some(q => q.can_buy && !q.mine)) return '当前没有可选报价。'
+    return choice.kind === 'pick' ? '请在报价表中选用一条报价。' : ''
+  }
+  const q = quotes.find((row) => row.short_code === choice.listing)
+  if (q?.mine) return '不能调用自己的报价。请在卖家中心自测，或另选报价。'
+  if (!q?.can_buy) return `报价 ${choice.listing} 当前不可用，请重新选择。`
+  return ''
+}
+
+/** 只替换示例中的 model 字段，避免模型名恰好出现在网址、Key 或其它代码里。 */
+export function withPriority(example: string, model: string, priority: Priority): string {
+  if (!priority) return example
+  return example.replace(/("model"\s*:\s*|\bmodel\s*[:=]\s*|--model\s+)(["']?)([^"'\s,}]+)\2/g,
+    (match, key, quote, value) => value === model ? key + quote + value + priority + quote : match)
+}
+
+/** 把手工输入或试用结果中的模型名还原为独立的模型和选择。 */
+export function parseSupplyModel(param: string) {
+  const value = param.trim()
+  const split = value.lastIndexOf('@')
+  if (split > 0 && /^[a-z0-9]{6}$/.test(value.slice(split + 1))) {
+    return { model: value.slice(0, split), choice: supplyChoice({ listing: value.slice(split + 1) }) }
+  }
+  const priority = SORT_SUFFIXES.find((s) => value.endsWith(s.suffix))?.suffix
+  return { model: priority ? value.slice(0, -priority.length) : value, choice: platform(priority) }
+}
+
+/** 按这次的模型和选择返回接入页。自动选择不会因为本次命中某个卖家而变成指定。 */
+export function trialAccess(param: string, actualListing?: string) {
+  const { model, choice } = parseSupplyModel(param)
+  const selection = actualListing ? supplyChoice({ listing: actualListing }) : choice
+  return { name: 'model-detail', params: { modelCode: model }, query: { ...supplyQuery(selection), buy: '1' } }
 }

@@ -35,8 +35,36 @@ export interface VerifySummary {
 /** normal 正常 / degraded 降权 / fallback 兜底 */
 export type QualityTier = 'normal' | 'degraded' | 'fallback'
 
+export type QualityIssue = 'failure' | 'throttle' | 'latency' | 'interrupted'
+
+export interface QualityPeriod {
+  requests: number
+  failed: number
+  limited: number
+  interrupted: number
+  streams?: number
+  disconnected?: number
+  success_rate_ppm: number | null
+  ttft_ms: number | null
+}
+
+/** 连续两段完整的 60 分钟，共用两段之前的 24 小时基准。只用于卖家排查。 */
+export interface RecentQuality {
+  until: ISOTime
+  current: QualityPeriod
+  previous: QualityPeriod
+  baseline: QualityPeriod
+  issues: QualityIssue[]
+  previous_issues: QualityIssue[]
+  ongoing?: { issue: QualityIssue; trend: 'worse' | 'easing' | 'steady' }[]
+  status: 'attention' | 'watch' | 'improved' | 'quiet'
+}
+
 export interface QualityItem {
+  stream_warning?: import('@/components/streamReview').StreamWarning
   listing_id: ID
+  /** 仅自有且可管理的资产提供跳转 */
+  asset_id?: ID
   short_code: string
   model_code: string
   asset_name: string
@@ -50,6 +78,7 @@ export interface QualityItem {
   route_tier: 'normal' | 'fallback'
   weight: number
   metrics: WindowMetrics[]
+  recent?: RecentQuality
   /** 同模型在售挂牌近 24 小时中位数（样本不足的挂牌不参与） */
   model_median_24h: { success_rate_ppm: number | null; ttft_p50_ms: number | null; listings: number }
   /** 近 24 小时失败请求按状态码分布 */
@@ -78,6 +107,8 @@ export interface QualityResp {
   items: QualityItem[]
 }
 
+export type SellDeliveryOutcome = 'all' | 'delivered' | 'limited' | 'service_errors' | 'stream_errors' | 'disconnected' | 'other'
+
 export interface SellLogQuery extends PageQuery {
   listing_id?: ID
   model?: string
@@ -85,6 +116,8 @@ export interface SellLogQuery extends PageQuery {
   from?: string
   to?: string
   status?: 'success' | 'failed'
+  /** 交付明细按最终调用去重，使用挂牌与报告的精确起止时间，不叠加计费状态。 */
+  delivery_outcome?: SellDeliveryOutcome
   billing_state?: SellBillingState
 }
 
@@ -109,6 +142,8 @@ export interface SellLog {
   duration_ms: number | null
   ttft_ms: number | null
   status_code: number | null
+  delivery_issue?: 'disconnected' | 'interrupted' | 'error'
+  delivery_outcome?: Exclude<SellDeliveryOutcome, 'all'>
   billing_state: SellBillingState | ''
   meter: {
     usage_source: string

@@ -17,12 +17,15 @@ import {
   createPayoutAccount,
   disablePayoutAccount,
   listPayoutAccounts,
+  listPayoutHistory,
   getExpectedHolder,
   updatePayoutAccount,
   type ExpectedHolder,
   type PayoutAccount,
 } from '@/api/console/payout'
 import EmptyState from '@/components/EmptyState.vue'
+import PayoutEvidence from '@/components/PayoutEvidence.vue'
+import { payoutSummary } from '@/utils/payout-evidence'
 import SensitiveConsentModal from '@/components/SensitiveConsentModal.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { formatTime } from '@/utils/format'
@@ -146,8 +149,7 @@ async function doSave(): Promise<boolean> {
   }
   try {
     const saved = editing.value ? await updatePayoutAccount(editing.value.id, body, { silent: true }) : await createPayoutAccount(body, { silent: true })
-    // 户名与实名主体一致的由系统核验通过；渠道不一致等例外留待财务核验
-    Message.success(saved.status === 'verified' ? '已保存并通过核验，变更冷却期结束后可用于结算' : '已保存并提交核验，财务核验通过后可用于结算')
+    Message.success(saved.status === 'verified' ? '已保存，' + payoutSummary(saved) + '。请留意变更冷却期。' : '已保存，等待财务核验')
     load()
     return true
   } catch (e) {
@@ -217,10 +219,10 @@ const kindText = (k: string) => (k === 'corporate' ? '对公账户' : '个人银
       <EmptyState v-else-if="!loading && !kycOk" title="完成实名认证后才能添加收款账户" description="企业绑定同名对公账户，个人绑定本人同名银行卡">
         <a-button type="primary" @click="emit('goTab', 'kyc')">去实名</a-button>
       </EmptyState>
-      <EmptyState v-else-if="!loading && !rows.length" title="还没有收款账户" description="添加后由平台核验，核验通过即可用于结算申请">
+      <EmptyState v-else-if="!loading && !rows.length" title="还没有收款账户" description="核验通过且冷却期结束后可用于申请结算">
         <a-button type="primary" :disabled="frozen" @click="openAdd">添加账户</a-button>
       </EmptyState>
-      <a-table v-else-if="rows.length" :data="rows" row-key="id" :pagination="false" :bordered="false">
+      <a-table v-else-if="rows.length" :data="rows" row-key="id" :scroll="{ x: 1050 }" :pagination="false" :bordered="false">
         <template #columns>
           <a-table-column title="户名" data-index="holder_name" />
           <a-table-column title="开户行" data-index="bank_name" />
@@ -230,9 +232,10 @@ const kindText = (k: string) => (k === 'corporate' ? '对公账户' : '个人银
           <a-table-column title="类型">
             <template #cell="{ record }">{{ kindText(record.account_kind) }}</template>
           </a-table-column>
-          <a-table-column title="验证状态">
+          <a-table-column title="验证状态" :width="180">
             <template #cell="{ record }">
               <StatusTag kind="payoutAccount" :value="record.status" />
+              <PayoutEvidence :account="record" :history="listPayoutHistory" />
               <div v-if="record.verify_note && String(record.status).toLowerCase() === 'failed'" class="pt__fail">{{ record.verify_note }}</div>
             </template>
           </a-table-column>
@@ -252,8 +255,7 @@ const kindText = (k: string) => (k === 'corporate' ? '对公账户' : '个人银
             <template #cell="{ record }">
               <span v-if="frozen && String(record.status).toLowerCase() !== 'disabled'" class="pt__muted">冻结时只读</span>
               <a-space v-else-if="String(record.status).toLowerCase() !== 'disabled'" :size="4">
-                <span v-if="String(record.status).toLowerCase() === 'pending'" class="pt__muted">已提交核验</span>
-                <a-button v-if="String(record.status).toLowerCase() === 'failed'" type="text" size="small" @click="openEdit(record)">修改重提</a-button>
+                <a-button v-if="['pending', 'failed'].includes(String(record.status).toLowerCase())" type="text" size="small" @click="openEdit(record)">修改重提</a-button>
                 <a-button
                   v-if="!record.is_default && String(record.status).toLowerCase() === 'verified'"
                   type="text"
@@ -291,7 +293,7 @@ const kindText = (k: string) => (k === 'corporate' ? '对公账户' : '个人银
       <a-form-item field="confirm" label="确认账号">
         <a-input v-model="form.confirm" class="st-num" :max-length="40" placeholder="再次输入账号" @paste.prevent />
       </a-form-item>
-      <p class="pt__muted">保存即提交核验：户名与实名主体一致的由系统核验通过，其余由平台财务核验；{{ isEnt ? '对公账户也可能通过小额打款核验。' : '' }}保存后账号脱敏显示。</p>
+      <p class="pt__muted">保存后仅显示账号尾号。{{ editing ? '修改会重新核验，冷却期重新计算。' : '提交后可在「核验记录」查看依据和进度。' }}</p>
     </a-form>
   </a-modal>
   <SensitiveConsentModal v-model:visible="consentVisible" scene="payout" @agreed="onConsented" />

@@ -165,3 +165,21 @@ func TestSuspectBatchDismiss(t *testing.T) {
 		t.Fatalf("short note %d", code)
 	}
 }
+
+func TestStreamReviewQueues(t *testing.T) {
+	k := settletest.New(t)
+	r := New(k.S, nil)
+	now := k.Clk.Now()
+	watch := evt(k, riskcore.RuleStreamDelivery, int64(enum.SubjectListing), 11, enum.RiskAlert, now, `{"recheck":{"phase":"insufficient"}}`)
+	manual := evt(k, riskcore.RuleStreamDelivery, int64(enum.SubjectListing), 12, enum.RiskAlert, now, `{"recheck":{"phase":"persistent","escalated_at":"2026-12-16T04:00:00Z"}}`)
+	for q, want := range map[string]int64{"view=review": manual, "human=true": manual, "view=alert": watch} {
+		rows := listEventsAs(t, r, q)
+		if len(rows) != 1 || rows[0].ID != ids.Format(ids.RiskEvent, want) {
+			t.Fatalf("%s: %+v", q, rows)
+		}
+	}
+	k.Exec(`UPDATE risk_events SET status=$2 WHERE id=$1`, manual, enum.RiskConfirmed)
+	if rows := listEventsAs(t, r, "view=review"); len(rows) != 0 {
+		t.Fatal("reviewed event still pending")
+	}
+}

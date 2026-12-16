@@ -47,6 +47,19 @@ export interface FoldableRow {
   seller_fold_key?: string
 }
 
+export function supplyText(row: { listing_count: number; seller_count?: number }) {
+  const sellers = row.seller_count == null ? '' : row.seller_count + ' 家 · '
+  return sellers + row.listing_count + ' 份报价'
+}
+
+/** 旧报价缓存可能没有分组键，无法确定卖家数量时只报份数。 */
+export function quoteSupplyText(items: readonly FoldableRow[]) {
+  const sellers = items.length && items.every(q => q.seller_fold_key)
+    ? new Set(items.map(q => q.seller_fold_key)).size
+    : undefined
+  return supplyText({ listing_count: items.length, seller_count: sellers })
+}
+
 export interface FoldMeta {
   /** 折叠键（旧缓存没有 seller_fold_key 时按短码各自成组） */
   key: string

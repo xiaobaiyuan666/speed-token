@@ -403,7 +403,7 @@ onMounted(async () => {
       </div>
       <p v-if="isNew && !hadTrial && trialSetting > 0 && anySelfOperated" class="qs__muted">充值 {{ formatMoney(rechargeMin, 0) }} 起即可开始调用。</p>
       <p v-if="!engineReady" class="qs__wait">调用服务开通中，预计 1 分钟内可用。</p>
-      <KeyTryButton v-if="!embedKind && !blocked && (secret || key)" primary :secret="secret ?? undefined" :key-id="key?.id" :model="model" :listing-count="selected?.listing_count" @success="tried = true" />
+      <KeyTryButton v-if="!embedKind && !blocked && (secret || key)" primary :secret="secret ?? undefined" :key-id="key?.id" :model="model" @success="tried = true" />
       <div v-else class="qs__try-off">
         <a-button size="small" disabled>测试调用</a-button>
         <span class="qs__muted">{{ embedKind ? '向量 / 重排模型不支持在线测试，请使用下方调用示例' : blocked }}</span>

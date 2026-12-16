@@ -88,13 +88,14 @@ test('路由：新页面登记，旧地址保留为重定向', () => {
 })
 
 /* ---------------- 菜单与功能模块 ---------------- */
-test('菜单：系统组有后台账号与审计、运行状态；用户与卖家三项（含托管账号）；模型与运营含公告与协议', () => {
+test('菜单：系统组有后台账号与审计、运行状态；自营托管及采购独立；运营含公告与协议', () => {
   const g = (name: string) => ADMIN_MENU.find((x) => x.group === name)!.items.map((i) => i.path)
   assert.deepEqual(g('系统'), ['/admin/settings', '/admin/staff', '/admin/system-status'])
-  assert.deepEqual(g('用户与卖家'), ['/admin/users', '/admin/managed-accounts'])
+  assert.deepEqual(g('用户与卖家'), ['/admin/users'])
+  assert.deepEqual(g('自营与采购'), ['/admin/managed-accounts', '/admin/upstream-platforms'])
   // 卖家等级与申诉收在「更多」，有待办时回到「用户与卖家」
   assert.equal(ADMIN_MENU.find((x) => x.group === MORE_GROUP)!.items.find((i) => i.path === '/admin/seller-grades')!.fold, '用户与卖家')
-  assert.ok(g('模型与运营').includes('/admin/content'))
+  assert.ok(g('运营').includes('/admin/content'))
   const all = ADMIN_MENU.flatMap((x) => x.items)
   for (const p of ['/admin/trust-appeals', '/admin/automation', '/admin/status-incidents']) assert.ok(!all.some((i) => i.path === p), p)
 })
@@ -104,16 +105,16 @@ test('功能模块：打开后常驻所属分组，关闭时收在「更多」�
   const more = ADMIN_MENU.find((x) => x.group === MORE_GROUP)!.items
   for (const m of ADMIN_MODULES) assert.ok(more.some((i) => i.module === m.key), m.key)
   const off = buildAdminMenu(SUPER)
-  assert.equal(off.at(-1)!.items.length, 12) // 结算与打款也在「更多」
+  assert.equal(off.at(-1)!.items.length, 10)
   const on = buildAdminMenu({ ...SUPER, moduleOn: (m) => m === 'procurement' || m === 'cases' })
-  assert.deepEqual(on.find((x) => x.group === '模型与运营')!.items.slice(-2).map((i) => i.title), ['平台采购', '供应商入驻'])
+  assert.deepEqual(on.find((x) => x.group === '自营与采购')!.items.slice(-2).map((i) => i.title), ['平台采购', '供应商入驻'])
   assert.equal(on.find((x) => x.group === '风控与安全')!.items.at(-1)!.title, '违约认定')
-  assert.deepEqual(on.at(-1)!.items.map((i) => i.title), ['实名审核', '结算与打款', '争议处理', '用户留言', '发票管理', '卖家等级与申诉', '会计分录', '银行文件', '关联账户'])
+  assert.deepEqual(on.at(-1)!.items.map((i) => i.title), ['实名审核', '用户留言', '发票管理', '卖家等级与申诉', '会计分录', '银行文件', '关联账户'])
   // 关着的模块有待办时照旧显示到所属分组
   const pending = buildAdminMenu({ ...SUPER, countFor: (p) => (p === '/admin/accounting' ? 1 : 0) })
-  assert.equal(pending.find((x) => x.group === '交易与售后')!.items.at(-1)!.title, '会计分录')
+  assert.equal(pending.find((x) => x.group === '财务与结算')!.items.at(-1)!.title, '会计分录')
   const allOn = buildAdminMenu({ ...SUPER, moduleOn: () => true })
-  assert.deepEqual(allOn.at(-1)!.items.map((i) => i.title), ['实名审核', '结算与打款', '争议处理', '用户留言', '发票管理', '卖家等级与申诉'], '不属于功能模块的几项仍按待办')
+  assert.deepEqual(allOn.at(-1)!.items.map((i) => i.title), ['实名审核', '用户留言', '发票管理', '卖家等级与申诉'], '不属于功能模块的几项仍按待办')
   // 角色过滤仍然生效：运营看不到财务的模块
   const ops = buildAdminMenu({ ...SUPER, hasRole: (r) => !r || r.includes('ops'), moduleOn: () => true })
   assert.ok(!ops.flatMap((x) => x.items).some((i) => i.path === '/admin/accounting'))
@@ -139,7 +140,7 @@ test('侧栏角标：旧地址的待办归到合并后的新菜单', () => {
   assert.ok(read('web/src/stores/admin-todos.ts').includes('MENU_PATH_MERGE[p] ?? p'))
 })
 
-test('侧栏角标：收进「更多」的四项，后端待办落点都能归到菜单项（有待办才会回到原分组）', () => {
+test('侧栏角标：争议常驻，其余队列按待办显示，均可追到对应菜单', () => {
   const more = new Set(ADMIN_MENU.find((x) => x.group === MORE_GROUP)!.items.map((i) => i.path))
   const src = ['admin.go', 'todos_kyc_billing.go', 'todos_listing_dispute.go'].map((f) => read('server/internal/report/' + f)).join('\n')
   const targets = [...src.matchAll(/Target:\s*"([^"]+)"|\.Target = "([^"]+)"/g)].map((m) => m[1] ?? m[2])
@@ -148,7 +149,7 @@ test('侧栏角标：收进「更多」的四项，后端待办落点都能归�
     return MENU_PATH_MERGE[p] ?? p
   }
   for (const want of ['/admin/kyc', '/admin/disputes', '/admin/buyer-invoices', '/admin/seller-grades']) {
-    assert.ok(more.has(want), want)
+    assert.equal(more.has(want), want !== '/admin/disputes', want)
     assert.ok(targets.some((t) => menuPath(t) === want), `没有待办落到 ${want}`)
   }
 })

@@ -2,12 +2,14 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"unicode/utf8"
 
 	"speedtoken/server/internal/platform/db"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/platform/outbox"
 )
 
 // Message 是一条待发送的站内信。
@@ -34,7 +36,7 @@ type Message struct {
 var EventHook func(ctx context.Context, q db.Querier, userID int64, event, eventKey string, data map[string]any) error
 
 // Send 在调用方的事务里写一条站内信（附 A：站内信必发，不受通知设置影响）。
-// 事件有邮件渠道（emailKinds）且用户打开了该事件的邮件开关时，同一事务入队 notify.email，由 worker 发邮件。
+// 在同一事务入队已订阅的邮件或短信，worker 发送前再次核对偏好。
 // 有 DedupeKey 且已写过时静默成功。返回消息 ID（去重命中时为 0）。
 func Send(ctx context.Context, q db.Querier, m Message) (int64, error) {
 	if m.UserID == 0 {
@@ -73,7 +75,7 @@ func Send(ctx context.Context, q db.Querier, m Message) (int64, error) {
 		}
 		return 0, nil
 	}
-	if err := enqueueEmail(ctx, q, id, m.UserID, m.Kind); err != nil {
+	if err := enqueueNotices(ctx, q, id, m.UserID, m.Kind); err != nil {
 		return 0, err
 	}
 	if m.Event != "" && EventHook != nil {
@@ -96,4 +98,33 @@ func clip(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n])
+}
+
+// 队列只带站内信编号，收件人和通知正文均不进任务。
+func enqueueNotices(ctx context.Context, q db.Querier, msgID, uid int64, k Kind) error {
+	if !k.EmailAvailable() && smsKinds[k] == "" {
+		return nil
+	}
+	prefs, err := loadPrefs(ctx, q, uid)
+	if err != nil {
+		return err
+	}
+	pref := prefs[k.Code()]
+	if !pref.Email && !pref.SMS {
+		return nil
+	}
+	payload, _ := json.Marshal(map[string]int64{"message_id": msgID})
+	enqueue := func(kind string) error {
+		_, err := outbox.Enqueue(ctx, q, outbox.Task{Kind: kind, ObjectID: ids.Format(ids.Message, msgID), ObjectVersion: 1, Payload: payload})
+		return err
+	}
+	if pref.Email && k.EmailAvailable() {
+		if err := enqueue(TaskEmail); err != nil {
+			return err
+		}
+	}
+	if pref.SMS && smsKinds[k] != "" {
+		return enqueue(TaskSMS)
+	}
+	return nil
 }

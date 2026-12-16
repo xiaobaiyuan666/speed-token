@@ -21,7 +21,6 @@ import (
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
-	"speedtoken/server/internal/platform/money"
 	"speedtoken/server/internal/platform/sellerpolicy"
 	"speedtoken/server/internal/risk/riskcore"
 	"speedtoken/server/internal/settlement"
@@ -53,15 +52,15 @@ import (
 // 自动退款、自动驳回都是对一方不利的系统结论：复核途径是争议本身的「申请复核」（超管复核）——买家对自动驳回照旧 3 个工作日，
 // 卖家对自动退款放宽到 dispute_auto_refund_appeal_days（7）天；超管认定不该退的选 compensate_seller，平台赔付卖家，不向买家追扣。
 var (
-	ruleAutoRefund = automation.Define(automation.Rule{Name: "dispute.auto_refund", Version: 1, Desc: "用量记录可直接证明计费错误、且金额不超过「争议自动退款单笔上限」的争议，系统自动全额退款（卖家复核推翻时由平台赔付）。",
+	ruleAutoRefund = automation.Define(automation.Rule{Name: "dispute.auto_refund", Version: 2, Desc: "用量记录可直接证明计费错误、且金额不超过「争议自动退款单笔上限」的争议，系统自动全额退款（卖家复核推翻时由平台赔付）。",
 		Label: "小额误计费自动退款", Fund: true, Breaker: automation.BreakerDisputeRefund})
-	ruleAutoReject = automation.Define(automation.Rule{Name: "dispute.auto_reject", Version: 1, Desc: "用量记录完全正常、买家未提供说明与材料的争议，系统自动驳回，买家可申请人工复核。",
+	ruleAutoReject = automation.Define(automation.Rule{Name: "dispute.auto_reject", Version: 2, Desc: "用量记录完全正常、买家未提供说明与材料的争议，系统自动驳回，买家可申请人工复核。",
 		Label: "无异常争议自动驳回"})
-	ruleAutoForward = automation.Define(automation.Rule{Name: "dispute.auto_forward", Version: 1, Desc: "争议提交后系统初筛，既不符合自动退款也不符合自动驳回条件的，自动转卖家回应。",
+	ruleAutoForward = automation.Define(automation.Rule{Name: "dispute.auto_forward", Version: 2, Desc: "争议提交后系统初筛，既不符合自动退款也不符合自动驳回条件的，自动转卖家回应。",
 		Label: "争议初筛后自动转卖家回应"})
-	ruleSelfRefund = automation.Define(automation.Rule{Name: "dispute.self_operated_refund", Version: 1, Desc: "平台自营卖家的争议，用量记录可直接证明计费错误、且金额不超过「争议自动退款单笔上限」的，系统按证明金额直接退款；证明不了的直接进待裁决。",
+	ruleSelfRefund = automation.Define(automation.Rule{Name: "dispute.self_operated_refund", Version: 2, Desc: "平台自营卖家的争议，用量记录可直接证明计费错误、且金额不超过「争议自动退款单笔上限」的，系统按证明金额直接退款；证明不了的直接进待裁决。",
 		Label: "自营商品争议按调用记录直接退款", Fund: true, Breaker: automation.BreakerDisputeRefund})
-	ruleNoReply = automation.Define(automation.Rule{Name: "dispute.no_reply_default", Version: 1, Desc: "卖家在回应期限内未回应、用量记录已证明计费错误且金额不超过「争议自动退款单笔上限」的争议，系统按证明金额退款结案，卖家 7 天内可申请复核。",
+	ruleNoReply = automation.Define(automation.Rule{Name: "dispute.no_reply_default", Version: 2, Desc: "卖家在回应期限内未回应、用量记录已证明计费错误且金额不超过「争议自动退款单笔上限」的争议，系统按证明金额退款结案，卖家 7 天内可申请复核。",
 		Label: "卖家未回应且调用记录已证明的争议按证明金额退款", Fund: true, Breaker: automation.BreakerDisputeRefund})
 	ruleSellerAgree = automation.Define(automation.Rule{Name: "dispute.seller_agree", Version: 1, Desc: "卖家同意退款时按金额冲正并结案。",
 		Label: "卖家同意退款即按金额冲正结案"})
@@ -88,6 +87,10 @@ func sellerCompensable(rule *string) bool {
 
 // 异常项。
 const (
+	AnomStream      = "stream_interrupted"
+	AnomDisconnect  = "client_disconnected"
+	AnomBlocked     = "output_blocked"
+	AnomResponse    = "response_error"
 	AnomStatus      = "status_error"
 	AnomDuplicate   = "duplicate"
 	AnomTokens      = "token_mismatch"
@@ -152,6 +155,9 @@ func (t tol) exceeds(billed, meter, ppm int64) bool {
 }
 
 type usageMeta struct {
+	itemID                  int64 // 仅用于把自动冲正定位到初筛证明的那一笔，不对外暴露
+	stream                  bool
+	errorCode               string
 	requestID               string
 	amount                  int64
 	listing                 *int64
@@ -170,9 +176,9 @@ type usageMeta struct {
 }
 
 func loadUsage(ctx context.Context, q db.Querier, disputeID int64) ([]usageMeta, error) {
-	rows, err := q.Query(ctx, `SELECT ur.litellm_call_id, i.amount, ur.listing_id, ur.status_code, ur.in_tokens, ur.out_tokens, ur.cache_read_tokens,
+	rows, err := q.Query(ctx, `SELECT COALESCE(NULLIF(ur.base_request_id,''), ur.litellm_call_id), i.amount, ur.listing_id, ur.status_code, ur.in_tokens, ur.out_tokens, ur.cache_read_tokens,
 		ur.cache_write_tokens, ur.meter_in, ur.meter_out, ur.upstream_in_tokens, ur.upstream_out_tokens, ur.count_method, ur.meter_state, ur.count_skipped,
-		ur.overhead_tokens, ur.overhead_bearer, ur.request_time, ur.duration_ms, ur.client_disconnected,
+		ur.overhead_tokens, ur.overhead_bearer, ur.request_time, ur.duration_ms, ur.client_disconnected, i.id,ur.is_stream,coalesce(ur.error_code,''),
 		(SELECT count(*) FROM usage_records x WHERE x.litellm_call_id = ur.litellm_call_id AND x.billing_state = $2 AND x.buyer_cost > 0)
 		FROM dispute_items i JOIN usage_records ur ON ur.id = i.usage_record_id WHERE i.dispute_id = $1 ORDER BY i.id`, disputeID, enum.BillingCharged)
 	if err != nil {
@@ -183,12 +189,32 @@ func loadUsage(ctx context.Context, q db.Querier, disputeID int64) ([]usageMeta,
 	for rows.Next() {
 		var u usageMeta
 		if err := rows.Scan(&u.requestID, &u.amount, &u.listing, &u.status, &u.inT, &u.outT, &u.cr, &u.cw, &u.meterIn, &u.meterOut, &u.upIn, &u.upOut,
-			&u.countMethod, &u.meterState, &u.countSkipped, &u.ohTokens, &u.ohBearer, &u.requestTime, &u.durationMs, &u.clientDisconnected, &u.dups); err != nil {
+			&u.countMethod, &u.meterState, &u.countSkipped, &u.ohTokens, &u.ohBearer, &u.requestTime, &u.durationMs, &u.clientDisconnected, &u.itemID, &u.stream, &u.errorCode, &u.dups); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+func (u usageMeta) disconnected() bool {
+	return u.clientDisconnected || u.status != nil && *u.status == 499 || strings.EqualFold(u.errorCode, "client_disconnected")
+}
+
+// 只保留固定的异常类别。已写出首个分片后发生的错误仍可能是 HTTP 200。
+// 这些信号值得核对，但不能单凭中断证明误计费。
+func (u usageMeta) deliverySignal() (string, string) {
+	switch {
+	case u.disconnected():
+		return AnomDisconnect, "客户端在响应完成前断开了连接"
+	case strings.EqualFold(u.errorCode, "content_blocked") || strings.EqualFold(u.errorCode, "content_check_unavailable"):
+		return AnomBlocked, "输出检查中止了本次交付"
+	case u.errorCode != "" && u.stream:
+		return AnomStream, "流式响应在完成前异常结束"
+	case u.errorCode != "" || u.status != nil && (*u.status < 200 || *u.status >= 300):
+		return AnomResponse, "响应未正常结束"
+	}
+	return "", ""
 }
 
 // judgeItem 逐项看一个请求的元数据。
@@ -199,8 +225,13 @@ func judgeItem(u usageMeta, t tol) TriageItem {
 		it.ListingID = &l
 	}
 	var why []string
-	if u.status != nil && *u.status >= 400 {
-		if u.clientDisconnected || *u.status == 499 {
+	// 输出拦截可能以 400 结束并按已产生的用量计费。保留检查信号，另查独立的计量证据。
+	signal, desc := u.deliverySignal()
+	if signal == AnomBlocked && strings.EqualFold(u.errorCode, "content_blocked") {
+		it.Anomalies = append(it.Anomalies, signal)
+		why = append(why, desc)
+	} else if u.status != nil && *u.status >= 400 {
+		if u.disconnected() {
 			// 买家中途断开：已转发给买家的内容按规则照常计费，只记异常、不算证明，转卖家 / 人工看
 			it.Anomalies = append(it.Anomalies, AnomStatus)
 			why = append(why, fmt.Sprintf("状态码 %d（买家中途断开，已转发的内容按规则照常计费，不能直接证明误计费）", *u.status))
@@ -208,6 +239,9 @@ func judgeItem(u usageMeta, t tol) TriageItem {
 			it.Anomalies, it.Proven = append(it.Anomalies, AnomStatus), true
 			why = append(why, fmt.Sprintf("状态码 %d 却计费", *u.status))
 		}
+	} else if signal != "" {
+		it.Anomalies = append(it.Anomalies, signal)
+		why = append(why, desc)
 	}
 	if u.dups > 1 {
 		it.Anomalies, it.Proven = append(it.Anomalies, AnomDuplicate), true
@@ -537,13 +571,78 @@ func (s *Service) NoReplyDefault(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// 初筛按 dispute_items.id 排序。将归档的证明与原请求逐项核对，绝不能把
+// 已证明的退款总额分摊给同一争议内其余未经证明的调用。
+func provenTargets(tr *Triage, us []usageMeta) map[int64]int64 {
+	if len(tr.Items) != len(us) {
+		return nil
+	}
+	result := make(map[int64]int64)
+	var sum int64
+	for i, it := range tr.Items {
+		u := us[i]
+		if it.RequestID != u.requestID || it.AmountMicros != u.amount || u.itemID == 0 {
+			return nil
+		}
+		if !it.Proven {
+			continue
+		}
+		if it.AmountMicros <= 0 || result[u.itemID] != 0 {
+			return nil
+		}
+		result[u.itemID] = it.AmountMicros
+		sum += it.AmountMicros
+	}
+	if sum <= 0 || sum != tr.ProvenMicros {
+		return nil
+	}
+	return result
+}
+
+// 在占用自动退款额度前锁住原单。与财务作废使用相同的行锁，拿锁后再读
+// 冲正记录；已部分退回的只退余额。证明项已全额冲正时交给人工，不能用零金额结案。
+func lockRefundTargets(ctx context.Context, tx pgx.Tx, disputeID int64, targets map[int64]int64) (int64, error) {
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	ids := make([]int64, 0, len(targets))
+	for id := range targets {
+		ids = append(ids, id)
+	}
+	rows, err := tx.Query(ctx, `SELECT i.id, e.id FROM dispute_items i
+		JOIN settlement_entries e ON e.id=i.entry_id AND e.usage_record_id=i.usage_record_id
+		WHERE i.dispute_id=$1 AND i.id=ANY($2) ORDER BY e.id FOR UPDATE OF e`, disputeID, ids)
+	if err != nil {
+		return 0, err
+	}
+	refs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (itemRef, error) {
+		var it itemRef
+		err := r.Scan(&it.id, &it.entry)
+		return it, err
+	})
+	if err != nil || len(refs) != len(targets) {
+		return 0, err
+	}
+	var planned int64
+	for _, it := range refs {
+		left, err := settlement.RemainingReversible(ctx, tx, it.entry)
+		if err != nil || left <= 0 || left > targets[it.id] {
+			return 0, err
+		}
+		planned += left
+	}
+	return planned, nil
+}
+
+const changedRefund = "原单可退金额已变化，需重新核对"
+
 // noReplyRefund 判一笔并在条件满足时退款结案；不满足返回原因（不退）。
 func (s *Service) noReplyRefund(ctx context.Context, tx pgx.Tx, d *row, tr *Triage, now time.Time) (string, error) {
 	if tr.ProvenMicros <= 0 {
 		return "调用记录没有证明计费异常", nil
 	}
 	if maxAmt := s.setting(ctx, "dispute_auto_refund_max", 50_000_000); tr.ProvenMicros > maxAmt {
-		return fmt.Sprintf("证明金额 ¥%s 超过自动退款上限 ¥%s", money.FormatYuan(money.Micros(tr.ProvenMicros), 2), money.FormatYuan(money.Micros(maxAmt), 2)), nil
+		return fmt.Sprintf("证明金额 ¥%s 超过自动退款上限 ¥%s", disputeYuan(tr.ProvenMicros), disputeYuan(maxAmt)), nil
 	}
 	rel, err := relatedParties(ctx, tx, d.BuyerID, d.SellerID)
 	if err != nil {
@@ -552,24 +651,34 @@ func (s *Service) noReplyRefund(ctx context.Context, tx pgx.Tx, d *row, tr *Tria
 	if rel {
 		return "买卖双方同一关联组或疑似关联", nil
 	}
+	us, err := loadUsage(ctx, tx, d.ID)
+	if err != nil {
+		return "", err
+	}
+	targets := provenTargets(tr, us)
+	if targets == nil {
+		return "初筛明细与原请求不一致", nil
+	}
+	tolerance := s.tolerance(ctx)
+	for _, u := range us {
+		if targets[u.itemID] > 0 && !judgeItem(u, tolerance).Proven {
+			return "原计费异常已变化，需重新核对", nil
+		}
+	}
+	planned, err := lockRefundTargets(ctx, tx, d.ID, targets)
+	if planned == 0 || err != nil {
+		return changedRefund, err
+	}
 	oid := ids.Format(ids.Dispute, d.ID)
 	ok, err := automation.Reserve(ctx, tx, s.Settings, automation.Action{Rule: ruleNoReply, ObjectType: "dispute", ObjectID: oid, UserID: d.BuyerID,
-		Amount: tr.ProvenMicros}, now)
+		Amount: planned}, now)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return "当天争议自动退款合计已到熔断额", nil
 	}
-	var remaining int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(amount - refunded_amount), 0)::bigint FROM dispute_items WHERE dispute_id = $1`, d.ID).Scan(&remaining); err != nil {
-		return "", err
-	}
-	decision, amt := "partial_refund", tr.ProvenMicros
-	if tr.Suggest == "full_refund" || amt >= remaining {
-		decision, amt = "full_refund", 0
-	}
-	status, amount, err := s.applyDecision(ctx, tx, d, decision, amt)
+	status, amount, err := s.applyRefund(ctx, tx, d, tr.Suggest, tr.ProvenMicros, targets)
 	if err != nil {
 		return "", err
 	}
@@ -586,7 +695,7 @@ func (s *Service) noReplyRefund(ctx context.Context, tx pgx.Tx, d *row, tr *Tria
 		Basis: map[string]any{"items": tr.Items, "proven_amount_micros": tr.ProvenMicros, "seller_no_reply": true}}, now); err != nil {
 		return "", err
 	}
-	yuan := money.FormatYuan(money.Micros(*amount), 2)
+	yuan := disputeYuan(*amount)
 	if _, err := notify.Send(ctx, tx, notify.Message{UserID: d.BuyerID, Kind: notify.KindDisputeBuyerEnd, Title: "争议已退款",
 		Body: fmt.Sprintf("争议 %s：卖家未在期限内回应，调用记录已证明计费异常，已退款 ¥%s，按原支付来源退回。", d.No, yuan), Target: "/buy/disputes?id=" + oid}); err != nil {
 		return "", err
@@ -604,7 +713,7 @@ func (s *Service) refundAllowed(ctx context.Context, tx pgx.Tx, d *row, tr *Tria
 	var why []string
 	maxAmt := s.setting(ctx, "dispute_auto_refund_max", 50_000_000)
 	if tr.ProvenMicros > maxAmt {
-		why = append(why, fmt.Sprintf("金额 ¥%s 超过自动退款上限 ¥%s", money.FormatYuan(money.Micros(tr.ProvenMicros), 2), money.FormatYuan(money.Micros(maxAmt), 2)))
+		why = append(why, fmt.Sprintf("金额 ¥%s 超过自动退款上限 ¥%s", disputeYuan(tr.ProvenMicros), disputeYuan(maxAmt)))
 	}
 	// 先按买家、再按挂牌（从小到大）取事务级咨询锁，再数次数：并发提交的争议排队数，不会都数到旧值而一起超过上限
 	lockKeys := []string{"dispute_auto_refund:buyer:" + strconv.FormatInt(d.BuyerID, 10)}
@@ -663,8 +772,12 @@ func (s *Service) refundAllowed(ctx context.Context, tx pgx.Tx, d *row, tr *Tria
 	if len(why) > 0 {
 		return false, why, false, nil
 	}
+	planned, err := lockRefundTargets(ctx, tx, d.ID, provenTargets(tr, us))
+	if planned == 0 || err != nil {
+		return false, []string{changedRefund}, true, err
+	}
 	ok, err := automation.Reserve(ctx, tx, s.Settings, automation.Action{Rule: rule, ObjectType: "dispute", ObjectID: ids.Format(ids.Dispute, d.ID),
-		UserID: d.BuyerID, Amount: tr.ProvenMicros}, now)
+		UserID: d.BuyerID, Amount: planned}, now)
 	if err != nil {
 		return false, nil, false, err
 	}
@@ -676,17 +789,11 @@ func (s *Service) refundAllowed(ctx context.Context, tx pgx.Tx, d *row, tr *Tria
 
 // autoRefund 按初筛证明的金额退款结案：全部请求都证明的全额退，自营卖家只证明了部分的按证明金额部分退。返回终态。
 func (s *Service) autoRefund(ctx context.Context, tx pgx.Tx, d *row, tr *Triage, us []usageMeta, basis map[string]any, rule automation.Rule, now time.Time) (int16, error) {
-	decision, amt := "full_refund", int64(0)
-	if tr.Suggest == "partial_refund" {
-		var remaining int64
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(amount - refunded_amount), 0)::bigint FROM dispute_items WHERE dispute_id = $1`, d.ID).Scan(&remaining); err != nil {
-			return 0, err
-		}
-		if tr.ProvenMicros < remaining {
-			decision, amt = "partial_refund", tr.ProvenMicros
-		}
+	targets := provenTargets(tr, us)
+	if targets == nil {
+		return 0, fmt.Errorf("初筛明细与原请求不一致")
 	}
-	status, amount, err := s.applyDecision(ctx, tx, d, decision, amt)
+	status, amount, err := s.applyRefund(ctx, tx, d, tr.Suggest, tr.ProvenMicros, targets)
 	if err != nil {
 		return 0, err
 	}
@@ -708,7 +815,7 @@ func (s *Service) autoRefund(ctx context.Context, tx pgx.Tx, d *row, tr *Triage,
 		After: map[string]any{"status": enum.DisputeStatus(status).Code(), "refund_amount_micros": *amount}, Basis: basis}, now); err != nil {
 		return 0, err
 	}
-	yuan := money.FormatYuan(money.Micros(*amount), 2)
+	yuan := disputeYuan(*amount)
 	what := "全额退款"
 	if status == enum.DisputePartialRefund {
 		what = "按证明的部分退款"
@@ -752,7 +859,7 @@ func (s *Service) finish(ctx context.Context, tx pgx.Tx, d *row, status int16, a
 func (s *Service) notifyToReply(ctx context.Context, tx pgx.Tx, d *row, dl time.Time, tr *Triage) error {
 	body := fmt.Sprintf("争议 %s 需要你在 %s 前回应并提交材料；认可的可以直接选「同意退款」结案。", d.No, dl.In(clock.Shanghai).Format("2006-01-02 15:04"))
 	if tr != nil && tr.ProvenMicros > 0 {
-		body += fmt.Sprintf("系统初筛：调用记录已证明计费异常 ¥%s（%s）。", money.FormatYuan(money.Micros(tr.ProvenMicros), 2), itemReasons(tr.Items))
+		body += fmt.Sprintf("系统初筛：调用记录已证明计费异常 ¥%s（%s）。", disputeYuan(tr.ProvenMicros), itemReasons(tr.Items))
 		if tr.ProvenMicros <= s.setting(ctx, "dispute_auto_refund_max", 50_000_000) {
 			body += "期限内未回应的，按证明金额退款。"
 		} else {
@@ -789,7 +896,7 @@ func (s *Service) resubmitRequests(ctx context.Context, tx pgx.Tx, buyerID int64
 	if strings.TrimSpace(in.Statement) == "" && len(in.EvidenceKeys) == 0 {
 		return nil, httpx.BadRequest("重提需要补充说明或上传请求与响应样本")
 	}
-	rows, err := tx.Query(ctx, `SELECT ur.litellm_call_id FROM dispute_items i JOIN usage_records ur ON ur.id = i.usage_record_id WHERE i.dispute_id = $1`, orig.ID)
+	rows, err := tx.Query(ctx, `SELECT COALESCE(NULLIF(ur.base_request_id,''), ur.litellm_call_id) FROM dispute_items i JOIN usage_records ur ON ur.id = i.usage_record_id WHERE i.dispute_id = $1`, orig.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -934,7 +1041,7 @@ func (s *Service) ReplyWith(ctx context.Context, sellerID, id int64, in ReplyInp
 			return nil, httpx.BadRequest("同意部分退款要填退款金额")
 		}
 		if in.Reply == "" {
-			in.Reply = "卖家同意部分退款 ¥" + money.FormatYuan(money.Micros(in.RefundAmount), 2)
+			in.Reply = "卖家同意部分退款 ¥" + disputeYuan(in.RefundAmount)
 		}
 	default:
 		return nil, httpx.BadRequest("decision 取 contest（不同意）、agree_full（同意全额退款）或 agree_partial（同意部分退款）")
@@ -977,7 +1084,7 @@ func (s *Service) ReplyWith(ctx context.Context, sellerID, id int64, in ReplyInp
 				return "", err
 			}
 			if in.RefundAmount >= remaining {
-				return "", httpx.BadRequest("部分退款金额必须小于可退金额 ¥" + money.FormatYuan(money.Micros(remaining), 2) + "，全额请选「同意全额退款」")
+				return "", httpx.BadRequest("部分退款金额必须小于可退金额 ¥" + disputeYuan(remaining) + "，全额请选「同意全额退款」")
 			}
 		}
 		offer := Offer{Kind: strings.TrimPrefix(in.Decision, "agree_"), AmountMicros: in.RefundAmount, At: now}
@@ -995,7 +1102,7 @@ func (s *Service) ReplyWith(ctx context.Context, sellerID, id int64, in ReplyInp
 			}
 			note := "同意全额退款（" + manual + "）"
 			if in.Decision == "agree_partial" {
-				note = "同意部分退款 ¥" + money.FormatYuan(money.Micros(in.RefundAmount), 2) + "（" + manual + "）"
+				note = "同意部分退款 ¥" + disputeYuan(in.RefundAmount) + "（" + manual + "）"
 			}
 			return "dispute.seller_agree_manual", s.addEvent(ctx, tx, d.ID, newEvent{Kind: EvSellerAgreed, Actor: ActorSeller, Status: enum.DisputeArbitrating, Note: note})
 		}
@@ -1013,10 +1120,10 @@ func (s *Service) ReplyWith(ctx context.Context, sellerID, id int64, in ReplyInp
 				return "", err
 			}
 			if err := s.addEvent(ctx, tx, d.ID, newEvent{Kind: EvSellerAgreed, Actor: ActorSeller, Status: status,
-				Note: "同意全额退款，已退 ¥" + money.FormatYuan(money.Micros(*amount), 2) + "，争议结案"}); err != nil {
+				Note: "同意全额退款，已退 ¥" + disputeYuan(*amount) + "，争议结案"}); err != nil {
 				return "", err
 			}
-			body := fmt.Sprintf("争议 %s：卖家同意全额退款，已退款 ¥%s（按原支付来源退回），争议结案。", d.No, money.FormatYuan(money.Micros(*amount), 2))
+			body := fmt.Sprintf("争议 %s：卖家同意全额退款，已退款 ¥%s（按原支付来源退回），争议结案。", d.No, disputeYuan(*amount))
 			return "dispute.seller_agree_full", s.notifyBoth(ctx, tx, d, "争议已结案：卖家同意全额退款", body)
 		}
 		_, amount, err := s.applyDecision(ctx, tx, d, "partial_refund", in.RefundAmount)
@@ -1031,14 +1138,14 @@ func (s *Service) ReplyWith(ctx context.Context, sellerID, id int64, in ReplyInp
 			return "", err
 		}
 		if err := s.addEvent(ctx, tx, d.ID, newEvent{Kind: EvSellerAgreed, Actor: ActorSeller, Status: enum.DisputeArbitrating,
-			Note: "同意部分退款 ¥" + money.FormatYuan(money.Micros(in.RefundAmount), 2) + "，已先退回；买家 " +
+			Note: "同意部分退款 ¥" + disputeYuan(in.RefundAmount) + "，已先退回；买家 " +
 				dl.In(clock.Shanghai).Format("2006-01-02 15:04") + " 前表态，不表态视为接受"}); err != nil {
 			return "", err
 		}
 		oid := ids.Format(ids.Dispute, d.ID)
 		_, err = notify.Send(ctx, tx, notify.Message{UserID: d.BuyerID, Kind: notify.KindDisputeBuyerEnd, Title: "卖家同意部分退款，请表态",
 			Body: fmt.Sprintf("争议 %s：卖家同意退款 ¥%s，已先退回。请在 %s 前选择「接受并结案」或「不接受，请平台裁决」；不表态视为接受。", d.No,
-				money.FormatYuan(money.Micros(in.RefundAmount), 2), dl.In(clock.Shanghai).Format("2006-01-02 15:04")), Target: "/buy/disputes?id=" + oid})
+				disputeYuan(in.RefundAmount), dl.In(clock.Shanghai).Format("2006-01-02 15:04")), Target: "/buy/disputes?id=" + oid})
 		return "dispute.seller_agree_partial", err
 	})
 }
@@ -1088,6 +1195,10 @@ func (s *Service) RespondOffer(ctx context.Context, buyerID, id int64, accept bo
 			return "", httpx.Conflict("这笔争议没有等你表态的部分退款")
 		}
 		now := s.Clock.Now()
+		// 与 OfferDeadline 的严格过期条件一致。任务尚未运行时也不能改变表态结果。
+		if now.After(*o.BuyerDeadline) {
+			return "", httpx.Conflict("部分退款确认期已过，请刷新查看结案进度")
+		}
 		if accept {
 			return "dispute.offer_accept", s.settleOffer(ctx, tx, d, o, "accept", now)
 		}
@@ -1112,7 +1223,7 @@ func (s *Service) settleOffer(ctx context.Context, tx pgx.Tx, d *row, o *Offer, 
 	if resp == "deemed" {
 		how = "买家未在期限内表态，视为接受"
 	}
-	basis := fmt.Sprintf("卖家同意部分退款 ¥%s，%s", money.FormatYuan(money.Micros(o.AmountMicros), 2), how)
+	basis := fmt.Sprintf("卖家同意部分退款 ¥%s，%s", disputeYuan(o.AmountMicros), how)
 	if err := s.finish(ctx, tx, d, enum.DisputePartialRefund, d.Refund, basis, []string{"seller_material"}, "", now); err != nil {
 		return err
 	}

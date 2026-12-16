@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * 转化漏斗（运营总览「大盘」）：窗口内注册的新用户 → 首次成功调用 → 首次充值 → 7 日留存。
- * 每步写人数、占注册的比例、较上一步的转化率；留存的分母只算注册满 7 天的人。接口 GET /api/admin/funnel?days=7|30|90。
+ * 转化漏斗按窗口内注册的用户统计。
+ * 留存的分母只算注册满 7 天的人。接口 GET /api/admin/funnel?days=7|30|90。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { getAdminFunnel, type Funnel } from '@/api/admin/overview'
@@ -52,7 +52,8 @@ const rows = computed(() => (data.value ? funnelRows(data.value.steps) : []))
           </div>
         </div>
         <div class="fn__muted">
-          注册到首次成功调用的中位时长：{{ minutesText(data.median_first_call_minutes) }}。未注册访客暂不统计。
+          注册到首次成功调用的中位时长为 {{ minutesText(data.median_first_call_minutes) }}。
+          首次充值人数含先充值的用户。先调用后充值按首次到账时间晚于首次成功请求的发起时间计算。未注册访客暂不统计。
         </div>
       </template>
     </a-spin>

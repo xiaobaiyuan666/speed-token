@@ -312,3 +312,15 @@ test('文档写到的 X-ST- 响应头都是网关真的会写的', () => {
     assert.ok(named.has(must), `请求与响应头页缺 ${must}`)
   }
 })
+
+test('五个计费接口均声明价格版本核对，查询与本地计数不带核价头', () => {
+  const spec = JSON.parse(read('web/public/openapi.json'))
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    const billable = ['/v1/chat/completions', '/v1/messages', '/v1/responses', '/v1/embeddings', '/v1/rerank'].includes(path)
+    const route = (methods as { post?: any }).post
+    const guards = (route?.parameters ?? []).filter((x: { $ref: string }) => x.$ref === '#/components/parameters/X-ST-Expected-Price')
+    assert.equal(guards.length, billable ? 1 : 0, path)
+    assert.equal(!!route?.responses['409'], billable, path)
+    assert.equal(!!route?.responses['200']?.headers?.['X-ST-Price-Id'], billable, path)
+  }
+})

@@ -27,12 +27,12 @@ export const GRADE_TONE: Record<SellerGradeCode, 'success' | 'info' | 'warning' 
 export const GRADE_ORDER: SellerGradeCode[] = ['preferred', 'normal', 'watch', 'suspended']
 
 export const GRADE_HELP: Record<SellerGradeCode, string> = {
-  preferred: '近 30 天各项客观指标都达到优选线（只做展示，不加路由权重）',
-  normal: '近 30 天没有命中观察线，或样本还不够判定',
-  watch: '近 30 天有指标低于观察线，平台智能路由降低其挂牌权重',
+  preferred: '优选仅作展示，不额外增加路由权重',
+  normal: '常规等级，可能仍在积累样本',
+  watch: '平台智能路由降低该卖家报价的权重',
   suspended: '卖出能力冻结、已退出或账号禁用，挂牌不参与路由',
 }
-export const NEW_HELP = '首次上架不满 14 天或近 30 天有效请求不足 200 次，等级固定为「正常」'
+export const NEW_HELP = '上架时间较短或有效请求较少，仍适用观察规则'
 
 export function gradeLabel(g: string | null | undefined): string {
   return (g && GRADE_LABEL[g as SellerGradeCode]) || GRADE_LABEL.normal

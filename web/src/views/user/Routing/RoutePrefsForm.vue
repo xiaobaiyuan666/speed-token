@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 路由偏好补齐的编辑表单：排除卖家、单价上限（全局 / 按模型）、排序、只用声明不留存 / 不训练的挂牌。
+ * 路由偏好编辑表单：放行和排除卖家、单价上限（全局 / 按模型）、排序、只用声明不留存 / 不训练的挂牌。
  * 账号级（路由偏好页）与 Key 级（API Key「自定义路由」抽屉）共用：
  *   - mode = account：null 项按默认显示；
  *   - mode = key：每一组有「这把 Key 单独设置」开关，关着 = 沿用账号级（该组字段为 null），并显示账号级的值。
@@ -15,7 +15,7 @@ import { getRoutingSellers, type RecentSeller, type RoutePrefsView } from '@/api
 import {
   ADVANCED_SORTS,
   MODEL_CAPS_MAX,
-  addExcluded,
+  addSellerRef,
   capInputToMicros,
   capText,
   microsToCapInput,
@@ -36,7 +36,9 @@ const model = defineModel<RoutePrefsView>({ required: true })
 const isKey = computed(() => props.mode === 'key')
 const sellers = ref<RecentSeller[]>([])
 const sellersLoading = ref(false)
-const refInput = ref('')
+const sellerLists = ['allow_sellers', 'exclude_sellers'] as const
+type SellerList = (typeof sellerLists)[number]
+const refInputs = reactive<Record<SellerList, string>>({ allow_sellers: '', exclude_sellers: '' })
 
 onMounted(() => {
   sellersLoading.value = true
@@ -47,10 +49,6 @@ onMounted(() => {
 })
 
 /* ---- Key 模式的「单独设置」开关 ---- */
-const overSellers = computed({
-  get: () => model.value.exclude_sellers !== null,
-  set: (v: boolean) => (model.value.exclude_sellers = v ? [...(props.inherited?.exclude_sellers ?? [])] : null),
-})
 const overPrice = computed({
   get: () => model.value.max_price_in_micros_per_m !== null || model.value.max_price_out_micros_per_m !== null || model.value.model_caps !== null,
   set: (v: boolean) => {
@@ -72,43 +70,51 @@ const overPolicy = computed({
   },
 })
 /** 账号级可编辑；Key 级打开「单独设置」后才可编辑 */
-const editSellers = computed(() => !isKey.value || overSellers.value)
 const editPrice = computed(() => !isKey.value || overPrice.value)
 const editSort = computed(() => !isKey.value || overSort.value)
 const editPolicy = computed(() => !isKey.value || overPolicy.value)
 
-/* ---- 排除卖家 ---- */
-const shownSellers = computed(() => (editSellers.value ? model.value.exclude_sellers : props.inherited?.exclude_sellers) ?? [])
-const sellerChoices = computed(() => {
-  const used = new Set((model.value.exclude_sellers ?? []).map((s) => s.ref))
+/* ---- 卖家名单 ---- */
+function editSellers(k: SellerList) {
+  return model.value[k] != null || (!isKey.value && k === 'exclude_sellers')
+}
+function toggleSellers(k: SellerList, enabled: boolean) {
+  model.value[k] = enabled ? [...(props.inherited?.[k] ?? [])] : null
+  refInputs[k] = ''
+}
+function shownSellers(k: SellerList) {
+  return editSellers(k) ? model.value[k] : props.inherited?.[k]
+}
+function sellerChoices(k: SellerList) {
+  const used = new Set((model.value[k] ?? []).map((s) => s.ref))
   return sellers.value
     .filter((s) => !used.has(s.ref))
     .map((s) => ({
       value: s.ref,
       label: `${s.display_name || s.ref}${s.self_operated ? '（全部自营挂牌）' : ''} · ${s.models.join('、')} · 近 30 天 ${s.calls} 次`,
     }))
-})
-function addSeller(ref: string, name: string) {
-  const r = addExcluded(model.value.exclude_sellers, { ref, display_name: name })
-  if (r.error) Message.warning(r.error)
-  model.value.exclude_sellers = r.list
 }
-function onPickSeller(v: unknown) {
+function addSeller(k: SellerList, ref: string, name: string) {
+  const r = addSellerRef(model.value[k], { ref, display_name: name })
+  if (r.error) Message.warning(r.error)
+  model.value[k] = r.list
+}
+function onPickSeller(k: SellerList, v: unknown) {
   const ref = typeof v === 'string' ? v : ''
   const s = sellers.value.find((x) => x.ref === ref)
-  if (s) addSeller(s.ref, s.display_name)
+  if (s) addSeller(k, s.ref, s.display_name)
 }
-function onAddRef() {
-  const s = refInput.value.trim().toLowerCase()
+function onAddRef(k: SellerList) {
+  const s = refInputs[k].trim().toLowerCase()
   if (!/^[a-z0-9]{6}$/.test(s)) {
     Message.warning('请填 6 位挂牌短码（模型详情报价表里复制）')
     return
   }
-  addSeller(s, '')
-  refInput.value = ''
+  addSeller(k, s, '')
+  refInputs[k] = ''
 }
-function removeSeller(i: number) {
-  model.value.exclude_sellers = (model.value.exclude_sellers ?? []).filter((_, j) => j !== i)
+function removeSeller(k: SellerList, i: number) {
+  model.value[k] = (model.value[k] ?? []).filter((_, j) => j !== i)
 }
 
 /* ---- 单价上限（输入框先记文字，失焦 / 回车时解析写回；非法输入提示并恢复） ---- */
@@ -196,35 +202,37 @@ const noTrain = computed({
 
 <template>
   <div class="rpf">
-    <!-- 排除卖家 -->
-    <div class="rpf__sec">
+    <div v-for="k in sellerLists" :key="k" class="rpf__sec">
       <div class="rpf__head">
-        <span class="rpf__t">排除卖家</span>
-        <a-checkbox v-if="isKey" v-model="overSellers">为该 Key 单独设置</a-checkbox>
-        <span v-if="isKey && !overSellers" class="rpf__inh">继承账户设置</span>
+        <span class="rpf__t">{{ k === 'allow_sellers' ? '只选这些卖家' : '排除卖家' }}</span>
+        <a-checkbox v-if="isKey" :model-value="editSellers(k)" @change="toggleSellers(k, !!$event)">为该 Key 单独设置</a-checkbox>
+        <a-switch v-else-if="k === 'allow_sellers'" aria-label="只选这些卖家" size="small" :model-value="editSellers(k)" @change="toggleSellers(k, !!$event)" />
+        <span v-if="isKey && !editSellers(k)" class="rpf__inh">继承账户设置</span>
       </div>
-      <p class="rpf__p">{{ EXCLUDE_SELLER_HELP }}，不参与智能路由；排除「SpeedToken 自营」将排除全部自营挂牌。</p>
+      <p v-if="k === 'allow_sellers'" class="rpf__p">只选名单内卖家的挂牌，覆盖其全部分组。排除名单优先。用「模型名@短码」直接指定挂牌时，两份名单都不生效。</p>
+      <p v-else class="rpf__p">{{ EXCLUDE_SELLER_HELP }}，不参与智能路由。排除「SpeedToken 自营」将排除全部自营挂牌。</p>
       <div class="rpf__tags">
-        <a-tag v-for="(s, i) in shownSellers" :key="s.ref" :closable="editSellers" class="st-tag st-tag--gray" @close="removeSeller(i)">
+        <a-tag v-for="(s, i) in shownSellers(k) ?? []" :key="s.ref" :closable="editSellers(k)" class="st-tag st-tag--gray" @close="removeSeller(k, i)">
           {{ s.display_name || '卖家' }} <span class="st-num rpf__ref">（{{ s.ref }}）</span>
         </a-tag>
-        <span v-if="!shownSellers.length" class="rpf__muted">未排除任何卖家</span>
+        <span v-if="k === 'allow_sellers' && shownSellers(k)?.length === 0" class="rpf__warn" role="status">放行名单为空，智能路由和自定义路由将无法选择挂牌。</span>
+        <span v-else-if="!shownSellers(k)?.length" class="rpf__muted">{{ k === 'allow_sellers' ? '未限制可选卖家' : '未排除任何卖家' }}</span>
       </div>
-      <div v-if="editSellers" class="rpf__row">
+      <div v-if="editSellers(k)" class="rpf__row">
         <a-select
           :model-value="undefined"
-          :options="sellerChoices"
+          :options="sellerChoices(k)"
           :loading="sellersLoading"
           allow-search
           size="small"
           class="rpf__pick"
           placeholder="选择近 30 天调用过的卖家"
-          @change="onPickSeller"
+          @change="onPickSeller(k, $event)"
         >
           <template #empty><div class="rpf__empty">近 30 天暂无调用记录</div></template>
         </a-select>
-        <a-input v-model="refInput" size="small" class="rpf__ref-in" placeholder="或填挂牌短码" allow-clear @press-enter="onAddRef" />
-        <a-button size="small" @click="onAddRef">添加</a-button>
+        <a-input v-model="refInputs[k]" size="small" class="rpf__ref-in" placeholder="或填挂牌短码" allow-clear @press-enter="onAddRef(k)" />
+        <a-button size="small" @click="onAddRef(k)">添加</a-button>
       </div>
     </div>
 
@@ -312,6 +320,7 @@ const noTrain = computed({
 .rpf__num { width: 96px; }
 .rpf__k { min-width: 96px; color: var(--st-text-2); }
 .rpf__k2 { color: var(--st-text-3); }
+.rpf__warn { color: rgb(var(--danger-6)); font-size: 13px; }
 .rpf__muted { color: var(--st-text-3); font-size: 12px; }
 .rpf__opt { color: var(--st-text-1); }
 .rpf__empty { padding: 8px 12px; font-size: 12px; color: var(--st-text-3); }

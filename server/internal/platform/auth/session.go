@@ -56,6 +56,8 @@ type Session struct {
 	// 这种会话只能看 /auth/me、改密码、退出，其余后台接口一律 403 password_change_required；
 	// 改密成功后换新会话（不带此标记）。
 	MustChangePassword bool `json:"mcp,omitempty"`
+	// DeviceUntil 为当前用户首次使用该设备后 24 小时的截止时间。刷新会话时保持不变。
+	DeviceUntil *time.Time `json:"device_until,omitempty"`
 
 	hash string // Redis 键里的令牌哈希
 }
@@ -163,13 +165,22 @@ func (m *Manager) Create(ctx context.Context, w http.ResponseWriter, realm Realm
 
 // CreateWith 同 Create；mustChangePassword 为真时建「只能改密」的后台会话。
 func (m *Manager) CreateWith(ctx context.Context, w http.ResponseWriter, realm Realm, subjectID int64, role int16, mustChangePassword bool) (*Session, error) {
+	return m.create(ctx, w, realm, subjectID, role, mustChangePassword, nil)
+}
+
+// CreateForDevice 与登录会话一起保存设备验证窗口。
+func (m *Manager) CreateForDevice(ctx context.Context, w http.ResponseWriter, realm Realm, uid int64, until time.Time) (*Session, error) {
+	return m.create(ctx, w, realm, uid, 0, false, &until)
+}
+
+func (m *Manager) create(ctx context.Context, w http.ResponseWriter, realm Realm, subjectID int64, role int16, mustChangePassword bool, until *time.Time) (*Session, error) {
 	tok := ids.RandomToken(32)
 	now := m.now().UTC()
 	meta := httpx.MetaFrom(ctx)
 	s := &Session{
 		Realm: realm.Name, SubjectID: subjectID, Role: role, CSRF: ids.RandomToken(24),
 		CreatedAt: now, ExpiresAt: now.Add(realm.TTL), LastSeen: now, IP: meta.ClientIP, UserAgent: meta.UserAgent,
-		MustChangePassword: mustChangePassword, hash: tokenHash(tok),
+		DeviceUntil: until, MustChangePassword: mustChangePassword, hash: tokenHash(tok),
 	}
 	if err := m.save(ctx, realm, s); err != nil {
 		return nil, err

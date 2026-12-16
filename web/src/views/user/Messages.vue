@@ -7,7 +7,7 @@
  * 已读后同步顶栏铃铛的未读数（session.setUnread，带 unread_by_side，卖家中心铃铛读 sell）。
  * 从没开通过卖出的用户（can_sell=false 且 sell_status=none）不显示「卖出」筛选；带 ?side=sell 的旧链接照旧可筛。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconRight } from '@arco-design/web-vue/es/icon'
@@ -57,15 +57,25 @@ const markingAll = ref(false)
 /** 显示的筛选项：从没开通过卖出的用户去掉「卖出」（当前正筛着卖出时保留，免得选中项消失） */
 const hideSell = computed(() => neverSold(session.account))
 const visibleSides = computed(() => SIDES.filter((c) => c.key !== 'sell' || !hideSell.value || q.side === 'sell'))
+const messages = computed(() => rows.value.map(m => ({
+  m, target: resolveTarget(m),
+  action: m.kind === 'repeat_quote' ? '复购检查' : m.kind === 'listing_delivery' ? '查看质量报告' : m.kind === 'demand_ready' ? '查看可回应求购' : m.kind === 'demand_offer' ? '查看需求' : m.kind === 'watch_supply' || m.kind === 'watch_price_drop' ? '查看报价' : '',
+})))
 
+let request: AbortController | undefined
+onBeforeUnmount(() => request?.abort())
 async function load() {
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   loading.value = true
   loadFailed.value = false
   try {
     const r = await listMessages(
       { page: q.page, page_size: q.page_size, side: q.side || undefined, unread: q.unread || undefined },
-      { silent: true },
+      { silent: true, signal },
     )
+    if (signal.aborted) return
     rows.value = r?.items ?? []
     total.value = r?.total ?? 0
     session.setUnread(r?.unread_count ?? 0, r?.unread_by_side)
@@ -75,10 +85,13 @@ async function load() {
       return load()
     }
   } catch (e) {
+    if (signal.aborted) return
     loadFailed.value = true
+    rows.value = []
+    total.value = 0
     Message.error(errMsg(e, '消息加载失败'))
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 onMounted(load)
@@ -153,8 +166,7 @@ async function markRead(m: SiteMessage) {
   }
 }
 
-async function open(m: SiteMessage) {
-  const target = resolveTarget(m)
+async function open(m: SiteMessage, target: string | null) {
   await markRead(m)
   if (target) router.push(target)
 }
@@ -210,7 +222,8 @@ const emptyTitle = computed(() => (q.unread ? '暂无未读消息' : q.side ? `�
         </a-result>
         <EmptyState v-else-if="!loading && !rows.length" :title="emptyTitle" />
         <ul v-else class="msg__list">
-          <li v-for="m in rows" :key="m.id" class="msg__item" :class="{ 'is-unread': !m.read, 'is-link': !!resolveTarget(m) }" @click="open(m)">
+          <li v-for="{ m, target, action } in messages" :key="m.id" class="msg__item"
+            :class="{ 'is-unread': !m.read, 'is-link': !!target, 'has-quote': action && !!target }" @click="open(m, target)">
             <span class="msg__dot" :aria-label="m.read ? '已读' : '未读'" />
             <div class="msg__main">
               <div class="msg__title">
@@ -218,12 +231,14 @@ const emptyTitle = computed(() => (q.unread ? '暂无未读消息' : q.side ? `�
                 <span>{{ m.title }}</span>
               </div>
               <div class="msg__content">{{ m.content }}</div>
+              <a v-if="action && target" class="msg__quote" :href="target"
+                @click.stop.prevent="open(m, target)">{{ action }}</a>
             </div>
             <a-tooltip :content="formatTime(m.created_at)">
               <span class="msg__time">{{ formatFromNow(m.created_at) }}</span>
             </a-tooltip>
-            <IconRight v-if="resolveTarget(m)" class="msg__go" />
-            <a-button v-else-if="!m.read" type="text" size="mini" @click.stop="markRead(m)">标为已读</a-button>
+            <IconRight v-if="!action && target" class="msg__go" />
+            <a-button v-else-if="!target && !m.read" type="text" size="mini" @click.stop="markRead(m)">标为已读</a-button>
           </li>
         </ul>
       </a-spin>
@@ -256,11 +271,25 @@ const emptyTitle = computed(() => (q.unread ? '暂无未读消息' : q.side ? `�
 .msg__item.is-unread .msg__dot { background: var(--st-danger); }
 .msg__main { flex: 1; min-width: 0; }
 .msg__title { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--st-text-2); }
+.msg__title > span { overflow-wrap: anywhere; }
 .msg__item.is-unread .msg__title { color: var(--st-text-1); font-weight: 600; }
-.msg__cat { font-weight: 400; }
+.msg__cat { flex: none; font-weight: 400; }
 .msg__cnt { margin-left: 4px; font-size: 12px; color: var(--st-danger); font-family: var(--st-mono); }
 .msg__content { margin-top: 4px; font-size: 13px; color: var(--st-text-3); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.has-quote .msg__content { display: block; line-height: 1.6; overflow-wrap: anywhere; color: var(--st-text-2); }
+.msg__quote { display: inline-block; margin-top: 6px; color: var(--st-primary-active); font-size: 13px; text-decoration: none; }
+.msg__quote:hover { text-decoration: underline; }
 .msg__time { flex: none; font-size: 12px; color: var(--st-text-3); width: 80px; text-align: right; }
 .msg__go { flex: none; color: var(--st-text-4); }
 .msg__pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 600px) {
+  .msg { padding: 14px 12px; }
+  .msg__bar :deep(.arco-radio-group) { display: flex; flex-wrap: wrap; }
+  .msg__item { padding: 12px 0; gap: 6px 8px; }
+  .msg__time { width: auto; }
+  .has-quote { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; }
+  .has-quote .msg__main { display: contents; }
+  .has-quote :is(.msg__title, .msg__content) { grid-column: 2 / -1; margin-top: 0; }
+  .msg__quote { grid-column: 2; justify-self: start; margin: 0; padding: 4px 0; }
+}
 </style>

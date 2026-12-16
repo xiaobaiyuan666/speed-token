@@ -1,3 +1,5 @@
+import type { SellerListing } from '../api/console/sell-listings'
+
 /**
  * 待办展示的纯函数（工作台、卖家挂牌「怎么办」）。不依赖 Vue 与接口，便于单测（tests/todo-view.test.ts）。
  */
@@ -88,9 +90,11 @@ export function pauseGuide(reason: string | null | undefined, retestAt?: string 
     case 'overhead':
       return { text: '平台在人工复核，请提交说明材料，复核通过后由运营解除', action: 'explain', label: '提交说明' }
     case 'po_exclusive':
+      return { text: '独家采购结束后自动恢复', action: 'none', label: '' }
     case 'po_exhausted':
+      return { text: '采购预付已用完，续付或允许超额后恢复', action: 'none', label: '' }
     case 'po_supplier':
-      return { text: '由平台采购单占用，采购单结束后自动恢复', action: 'none', label: '' }
+      return { text: '账号和卖出能力恢复后由采购单自动恢复', action: 'none', label: '' }
     case 'seller_frozen':
     case 'account_disabled':
       return { text: '卖出能力或账号恢复后可在这里恢复', action: 'resume', label: '恢复' }
@@ -99,8 +103,71 @@ export function pauseGuide(reason: string | null | undefined, retestAt?: string 
     case 'seller':
       return { text: '卖家暂停，可随时恢复', action: 'resume', label: '恢复' }
   }
-  return { text: '被系统暂停，申请重新验真，通过后自动恢复', action: 'retest', label: '立即重测' }
+  return { text: '请联系平台确认暂停原因', action: 'contact', label: '联系平台' }
 }
+
+type RecoveryInput = Pick<SellerListing, 'status' | 'pause_reason'> &
+  Partial<Pick<SellerListing, 'paused_by' | 'recovery_task' | 'auto_retest' | 'scheduled_price' | 'pending_change'>>
+
+export interface RecoveryGuide extends PauseGuide {
+  stage: 'seller' | 'scheduled' | 'testing' | 'review' | 'waiting'
+  next?: string
+}
+
+const waiting = (text: string, stage: RecoveryGuide['stage'] = 'waiting'): RecoveryGuide => ({ stage, text, action: 'none', label: '' })
+
+/** 同一轮暂停只能有一个主要去向。实际任务优先于下一次计划，人工复核优先于旧的重测时间。 */
+export function recoveryGuide(l: RecoveryInput, frozen = false): RecoveryGuide {
+  if (l.status !== 'paused') return waiting('')
+  const r = l.auto_retest
+  const reason = l.pause_reason
+  const task = l.recovery_task
+  if (task) {
+    const kind = task.kind === 'resume' ? '连通检测' : '重新验真'
+    return waiting(kind + (task.status === 'running' ? '进行中' : '排队中'), 'testing')
+  }
+  if (reason === 'operator' || l.paused_by === 'operator') return { ...pauseGuide('operator'), stage: 'review' }
+  if (reason?.startsWith('po_')) return { ...pauseGuide(reason), stage: 'waiting' }
+  if (r?.review_needed || reason === 'metering' || reason === 'reconcile') {
+    return { stage: 'review', text: r?.note_at ? '说明已提交，等待平台复核' : '等待平台复核，可提交处理说明',
+      action: 'explain', label: r?.note_at ? '修改说明' : '提交说明' }
+  }
+  if (frozen) return waiting('卖出能力恢复后再处理')
+  if (reason === 'upstream_auth' || r?.needs_new_key) {
+    if (l.pending_change) return waiting('新配置验真中，生效后再检查上游')
+    return { ...pauseGuide('upstream_auth'), stage: 'seller', text: '核对上游余额及 Key，有变更时换 Key 后重验' }
+  }
+  if (reason === 'seller' || reason === 'seller_frozen' || reason === 'account_disabled') {
+    return { stage: 'seller', text: '连通检测通过后恢复接单', action: 'resume', label: '检测并恢复' }
+  }
+  if (reason === 'price_cap' || reason === 'upstream_cost') {
+    if (l.scheduled_price) return { ...waiting('改价待生效，届时复查价格'), next: l.scheduled_price.effective_from }
+    return { ...pauseGuide(reason), stage: 'seller' }
+  }
+  if (!['unavailable', 'low_success', 'idle', 'address', 'fingerprint', 'overhead'].includes(reason ?? '') ||
+      (l.paused_by && l.paused_by !== 'system')) {
+    return { stage: 'review', action: 'contact', label: '联系平台', text: '请联系平台确认恢复条件' }
+  }
+  if (r?.last_result === 'pending' || r?.last_result === 'running') {
+    return waiting(r.last_result === 'running' ? '系统重测进行中' : '系统重测排队中', 'testing')
+  }
+  const retest = { action: 'retest', label: '立即重测' } as const
+  if (r?.delist_at && Date.parse(r.delist_at) <= Date.now()) {
+    return waiting('已到下架期限，请刷新确认挂牌状态')
+  }
+  if (r?.repeated) return { ...retest, stage: 'seller', text: '近期反复暂停，自动重测已停止，请修复后手动重测' }
+  if (r?.enabled && r.next_at) {
+    if (r.delist_at && Date.parse(r.next_at) >= Date.parse(r.delist_at)) {
+      return { ...retest, stage: 'seller', text: '下次重测晚于下架期限，请及时手动重测' }
+    }
+    return { ...retest, stage: 'scheduled', text: r.budget_stopped_today ? '今日探测预算已用完，预计重测' : '预计自动重测', next: r.next_at }
+  }
+  return { ...retest, stage: 'seller', text: '修复上游后申请重新验真' }
+}
+
+export const retestResult = {
+  pass: '通过', fail: '未通过', gray: '结果存疑', canceled: '已取消', error: '未出结论', pending: '排队中', running: '进行中',
+} as const
 
 /** 暂停第 N 天（从 1 起），满 maxDays 天自动下架 */
 export function pauseDays(pausedAt: string | null | undefined, now = Date.now()): number | null {
@@ -124,12 +191,14 @@ const CATEGORY_OF: Record<string, TodoCategory> = {
   supplier_apps_initial: 'review', trust_appeals: 'review',
   catalog_gaps: 'review',
   auto_reviews: 'review', cases_to_conclude: 'review',
-  po_system_drafts: 'review',
+  po_system_drafts: 'review', supplier_apps_review: 'review',
+  po_review: 'review', po_approve: 'review', po_sale_prices: 'review',
   upstream_pending: 'review',
   selfop_paused: 'alert', // 自营挂牌暂停
   // 资金
   offline_recharge_entry: 'funds', offline_recharge_review: 'funds', recharge_abnormal: 'funds', recharge_handoffs: 'funds',
   settlement_reviews: 'funds', settlement_payouts: 'funds', income_transfer_reviews: 'funds', adjustment_reviews: 'funds',
+  po_payments_review: 'funds', po_top_ups: 'funds', po_deductions_approve: 'funds',
   po_supplier_invoices: 'funds', po_payments_due: 'funds', po_deductions_review: 'funds',
   po_statements_to_invoice: 'funds', po_statements_to_pay: 'funds',
   po_overdue_recovery: 'funds', po_low_balance: 'funds', payout_accounts_pending: 'funds', recharge_duplicates: 'funds',

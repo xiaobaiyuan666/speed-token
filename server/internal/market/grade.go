@@ -380,6 +380,11 @@ func GradeDay(now time.Time) string { return now.In(clock.Shanghai).Format(time.
 
 // ComputeGrades 计算卖家等级（sellerIDs 为空时算全部开通过卖出、且有挂牌或被冻结的卖家）。只读，不写库。
 func ComputeGrades(ctx context.Context, q db.Querier, now time.Time, rules GradeRules, sellerIDs []int64) (map[int64]*SellerGrade, error) {
+	return computeGrades(ctx, q, now, rules, sellerIDs, nil)
+}
+
+// 只有管理端单卖家实时评定需要同步取出本页结案明细。
+func computeGrades(ctx context.Context, q db.Querier, now time.Time, rules GradeRules, sellerIDs []int64, evidence *gradeDisputePage) (map[int64]*SellerGrade, error) {
 	from := now.Add(-time.Duration(rules.WindowDays) * 24 * time.Hour)
 	filter := len(sellerIDs) > 0
 	aggs := map[int64]*sellerAgg{}
@@ -592,18 +597,7 @@ func ComputeGrades(ctx context.Context, q db.Querier, now time.Time, rules Grade
 		}, append([]any{from, now, list, ex(CritSampling)}, pp(CritSampling)...)...); err != nil {
 		return nil, err
 	}
-	// 争议：窗口内结案的（驳回、部分退款、全额退款），成立 = 部分或全额退款
-	// 申诉剔除的挂牌：涉及它的争议不计入
-	if err := each(`SELECT d.seller_id, count(*) FILTER (WHERE d.status IN (4, 5, 6)), count(*) FILTER (WHERE d.status IN (5, 6))
-		  FROM disputes d WHERE d.decided_at >= $1 AND d.decided_at <= $2 AND d.seller_id = ANY($3)
-		   AND (cardinality($4::bigint[]) = 0 OR NOT EXISTS (SELECT 1 FROM dispute_items di JOIN usage_records u ON u.id = di.usage_record_id
-		                                             WHERE di.dispute_id = d.id AND u.listing_id = ANY($4)))
-		   AND NOT EXISTS (SELECT 1 FROM dispute_items di2 JOIN usage_records u2 ON u2.id = di2.usage_record_id
-		                    WHERE di2.dispute_id = d.id AND `+periodHit(5, "d.seller_id", "COALESCE(u2.listing_id, 0)", "u2.request_time")+`)
-		 GROUP BY d.seller_id`,
-		func(a *sellerAgg, v []any) {
-			a.decided, a.upheld = toI(v[1]), toI(v[2])
-		}, append([]any{from, now, list, ex(CritDisputeUpheld)}, pp(CritDisputeUpheld)...)...); err != nil {
+	if err := loadGradeDisputes(ctx, q, aggs, list, from, now, ex(CritDisputeUpheld), per[CritDisputeUpheld], evidence); err != nil {
 		return nil, err
 	}
 	// 经人工确认的违规处置（L3 及以上：暂停挂牌、暂挂结算），对象是卖家本人或其挂牌
@@ -898,6 +892,7 @@ type PublicSeller struct {
 	ListingCount  int64           `json:"listing_count"`
 	Models        []string        `json:"models"`
 	Listings      []PublicListing `json:"listings"` // 最多 20 个在售挂牌（短码与模型），链接到报告页
+	Record        *SellerRecord   `json:"seller_record,omitempty"`
 	SampleN30d    int64           `json:"sample_n_30d"`
 	SuccessRate30 *int64          `json:"success_rate_30d_ppm"` // 等级里的 30 天成功率（样本不足为 null）
 	// 平台探测：卖家全部在售挂牌近 7 天的探测成功率与次数；买家流量样本不足时卖家列表显示它并标「平台探测」
@@ -920,8 +915,6 @@ type SellerList struct {
 	Counts   map[SellerGradeCode]int64 `json:"grade_counts"` // 各等级的卖家数（同一模型筛选下，不受 grade 筛选影响）
 }
 
-func (c *Cache) sellersKey(q string) string { return c.key("sellers", "v1", q) }
-
 // GET /api/market/sellers?grade=preferred,normal&model=gpt-4o&page=1&page_size=20（只列有在售挂牌的卖家）
 func (h *handlers) sellers(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -941,23 +934,19 @@ func (h *handlers) sellers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	key := h.cache.sellersKey(qs.Get("grade") + "|" + model + "|" + strconv.Itoa(pg.Page) + "|" + strconv.Itoa(pg.PageSize))
-	if b, ok := h.cache.get(ctx, key); ok {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write(b)
-		return nil
-	}
-	out, err := LoadSellerList(ctx, h.d.DB, grades, model, pg.Page, pg.PageSize, MinSamples(ctx, h.d.Settings))
+	// 不能缓存整页店铺名和挂牌。卖家停业或报价下架后，下次访问必须与店铺、收藏一致。
+	minSamples := MinSamples(ctx, h.d.Settings)
+	var out *SellerList
+	err = db.InTxOpts(ctx, h.d.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		out, err = LoadSellerList(ctx, tx, grades, model, pg.Page, pg.PageSize, minSamples)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return err
-	}
-	h.cache.set(ctx, key, b, TickerTTL)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(b)
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.OK(w, out)
 	return nil
 }
 
@@ -978,10 +967,11 @@ func LoadSellerList(ctx context.Context, q db.Querier, grades []int16, model str
 		       COALESCE(g.override_id IS NOT NULL, false) AS manual,
 		       COALESCE(NULLIF(u.nickname, ''), ''), u.kyc_type, COALESCE(sp.is_self_operated, false)
 		  FROM s JOIN users u ON u.id = s.seller_id
-		  LEFT JOIN seller_profiles sp ON sp.user_id = s.seller_id
-		  LEFT JOIN seller_grades g ON g.seller_id = s.seller_id`
+		  JOIN seller_profiles sp ON sp.user_id = s.seller_id
+		  LEFT JOIN seller_grades g ON g.seller_id = s.seller_id
+		 WHERE u.status=$4 AND u.can_sell AND sp.status=$5`
 	// 各等级计数
-	rows, err := q.Query(ctx, `SELECT grade, count(*) FROM (`+base+`) x GROUP BY grade`, enum.ListingListed, enum.CatalogEnabled, model)
+	rows, err := q.Query(ctx, `SELECT grade, count(*) FROM (`+base+`) x GROUP BY grade`, enum.ListingListed, enum.CatalogEnabled, model, enum.UserActive, enum.SellerApproved)
 	if err != nil {
 		return nil, err
 	}
@@ -1001,8 +991,8 @@ func LoadSellerList(ctx context.Context, q db.Querier, grades []int16, model str
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(ctx, `SELECT * FROM (`+base+`) x WHERE (COALESCE(cardinality($4::smallint[]), 0) = 0 OR x.grade = ANY($4))
-		ORDER BY x.grade, x.n DESC, x.seller_id LIMIT $5 OFFSET $6`, enum.ListingListed, enum.CatalogEnabled, model, grades, size, (page-1)*size)
+	rows, err = q.Query(ctx, `SELECT * FROM (`+base+`) x WHERE (COALESCE(cardinality($6::smallint[]), 0) = 0 OR x.grade = ANY($6))
+		ORDER BY x.grade, x.n DESC, x.seller_id LIMIT $7 OFFSET $8`, enum.ListingListed, enum.CatalogEnabled, model, enum.UserActive, enum.SellerApproved, grades, size, (page-1)*size)
 	if err != nil {
 		return nil, err
 	}
@@ -1026,18 +1016,10 @@ func LoadSellerList(ctx context.Context, q db.Querier, grades []int16, model str
 			p.Grade.IsNew = true
 		}
 		p.SellerRef, p.KYCType = SellerRef(id), enum.KYCType(kyc)
-		if len(raw) > 0 {
-			var sg SellerGrade
-			if json.Unmarshal(raw, &sg) == nil {
-				for _, c := range sg.Criteria {
-					if c.Key == CritSuccess {
-						p.SampleN30d = c.SampleN
-						if c.SampleN >= minSamples {
-							p.SuccessRate30 = c.Value
-						}
-					}
-				}
-			}
+		p.Record = publicRecord(raw, minSamples)
+		if p.Record != nil && p.Record.Success != nil {
+			p.SampleN30d = p.Record.Success.N
+			p.SuccessRate30 = p.Record.Success.PPM
 		}
 		p.Listings = []PublicListing{}
 		out.Items = append(out.Items, p)
@@ -1050,14 +1032,35 @@ func LoadSellerList(ctx context.Context, q db.Querier, grades []int16, model str
 	if len(idsList) == 0 {
 		return out, nil
 	}
-	ps, err := loadProbeWindows(ctx, q, time.Now(), probeBySeller, nil)
+	// 卖家列表只需本页卖家近 7 天的探测次数和成功率，不计算全站延迟分位数。
+	now := time.Now()
+	rows, err = q.Query(ctx, `SELECT l.seller_id,count(*),count(*) FILTER (WHERE p.success)
+        FROM verification_probe_calls p JOIN listings l ON l.id=p.listing_id
+        JOIN models_catalog m ON m.model_code=l.model_code
+        WHERE l.seller_id=ANY($1) AND l.status=$2 AND m.status=$3
+        AND p.created_at>$4 AND p.created_at<=$5 AND p.self_test_id IS NULL
+        GROUP BY l.seller_id`, idsList, enum.ListingListed, enum.CatalogEnabled, now.Add(-7*24*time.Hour), now)
 	if err != nil {
 		return nil, err
 	}
+	pos := make(map[int64]int, len(idsList))
 	for i, id := range idsList {
-		w := ps[strconv.FormatInt(id, 10)]
-		out.Items[i].ProbeN7d = w.d7.n
-		out.Items[i].ProbeSuccessRate7d, _ = w.d7.gated(minSamples)
+		pos[id] = i
+	}
+	for rows.Next() {
+		var sid int64
+		var a probeAgg
+		if err := rows.Scan(&sid, &a.n, &a.ok); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		seller := &out.Items[pos[sid]]
+		seller.ProbeN7d = a.n
+		seller.ProbeSuccessRate7d, _ = a.gated(minSamples)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	// 每个卖家最多 20 个在售挂牌；没有昵称的卖家用第一个挂牌的资产名（平台采购挂牌用平台展示名）
 	rows, err = q.Query(ctx, `SELECT seller_id, short_code, model_code, name FROM (
@@ -1071,10 +1074,6 @@ func LoadSellerList(ctx context.Context, q db.Querier, grades []int16, model str
 		return nil, err
 	}
 	defer rows.Close()
-	pos := map[int64]int{}
-	for i, id := range idsList {
-		pos[id] = i
-	}
 	for rows.Next() {
 		var sid int64
 		var pl PublicListing

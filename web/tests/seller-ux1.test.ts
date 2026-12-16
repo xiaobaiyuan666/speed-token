@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { listingQuota } from '../src/views/user/PlatformImport/import-utils.ts'
 import { PAUSE_REASON } from '../src/utils/status.ts'
+import { recoveryGuide } from '../src/utils/todo-view.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'views', 'user')
 const src = (p: string) => readFileSync(join(root, p), 'utf8')
@@ -23,7 +24,13 @@ test('导入第 3 步可上架名额：剩余 = 上限 − 已占用，只计没
 
 test('亏损暂停：卖家侧标签与操作', () => {
   assert.equal(PAUSE_REASON.upstream_cost, '系统暂停：售价低于上游成本')
-  assert.match(src('AssetDetail/sell-utils.ts'), /'price_cap', 'upstream_cost'/)
+  assert.equal(recoveryGuide({ status: 'paused', pause_reason: 'price_cap' }).action, 'lower_price')
+  const guide = recoveryGuide({ status: 'paused', pause_reason: 'upstream_cost' })
+  assert.equal(guide.action, 'reprice')
+  assert.equal(guide.label, '按建议价改价')
+  assert.match(src('AssetDetail/sell-utils.ts'), /return action === 'retest' \|\| action === 'replace_key'/)
+  assert.match(src('MyListings.vue'), /g.action === 'reprice'.*listing_id: l.id, tab: 'cost', action: 'reprice'/)
+  assert.match(src('AssetDetail.vue'), /guideOf\(target\).action === 'reprice'\) repriceBySuggest\(target\)/)
   assert.match(src('AssetDetail.vue'), /按建议价改价/)
 })
 

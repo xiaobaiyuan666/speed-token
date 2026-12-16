@@ -229,12 +229,12 @@ export interface KeyTryResult {
   fix?: string
   help?: string
 }
-export const tryKey = (key: string, model: string, opts?: RequestOptions) =>
-  http.post<KeyTryResult>('/console/buy/keys/try', { key, model }, { timeoutMs: 70_000, ...opts })
+export const tryKey = (key: string, model: string, opts?: RequestOptions, expectedPrice?: string) =>
+  http.post<KeyTryResult>('/console/buy/keys/try', { key, model, expected_price_id: expectedPrice }, { timeoutMs: 70_000, ...opts })
 
 /** 按 Key ID 由平台代为试调（刷新后没有明文也能测；鉴权、计费与明文试调相同） */
-export const tryKeyById = (id: string, model: string, opts?: RequestOptions) =>
-  http.post<KeyTryResult>(`/console/buy/keys/${encodeURIComponent(id)}/try`, { model }, { timeoutMs: 70_000, ...opts })
+export const tryKeyById = (id: string, model: string, opts?: RequestOptions, expectedPrice?: string) =>
+  http.post<KeyTryResult>(`/console/buy/keys/${encodeURIComponent(id)}/try`, { model, expected_price_id: expectedPrice }, { timeoutMs: 70_000, ...opts })
 
 /** 买家自助验证的一道题 */
 export interface KeyCheckItem {

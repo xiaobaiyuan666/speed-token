@@ -8,11 +8,20 @@ import {
   buyerPauseText,
   foldBySeller,
   foldToggleText,
+  quoteSupplyText,
   sellerGroupLabel,
   sellerName,
   toggleFold,
 } from '../src/utils/seller-group.ts'
 import { buildListingCol } from '../src/utils/compare.ts'
+
+test('报价按分组键统计卖家，缺少分组键不猜测家数', () => {
+  const rows = [{ short_code: 'demo01', seller_fold_key: 'a' }, { short_code: 'demo02', seller_fold_key: 'a' }]
+  assert.equal(quoteSupplyText(rows), '1 家 · 2 份报价')
+  assert.equal(quoteSupplyText([...rows, { short_code: 'demo03', seller_fold_key: 'b' }]), '2 家 · 3 份报价')
+  assert.equal(quoteSupplyText([...rows, { short_code: 'demo04' }]), '3 份报价')
+  assert.equal(quoteSupplyText([]), '0 份报价')
+})
 
 test('卖家名回落顺序与「卖家 · 分组」', () => {
   assert.equal(sellerName({ asset_name: 'a', seller_display_name: 'd', seller_name: 's' }), 's')

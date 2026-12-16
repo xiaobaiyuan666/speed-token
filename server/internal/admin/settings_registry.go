@@ -45,7 +45,8 @@ var settingRegistry = []settingSpec{
 	{Key: "listing_audit_ratio_ppm", Default: `100000`, Group: "access", Label: "免审上架抽查比例", Auto: true, Code: "Z01"},
 	{Key: "listing_audit_workdays", Default: `3`, Group: "access", Label: "免审抽查处理期限（工作日）", Auto: true, Code: "Z01"},
 	{Key: "listing_new_seller_days", Default: `14`, Group: "access", Label: "新卖家天数", Auto: true, Code: "Z01"},
-	{Key: "reg_per_ip", Default: `5`, Group: "access", Label: "同一 IP 每日注册上限"},
+	{Key: "new_device_verification", Default: `false`, Group: "access", Label: "新设备敏感操作验证", Review: true},
+	{Key: "reg_per_ip", Default: `5`, Group: "access", Label: "同一 IP 24 小时注册上限", Range: rng(0, 1_000_000)},
 	{Key: "suspect_review_min_amount", Default: `500000000`, Group: "access", Label: "疑似关联待确认金额门槛"},
 
 	// 余额与充值
@@ -109,7 +110,10 @@ var settingRegistry = []settingSpec{
 	// 风控
 	{Key: "buyer_concentration_max_ppm", Default: `500000`, Group: "risk", Label: "单一买家占比上限", Review: true},
 	{Key: "dns_change_alert", Default: `5`, Group: "risk", Label: "解析地址变更告警次数"},
-	{Key: "ip_count_max", Default: `20`, Group: "risk", Label: "单 Key 每日 IP 数上限"},
+	{Key: "ip_count_max", Default: `20`, Group: "risk", Label: "单 Key 每小时 IP 数上限", Range: rng(0, 1000000)},
+	{Key: "key_4xx_min_requests", Default: `100`, Group: "risk", Label: "单 Key 客户端错误率告警最低请求数", Range: rng(0, 100000000)},
+	{Key: "key_ip_spike_pause", Default: `false`, Group: "risk", Label: "来源异常且消费突增时暂停 Key", Review: true},
+	{Key: "key_spike_rpm", Default: `0`, Group: "risk", Label: "消费突增时每分钟请求数上限", Range: rng(0, 100000), Review: true},
 	{Key: "spike_min", Default: `20000000`, Group: "risk", Label: "Key 用量突增最低金额"},
 	{Key: "spike_ratio", Default: `10`, Group: "risk", Label: "Key 用量突增倍数"},
 	{Key: "top3_concentration_max_ppm", Default: `800000`, Group: "risk", Label: "前三买家占比上限", Review: true},

@@ -98,6 +98,7 @@ export const EVENT_ACTION: Record<string, string> = {
   canceled: '取消',
   payment_registered: '登记付款',
   payment_failed: '付款登记失败',
+  approval_note: '审批意见',
   payment_review_rejected: '付款复核驳回',
   prepay_paid: '预付到账',
   going_live: '进入上线验真',
@@ -201,6 +202,11 @@ export const PAY_KIND2: Record<string, string> = {
 }
 /** 资金方向是「供应商 → 平台」的批次（登记的是到账） */
 export const PAY_INCOMING = new Set(['refund', 'deposit_in', 'recovery'])
+const INCOMING_STATUS: LabelMap = {
+  ...PAY_STATUS,
+  due: { ...PAY_STATUS.due, label: '待到账' },
+}
+export const paymentStatusMap = (kind: string) => PAY_INCOMING.has(kind) ? INCOMING_STATUS : PAY_STATUS
 export const payKindLabel = (k: string | null | undefined) => (k ? PAY_KIND2[k] ?? k : '—')
 
 export const LEDGER_KIND2: Record<string, string> = {

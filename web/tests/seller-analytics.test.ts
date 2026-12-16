@@ -2,6 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  analyticsOffer,
+  repeatText,
   bandColor,
   bandPos,
   bars,
@@ -82,4 +84,23 @@ test('模型筛选选项并上当前值；同为最低价有自己的颜色', ()
   assert.deepEqual(modelOptions(['a', 'b'], 'c'), ['a', 'b', 'c'])
   assert.deepEqual(modelOptions(['a'], ''), ['a'])
   assert.equal(bandColor('tied_lowest'), 'lime')
+})
+
+test('复购占比以服务端当前范围的去重扣费买家为分母，零买家和旧接口没有比例', () => {
+  assert.equal(repeatText({ paid: 28, repeat: 21 }), '75.0%')
+  assert.equal(repeatText({ paid: 3, repeat: 1 }), '33.3%')
+  assert.equal(repeatText({ paid: 1, repeat: 0 }), '0.0%')
+  assert.equal(repeatText({ paid: 0, repeat: 0 }), '—')
+  assert.equal(repeatText({ paid: 1, repeat: 2 }), '—')
+  assert.equal(repeatText(), '—')
+})
+
+test('挂牌分析只用当前在售详情定位比价和调价，不用总览其他报价兜底', () => {
+  const row = { listing_id: 'lst_2', status: 'listed', short_code: 'demo02', asset_name: '云帆高速', asset_id: 'ast_2', model_code: 'deepseek-chat' }
+  assert.deepEqual(analyticsOffer(row), { id: 'lst_2', model: 'deepseek-chat', name: '云帆高速', asset: 'ast_2', short: 'demo02', price: null })
+  assert.equal(analyticsOffer({ ...row, asset_id: undefined })?.asset, undefined)
+  assert.equal(analyticsOffer({ ...row, status: 'paused' }), null)
+  assert.equal(analyticsOffer({ ...row, status: 'delisted' }), null)
+  assert.equal(analyticsOffer({ ...row, short_code: '' }), null)
+  assert.equal(analyticsOffer(), null)
 })

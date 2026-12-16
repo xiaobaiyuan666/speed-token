@@ -1,51 +1,58 @@
 <script setup lang="ts">
-/**
- * 总览（买家端）：只放买入数据——卖出数据在卖家中心的卖家概览。
- * 快速开始卡片（取代原三步开始调用；建过 Key 且调通过自动隐藏）→ 买入待办条
- * → 4 张卡（余额、本月成交、本月省下、供货来源）→ 成交回报（10 秒刷新）+ 自选行情 → 消费趋势（实付 / 官方参考成本）+ 花费去向（按卖家 / 按模型）。
- * 展示费用节省、供应方和市场动态。
- *   原「今日请求数」「今日 Token」卡并进成交回报标题右侧一行；原「最近调用」表换成成交回报；原「模型消费 TOP 5」加按卖家切换。
- * 接口见 api/console/overview.ts（hall/overview 只用 buy 与买入类 todos）；复用钱包充值弹窗（views/user/Wallet/）。
- * 用词：不说「交易大厅」「买入调用」，改「去挑模型」「还没有调用」；最近调用的「卖家」列照居间规则保留（3.1）。
- * 买家端不显示卖出数据、不弹开通卖出提示：充值弹窗不传可转入的卖出收入。
- */
-import { computed, onMounted, ref, watch } from 'vue'
-import Term from '@/components/Term.vue'
-import { useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import VChart from 'vue-echarts'
 import PageHeader from '@/components/PageHeader.vue'
 import Money from '@/components/Money.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import { getBuyUsage, getHallOverview, type HallOverview, type OverviewTodo, type UsageItem } from '@/api/console/overview'
+import { getBuyUsage, getHallOverview, type HallOverview, type OverviewTodo, type RecentCall, type UsageItem } from '@/api/console/overview'
 import { useSessionStore } from '@/stores/session'
 import { formatMoney, formatNumber, formatPpm, formatTokens, formatTokensShort } from '@/utils/format'
 import RechargeModal from './Wallet/RechargeModal.vue'
 import OnboardingSteps from './Overview/OnboardingSteps.vue'
 import TradeFeed from './Overview/TradeFeed.vue'
 import WatchQuotes from './Overview/WatchQuotes.vue'
+import UnavailableQuotes from './Overview/UnavailableQuotes.vue'
 import { SAVING_HELP, savingMoneyText, savingOf, savingPctText } from './Overview/trade'
 import { bjDate, errText } from './Wallet/helpers'
 import { BUY_TODO_TYPES, chartColors, microToChart } from './Overview/charts'
 
 const router = useRouter()
 const session = useSessionStore()
+const BuyerQuotes = defineAsyncComponent(() => import('./Overview/BuyerQuotes.vue'))
+const showQuotes = ref(false)
+const route = useRoute()
+const reminder = ref<string>()
+const launch = ref(0)
+function closeQuotes() {
+  showQuotes.value = false
+  reminder.value = undefined
+}
+watch(() => session.account?.id, closeQuotes)
+// 消费一次链接参数，关闭抽屉或刷新页面后不再自动弹出。
+watch([() => session.account?.id, () => route.query.repeat], ([account, value]) => {
+  if (!account || value === undefined || route.name !== 'overview') return
+  reminder.value = typeof value === 'string' ? value : ''
+  launch.value++
+  showQuotes.value = true
+  void router.replace({ query: { ...route.query, repeat: undefined }, hash: route.hash })
+}, { immediate: true })
 
 const ov = ref<HallOverview | null>(null)
-const loading = ref(true)
 const loadError = ref('')
 
 const buy = computed(() => ov.value?.buy ?? null)
 
 /* ---------------- 待办条（只放买入类，卖出类在卖家概览） ---------------- */
 
-/** 调用已被拦的（level=danger：欠款、退款等待期）单独一条红色放最前 */
-const todos = computed(() => (ov.value?.todos ?? []).filter((t) => BUY_TODO_TYPES.has(t.type) && t.level !== 'danger'))
+// 余额偏低在金额旁提示，欠费和退款暂停仍优先展示。
+const hasAlternatives = ref(false)
+const recentUnavailable = computed(() => ov.value?.todos?.find(t => t.type === 'used_listing_unavailable'))
+const todos = computed(() => (ov.value?.todos ?? []).filter((t) => BUY_TODO_TYPES.has(t.type) && t.level !== 'danger'
+  && t.type !== 'low_balance' && !(hasAlternatives.value && t === recentUnavailable.value)))
 const dangerTodos = computed(() => (ov.value?.todos ?? []).filter((t) => BUY_TODO_TYPES.has(t.type) && t.level === 'danger'))
 
 function todoText(t: OverviewTodo): string {
   switch (t.type) {
-    case 'low_balance':
-      return '余额不足，请充值'
     case 'keys_expiring':
       return `${t.count} 个 Key 即将过期`
     case 'used_listing_unavailable':
@@ -68,14 +75,14 @@ function todoText(t: OverviewTodo): string {
   return `${t.count} 项待处理`
 }
 function goTodo(t: OverviewTodo) {
-  if (t.type === 'low_balance' || t.type === 'arrears') {
+  if (t.type === 'arrears') {
     rechargeVisible.value = true
     return
   }
   router.push(t.target)
 }
 
-/* ---------------- 卡片 ---------------- */
+/* ---------------- 余额与用量 ---------------- */
 
 const costChange = computed(() => {
   const v = buy.value?.cost_change_ppm
@@ -92,14 +99,19 @@ const sourceMix = computed(() => {
   const s = month.value?.by_source_cost_micros
   if (!s) return ''
   const total = s.official + s.relay + s.self
-  if (total <= 0) return '本月暂无成交'
+  if (total <= 0) return ''
   const parts: [string, number][] = [['官方直连', s.official], ['中转', s.relay], ['自营', s.self]]
   return parts
     .filter(([, v]) => v > 0)
     .map(([k, v]) => `${k} ${Math.round((v / total) * 100)}%`)
     .join(' · ')
 })
-const balanceTone = computed(() => (buy.value?.in_arrears ? 'is-red' : buy.value?.low_balance ? 'is-orange' : ''))
+const lowBalance = computed(() => {
+  const b = buy.value
+  if (!b || b.in_arrears || !b.low_balance) return false
+  // 刚注册且未入金时无需告警，用户设置过余额提醒则保留。
+  return !b.onboarding || b.onboarding.recharged || b.onboarding.called || b.balance_micros !== 0 || b.alert_threshold_micros != null
+})
 
 /* ---------------- 消费趋势与 TOP 5 ---------------- */
 
@@ -111,8 +123,10 @@ const topSellers = ref<UsageItem[]>([])
 const spendBy = ref<'seller' | 'model'>('seller')
 const trendLoading = ref(false)
 const trendError = ref('')
+let trendRequest = 0
 
 async function loadTrend() {
+  const request = ++trendRequest
   trendLoading.value = true
   trendError.value = ''
   const from = bjDate(-(trendDays.value - 1))
@@ -123,29 +137,46 @@ async function loadTrend() {
       getBuyUsage({ from, to, group_by: 'model' }, { silent: true }),
       getBuyUsage({ from, to, group_by: 'seller' }, { silent: true }),
     ])
+    if (request !== trendRequest) return
     buyDays.value = d.items
     topModels.value = m.items.filter((x) => x.cost_micros > 0)
     topSellers.value = sl.items.filter((x) => x.cost_micros > 0 && x.seller_id)
+    if (!topSellers.value.length && topModels.value.length) spendBy.value = 'model'
+    if (!topModels.value.length && topSellers.value.length) spendBy.value = 'seller'
   } catch (e) {
-    trendError.value = errText(e)
+    if (request === trendRequest) trendError.value = errText(e)
   } finally {
-    trendLoading.value = false
+    if (request === trendRequest) trendLoading.value = false
   }
 }
-watch(trendDays, () => void loadTrend())
 
 const mmdd = (d?: string) => (d ? d.slice(5) : '')
 
-const buyHasData = computed(() => buyDays.value.some((d) => d.req_n > 0))
-/** 成交记录（实时）里最近 15 分钟内的笔数：统计卡与走势按约 5 分钟汇总，刚调用完还是 0，用它判断「有调用、只是还没汇总」 */
-const feedCount = ref(0)
-function onFeedRows(rows: { request_time: string }[]) {
+const hasTrend = computed(() => buyDays.value.some(d => d.cost_micros > 0 || (d.ref_cost_micros ?? 0) > 0))
+const hasDistribution = computed(() => topModels.value.length > 0 || topSellers.value.length > 0)
+
+// 逐笔记录先于汇总更新。第一次成功调用后撤下引导，即使 5 分钟汇总尚未完成。
+const feedSuccess = ref(false)
+const feedEmpty = ref(false)
+const recentlyPaid = ref(false)
+function onFeedRows(rows: RecentCall[]) {
+  feedEmpty.value = rows.length === 0
+  feedSuccess.value = rows.some(r => r.success)
   const since = Date.now() - 15 * 60_000
-  feedCount.value = rows.filter((r) => Date.parse(r.request_time) >= since).length
+  recentlyPaid.value = rows.some(r => r.cost_micros > 0 && Date.parse(r.request_time) >= since)
 }
-const recentCalls = computed(() => (buy.value?.today.req_n ?? 0) > 0 || feedCount.value > 0)
-/** 实时有调用、本月汇总还是 0：卡片底部说明一下，免得以为没扣钱 */
-const monthLagging = computed(() => feedCount.value > 0 && (month.value?.cost_micros ?? 0) === 0)
+const monthLagging = computed(() => recentlyPaid.value && (month.value?.cost_micros ?? 0) === 0)
+const hasHistory = computed(() => !!buy.value && (feedSuccess.value || buy.value.onboarding?.called !== false
+  || buy.value.today.success_n > 0 || (month.value?.success_n ?? 0) > 0))
+const onboarding = computed(() => !hasHistory.value && !dangerTodos.value.length ? buy.value?.onboarding : null)
+// 逐笔记录也确认没有调用后，才给新用户展示在售模型。失败的调用仍优先展示详情。
+const firstCall = computed(() => !!onboarding.value && !onboarding.value.done && feedEmpty.value
+  && !buy.value?.today.req_n && !month.value?.req_n)
+
+// 从未成功调用的账号无需拉取三份空报表。已有历史时保留 7 天和 30 天切换。
+watch([hasHistory, trendDays], ([enabled]) => {
+  if (enabled) void loadTrend()
+})
 
 /** 当天「若都按官方参考价」的估算成本 = 实付 + 省下（省下 = ref_cost − ref_base，没有参考价的模型按实付算） */
 const refLine = (r: UsageItem) => r.cost_micros + Math.max(0, (r.ref_cost_micros ?? 0) - (r.ref_base_micros ?? 0))
@@ -275,38 +306,26 @@ async function load() {
     loadError.value = ''
   } catch (e) {
     loadError.value = errText(e)
-  } finally {
-    loading.value = false
   }
 }
 
-// 总览与趋势互不依赖，并行读
-onMounted(() => {
-  void load()
-  void loadTrend()
-})
+onMounted(load)
 </script>
 
 <template>
   <div class="st-page ov">
-    <PageHeader description="账户余额、消费与调用概况">
-      <template #title-extra>
-        <span class="ov__who">{{ session.nickname }}</span>
-        <a-tag v-if="session.kycLevel > 0" size="small" class="st-tag st-tag--green">{{ session.kycLevel === 2 ? '企业实名' : '个人实名' }}</a-tag>
-        <a-tag v-else size="small" class="st-tag st-tag--gray">未实名</a-tag>
-      </template>
+    <PageHeader>
       <template #extra>
-        <a-button @click="router.push({ path: '/buy/keys', query: { action: 'create' } })">创建 API Key</a-button>
-        <a-button type="primary" @click="rechargeVisible = true">充值</a-button>
+        <a-button v-if="session.account?.id" type="outline" @click="showQuotes = true">常用报价</a-button>
       </template>
     </PageHeader>
+    <BuyerQuotes v-if="showQuotes && session.account?.id" :key="session.account.id + '-' + launch" :reminder="reminder" @close="closeQuotes" />
 
     <a-result v-if="loadError && !ov" status="error" title="总览读取失败" :subtitle="loadError">
       <template #extra><a-button type="primary" @click="load">重试</a-button></template>
     </a-result>
-
     <template v-else>
-      <OnboardingSteps v-if="buy?.onboarding && ov" :data="buy.onboarding" :user-id="ov.user_id" />
+      <a-alert v-if="loadError" type="error">{{ loadError }} <a-link @click="load">重试</a-link></a-alert>
       <!-- 待办条：调用被拦的红色在前 -->
       <div v-if="dangerTodos.length" class="ov__todos is-danger">
         <icon-close-circle-fill class="ov__todos-icon" />
@@ -323,107 +342,86 @@ onMounted(() => {
         </template>
       </div>
 
-      <!-- 4 张卡：余额、本月成交、本月省下、供货来源 -->
-      <a-spin :loading="loading" class="ov__block">
-        <div class="ov__cards st-m-cols-2">
-          <div class="st-stat-card ov-card">
-            <div class="ov-card__head">
-              <span class="st-stat-card__label">余额</span>
-              <a-tag v-if="buy?.in_arrears" size="small" class="st-tag st-tag--red">已欠费</a-tag>
-              <a-tag v-else-if="buy?.low_balance" size="small" class="st-tag st-tag--orange">余额偏低</a-tag>
-              <a-link class="ov-card__link" @click="rechargeVisible = true">充值</a-link>
-            </div>
-            <div class="st-stat-card__value" :class="balanceTone"><Money :value="buy?.balance_micros ?? null" /></div>
-            <div class="st-stat-card__foot ov-card__foot" title="赠送余额仅限自营挂牌">
-              充值 <Money :value="buy?.cash_balance_micros ?? null" /> + 赠送 <Money :value="buy?.gift_balance_micros ?? null" />（仅限自营）
-            </div>
+      <UnavailableQuotes v-if="buy && ov" :account="session.account?.id" @shown="hasAlternatives = $event">
+        <a-link v-if="recentUnavailable" @click="goTodo(recentUnavailable)">
+          近 24 小时用过的 {{ recentUnavailable.count }} 份已暂停或下架
+        </a-link>
+      </UnavailableQuotes>
+
+      <section v-if="buy && ov" class="st-card ov__account">
+        <OnboardingSteps
+          v-if="onboarding"
+          :key="ov.user_id"
+          :data="onboarding"
+          :user-id="ov.user_id"
+        />
+        <div class="ov__metrics">
+          <div class="ov__metric">
+            余额
+            <strong :class="{ 'is-red': buy.in_arrears }"><Money :value="buy.balance_micros" /></strong>
+            <span v-if="lowBalance" class="is-orange">余额偏低</span>
+            <a-link v-if="!dangerTodos.some(t => t.type === 'arrears')" @click="rechargeVisible = true">充值</a-link>
+            <small v-if="buy.gift_balance_micros > 0">
+              现金 <Money :value="buy.cash_balance_micros" /> · 赠送 <Money :value="buy.gift_balance_micros" />（仅限自营）
+            </small>
           </div>
-          <div class="st-stat-card ov-card">
-            <div class="ov-card__head"><span class="st-stat-card__label">{{ monthLabel }}成交</span></div>
-            <div class="st-stat-card__value"><Money :value="month?.cost_micros ?? null" /></div>
-            <div class="st-stat-card__foot ov-card__foot">
-              <template v-if="monthLagging">最近几分钟的调用稍后计入</template>
-              <template v-else>
-                今日 <Money :value="buy?.today.cost_micros ?? null" />
-                <template v-if="costChange">，较昨日同时段 {{ costChange }}</template>
-              </template>
-            </div>
+          <div class="ov__metric">
+            今日调用 <strong>{{ formatNumber(buy.today.req_n) }} 次</strong>
+            <small v-if="buy.today.req_n">{{ formatTokensShort(buy.today.total_tokens) }} Token · 成功率 {{ formatPpm(buy.today.success_rate_ppm) }}</small>
           </div>
-          <div class="st-stat-card ov-card">
-            <div class="ov-card__head">
-              <span class="st-stat-card__label">{{ monthLabel }}{{ monthSaving && monthSaving.saved < 0 ? '较官方参考价' : '节省金额' }}</span>
-              <a-tooltip :content="SAVING_HELP" position="bottom">
-                <icon-question-circle class="ov-card__help" aria-label="节省金额计算说明" />
-              </a-tooltip>
-              <a-tag v-if="savingPctText(monthSaving)" size="small" class="st-tag" :class="monthSaving!.saved < 0 ? 'st-tag--orange' : 'st-tag--green'">
-                {{ savingPctText(monthSaving) }}
-              </a-tag>
-            </div>
-            <div class="st-stat-card__value" :class="savingTone">{{ savingMoneyText(monthSaving) }}</div>
-            <div class="st-stat-card__foot ov-card__foot">
-              <template v-if="monthSaving">较官方参考价 <Money :value="month?.ref_cost_micros ?? null" /> 估算</template>
-              <template v-else>有成交后按官方参考价估算</template>
-            </div>
-          </div>
-          <div class="st-stat-card ov-card">
-            <div class="ov-card__head"><span class="st-stat-card__label">{{ monthLabel }}供应来源</span></div>
-            <div class="st-stat-card__value ov-card__src">
-              <template v-if="month && month.seller_n > 0">
-                {{ month.seller_n }}<small> 家<Term k="卖家" /></small> · {{ month.listing_n }}<small> 个<Term k="挂牌" /></small>
-              </template>
-              <template v-else>—</template>
-            </div>
-            <div class="st-stat-card__foot ov-card__foot" :title="sourceMix">{{ sourceMix || '—' }}</div>
+          <div v-if="month" class="ov__metric">
+            {{ monthLabel }}消费 <strong><Money :value="month.cost_micros" /></strong>
+            <small v-if="monthLagging">最近调用稍后计入</small>
+            <small v-else-if="buy.today.req_n || costChange">
+              今日 <Money :value="buy.today.cost_micros" /><template v-if="costChange">，较昨日同时段 {{ costChange }}</template>
+            </small>
           </div>
         </div>
-      </a-spin>
+        <div v-if="month && (monthSaving || month.seller_n)" class="ov__details">
+          <span v-if="monthSaving">
+            较官方参考价 <Money :value="month.ref_cost_micros ?? null" />
+            <span :class="savingTone">{{ monthSaving.saved >= 0 ? '节省 ' : '' }}{{ savingMoneyText(monthSaving) }} {{ savingPctText(monthSaving) }}</span>
+            <a-tooltip :content="SAVING_HELP">
+              <icon-question-circle class="ov__help" aria-label="节省金额计算说明" />
+            </a-tooltip>
+          </span>
+          <span v-if="month.seller_n">{{ month.seller_n }} 家卖家 · {{ month.listing_n }} 个挂牌<template v-if="sourceMix"> · {{ sourceMix }}</template></span>
+        </div>
+      </section>
+      <a-skeleton v-else :animation="true"><a-skeleton-line :rows="2" /></a-skeleton>
 
-      <!-- 成交回报 + 自选行情 -->
       <div class="ov__grid st-m-cols-1">
-        <TradeFeed :today="buy?.today ?? null" @rows="onFeedRows" />
-        <WatchQuotes :fallback="fallbackModels" />
+        <TradeFeed @rows="onFeedRows" />
+        <WatchQuotes :fallback="fallbackModels" :first-call="firstCall" />
       </div>
 
-      <!-- 消费趋势（实付 / 官方参考成本）+ 花费去向 -->
-      <div class="ov__grid st-m-cols-1">
-        <div class="st-card">
+      <a-alert v-if="trendError" type="error">{{ trendError }} <a-link @click="loadTrend">重试</a-link></a-alert>
+      <div v-else-if="hasHistory" class="ov__grid st-m-cols-1">
+        <div class="st-card" :class="{ 'ov__compact': !hasTrend }">
           <div class="ov__section-row">
             <h3 class="st-section-title">消费趋势</h3>
-            <div class="ov__seg">
-              <a-radio-group v-model="trendDays" type="button" size="small">
-                <a-radio :value="7">近7天</a-radio>
-                <a-radio :value="30">近30天</a-radio>
-              </a-radio-group>
-            </div>
+            <a-radio-group v-model="trendDays" type="button" size="small">
+              <a-radio :value="7">近 7 天</a-radio>
+              <a-radio :value="30">近 30 天</a-radio>
+            </a-radio-group>
+          </div>
+          <a-spin v-if="hasTrend" :loading="trendLoading" class="ov__chart-wrap">
+            <v-chart class="ov__chart" :option="trendOption" autoresize />
+          </a-spin>
+          <span v-else class="ov__note">{{ trendLoading ? '加载中…' : recentlyPaid ? '最近调用稍后计入' : '这段时间暂无消费' }}</span>
+        </div>
+        <div v-if="hasDistribution" class="st-card">
+          <div class="ov__section-row">
+            <h3 class="st-section-title">消费分布 <span class="ov__note">近 {{ trendDays }} 天</span></h3>
+            <a-radio-group v-if="topSellers.length && topModels.length" v-model="spendBy" type="button" size="small">
+              <a-radio value="seller">按卖家</a-radio>
+              <a-radio value="model">按模型</a-radio>
+            </a-radio-group>
+            <span v-else class="ov__note">{{ spendBy === 'seller' ? '按卖家' : '按模型' }}</span>
           </div>
           <a-spin :loading="trendLoading" class="ov__chart-wrap">
-            <a-alert v-if="trendError" type="error">{{ trendError }} <a-link @click="loadTrend">重试</a-link></a-alert>
-            <EmptyState
-              v-else-if="!buyHasData && !trendLoading"
-              compact
-              :title="recentCalls ? '最近的调用稍后计入走势' : '暂无调用记录'"
-              :description="recentCalls ? '走势约 5 分钟更新一次，逐笔记录见上方成交记录和用量明细。' : '选择模型并创建 API Key 后即可开始调用。'"
-            >
-              <a-button v-if="recentCalls" type="primary" @click="router.push('/buy/usage')">查看用量明细</a-button>
-              <a-button v-else type="primary" @click="router.push('/hall')">浏览模型</a-button>
-            </EmptyState>
-            <v-chart v-else class="ov__chart" :option="trendOption" autoresize />
+            <v-chart class="ov__chart" :option="spendOption" autoresize />
           </a-spin>
-        </div>
-        <div class="st-card">
-          <div class="ov__section-row">
-            <h3 class="st-section-title">消费分布 <span class="ov__sub">近 {{ trendDays }} 天</span></h3>
-            <div class="ov__seg">
-              <a-radio-group v-model="spendBy" type="button" size="small">
-                <a-radio value="seller">按卖家</a-radio>
-                <a-radio value="model">按模型</a-radio>
-              </a-radio-group>
-            </div>
-          </div>
-          <EmptyState v-if="!spendRows.length && !trendLoading" compact title="暂无消费" description="产生调用后将按卖家和模型展示消费分布。">
-            <a-button @click="router.push('/hall')">浏览模型</a-button>
-          </EmptyState>
-          <v-chart v-else class="ov__chart" :option="spendOption" autoresize />
         </div>
       </div>
     </template>
@@ -433,33 +431,41 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.ov__who { font-size: 14px; color: var(--st-text-2); margin-left: 12px; }
 .ov__todos {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 16px;
   background: var(--st-warning-light); border: 1px solid #FAECD8; border-radius: var(--st-radius-card); font-size: 13px;
 }
 .ov__todos-icon { color: var(--st-warning); }
-.ov__todos.is-danger { background: var(--st-danger-light); border-color: #FDE2E2; margin-bottom: 8px; }
+.ov__todos.is-danger { background: var(--st-danger-light); border-color: #FDE2E2; }
 .ov__todos.is-danger .ov__todos-icon { color: var(--st-danger); }
 .ov__todo { font-size: 13px; }
 .ov__dot { color: var(--st-text-4); }
-.ov__block { display: block; }
-.ov__cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-.ov-card__head { display: flex; align-items: center; gap: 6px; }
-.ov-card__link { margin-left: auto; font-size: 12px; }
-/* 卡片固定高 104px，脚注只能一行：不换行，放不下时省略（悬停看全文） */
-.ov-card__foot { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-stat-card__value.is-red { color: var(--st-danger); }
-.st-stat-card__value.is-orange { color: var(--st-warning); }
-.ov__section-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ov__section-row .st-section-title { margin-bottom: 18px; }
-.ov__section-row > .arco-link, .ov__seg { margin-bottom: 18px; }
-.ov__seg { display: flex; gap: 8px; }
-.ov__sub { font-size: 12px; font-weight: 400; color: var(--st-text-3); margin-left: 6px; }
-.ov__grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+.ov__metrics, .ov__details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 36px; }
+.ov__metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--st-text-2); font-size: 13px; }
+.ov__metric strong { color: var(--st-text-1); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov__details { margin-top: 10px; gap: 4px 28px; }
+.ov__details, .ov__metric small, .ov__note { font-size: 12px; color: var(--st-text-3); }
+.ov__section-row .ov__note { font-weight: 400; }
+.ov__help { cursor: help; }
+.ov__metric .is-red { color: var(--st-danger); }
+.is-orange { color: var(--st-tag-orange); }
+.is-green { color: var(--st-success); }
+.ov__grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.ov__grid:empty { display: none; }
+.ov__grid > :only-child { grid-column: 1 / -1; }
+.ov__section-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.ov__section-row .st-section-title { margin-bottom: 0; }
+.ov__compact { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
+.ov__compact .ov__section-row { margin-bottom: 0; }
 .ov__chart-wrap { display: block; }
 .ov__chart { height: 260px; width: 100%; }
-.st-stat-card__value.is-green { color: var(--st-success); }
-.ov-card__help { color: var(--st-text-4); font-size: 13px; cursor: help; }
-.ov-card__src small { font-size: 13px; color: var(--st-text-3); font-family: var(--st-font); }
+@media (max-width: 1080px) {
+  .ov__grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .ov__metrics { gap: 10px 24px; }
+  .ov__metric:first-child { width: 100%; }
+  .ov__metric strong { font-size: 15px; }
+  .ov__metric small { flex-basis: 100%; }
+}
 </style>

@@ -11,6 +11,7 @@
  * - 支持 Idempotency-Key（收入转余额必填）、ETag（行情表）、FormData（文件上传）。
  * - /api/auth/* 带设备 ID 头 X-ST-Device-Id（utils/device.ts）。
  */
+import { VERIFICATION_HEADER, verificationPurpose, verifyDevice } from './deviceVerification'
 import { ApiError, parseErrorBody } from './errors'
 import { showApiError } from './error-toast'
 import { DEVICE_HEADER, deviceId } from '@/utils/device'
@@ -156,6 +157,19 @@ export async function requestRaw<T>(method: string, path: string, opts: RequestO
       requestId: err?.request_id ?? res.headers.get('X-ST-Request-Id') ?? undefined,
       body: err,
     })
+    const purpose = verificationPurpose(upper, url, err?.next)
+    if (purpose && res.status === 403 && !headers[VERIFICATION_HEADER]) {
+      const result = await verifyDevice(purpose, (code) => requestRaw<T>(upper, path, {
+        ...opts,
+        // 重试沿用第一次提交的 JSON 和幂等键，避免等待验证码时表单变化。
+        body: typeof body === 'string' ? JSON.parse(body) : body,
+        idempotencyKey: headers['Idempotency-Key'],
+        headers: { ...opts.headers, [VERIFICATION_HEADER]: code },
+      }), opts.signal)
+      if (!result) throw new ApiError({ status: 0, code: 'aborted' })
+      return result
+    }
+    if (purpose && headers[VERIFICATION_HEADER]) throw apiErr
     if (res.status === 401 && !opts.skipAuthRedirect) {
       unauthorizedHandler?.(scope)
       throw apiErr // 跳登录本身就是提示，不再弹 Message

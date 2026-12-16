@@ -402,7 +402,7 @@ func sellerBlock(ctx context.Context, q db.Querier, l *asset.Listing) string {
 	return ""
 }
 
-// GET /api/admin/reviews?status=pending|await_verify|need_more|approved|rejected|withdrawn|all&type=&model=&source=&risk_tag=&q=&page=&page_size=
+// GET /api/admin/reviews?status=pending|await_verify|need_more|approved|rejected|withdrawn|all&type=&model=&source=&ownership=&risk_tag=&q=&page=&page_size=
 // 默认只看「待审核」；排序：带「一致性存疑」的在最前，其次按已等待时长。
 func listReviews(d *app.Deps) http.Handler {
 	return httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
@@ -412,7 +412,11 @@ func listReviews(d *app.Deps) http.Handler {
 			return err
 		}
 		qv := r.URL.Query()
-		where := []string{"true"}
+		ownership, err := asset.ListingOwnershipSQL(qv.Get("ownership"))
+		if err != nil {
+			return err
+		}
+		where := []string{ownership}
 		var args []any
 		add := func(cond string, v any) {
 			args = append(args, v)

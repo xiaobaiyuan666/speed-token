@@ -23,6 +23,8 @@ import { formatFromNow, formatLatency, formatNumber, formatTime } from '@/utils/
 import TrendChart from './Overview/TrendChart.vue'
 import StatCards from './Overview/StatCards.vue'
 import FunnelCard from './Overview/FunnelCard.vue'
+import GiftFlowDrawer from './Overview/GiftFlowDrawer.vue'
+import MarketCashDrawer from './Overview/MarketCashDrawer.vue'
 import type { TrendDim } from './Overview/trend'
 import EngineTab from './Overview/EngineTab.vue'
 import ReasonModal from '@/components/ReasonModal.vue'
@@ -40,7 +42,8 @@ watch(
   (t) => (tab.value = t === 'engine' ? 'engine' : 'board'),
 )
 
-const range = ref<OverviewRange>('today')
+const initialRange = route.query.range
+const range = ref<OverviewRange>(initialRange === '7d' || initialRange === '30d' ? initialRange : 'today')
 const custom = ref<string[]>([])
 const data = ref<AdminOverview | null>(null)
 const loading = ref(false)
@@ -50,19 +53,26 @@ const engineRef = ref<InstanceType<typeof EngineTab> | null>(null)
 const money = computed(() => (data.value ? data.value.cards.gross_micros !== null : admin.hasRole(['finance'])))
 const ops = computed(() => (data.value ? data.value.health !== null : admin.hasRole(['ops'])))
 
+let latestLoad = 0
 async function load() {
-  if (range.value === 'custom' && custom.value.length !== 2) return
+  const id = ++latestLoad
+  if (range.value === 'custom' && custom.value?.length !== 2) {
+    loading.value = false
+    return
+  }
   loading.value = true
   error.value = ''
   try {
-    data.value = await getAdminOverview({
+    const report = await getAdminOverview({
       silent: true,
       query: { range: range.value, from: range.value === 'custom' ? custom.value[0] : undefined, to: range.value === 'custom' ? custom.value[1] : undefined },
     })
+    if (id === latestLoad) data.value = report
   } catch (e) {
+    if (id !== latestLoad) return
     error.value = (e as { display?: string }).display ?? '加载失败'
   } finally {
-    loading.value = false
+    if (id === latestLoad) loading.value = false
   }
 }
 function onRefresh() {
@@ -70,7 +80,9 @@ function onRefresh() {
   else load()
 }
 watch(range, (r) => {
-  if (r !== 'custom') load()
+  const next = r === '7d' || r === '30d' ? r : undefined
+  if (route.query.range !== next) void router.replace({ query: { ...route.query, range: next } })
+  load()
 })
 onMounted(load)
 
@@ -146,7 +158,7 @@ const rangeLabel = computed(() => {
   <div class="st-page">
     <PageHeader title="运营总览" description="看大盘、挂牌健康度。引擎实例、同步任务、对账水位与差异在「运行监控 › 运行与对账」。">
       <template #extra>
-        <a-space>
+        <a-space class="ov-tools" wrap>
           <template v-if="tab === 'board'">
             <a-radio-group v-model="range" type="button">
               <a-radio value="today">今天</a-radio>
@@ -169,13 +181,17 @@ const rangeLabel = computed(() => {
         <div v-if="data" class="ov">
           <!-- 统计卡片 -->
           <StatCards :data="data" />
-          <div class="ov-range">统计区间：{{ rangeLabel }}（北京时间）</div>
+          <div class="ov-range">
+            <span>统计区间：{{ rangeLabel }}（北京时间）</span>
+            <MarketCashDrawer v-if="money" :key="data.from + data.to" :from="data.from" :to="data.to" />
+          </div>
           <!-- 转化漏斗（自带 7 / 30 / 90 天切换，不跟上面的统计区间） -->
           <FunnelCard />
           <div v-if="data.trial_credit" class="ov-trial">
             近 7 天体验额度：发放 {{ formatNumber(data.trial_credit.granted_users) }} 人 / <Money :value="data.trial_credit.granted_micros" />，
             已用 <Money :value="data.trial_credit.used_micros" />，其中充值转化 {{ formatNumber(data.trial_credit.converted_users) }} 人
             <span v-if="trialSkipText" class="ov-muted">（没发：{{ trialSkipText }}）</span>
+            <GiftFlowDrawer v-if="money" />
           </div>
 
           <!-- 交易趋势 -->
@@ -305,7 +321,7 @@ const rangeLabel = computed(() => {
 .ov-tabs { margin-top: -4px; }
 .ov-spin { display: block; min-height: 300px; }
 .ov { display: flex; flex-direction: column; gap: 16px; }
-.ov-range { font-size: 12px; color: var(--st-text-3); margin-top: -8px; }
+.ov-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--st-text-3); margin-top: -8px; }
 .ov-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
 .ov-row > .ov-main:only-child { grid-column: 1 / -1; }
 .ov-main, .ov-side { min-width: 0; }
@@ -326,6 +342,15 @@ const rangeLabel = computed(() => {
 .ov-trial { margin: -6px 0 14px; font-size: 13px; color: var(--st-text-2); }
 .ov-small { font-size: 12px; }
 .ov-danger { color: var(--st-danger); }
+@media (max-width: 767px) {
+  .ov-tools { width: 100%; }
+  .ov-tools :deep(.arco-radio-button-content) { padding: 0 6px; white-space: nowrap; }
+  .ov-head { flex-wrap: wrap; gap: 6px; }
+  .ov-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 375px) {
+  .ov-tools :deep(.arco-radio-button-content) { padding: 0 3px; font-size: 13px; }
+}
 .ov-warn { color: var(--st-warning) !important; }
 .ov-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-v-green { color: var(--st-success); }

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
  * 供应商入驻（照百度词元所「申报 → 平台审核 → 签约」）：运营、财务、超管。
- * 页签：待初审 / 全部申请 / 已入驻供应商（地址栏 ?tab= 记住，运营总览待办直达）。初审通过即通过，「待复核」页签已取消（旧地址落到待初审）。
+ * 页签：待初审 / 待复核（多人模式）/ 全部申请 / 已入驻供应商，支持工作台直达。
  * 处理目标 3 个工作日，超过的整行浅红并标「已超 3 个工作日」，不会自动处理。
  * 通过后在详情里「生成采购单草稿」，进入现有采购单审批流（平台采购 → 采购单）。
  */
 import TabCount from '@/components/TabCount.vue'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAdminSessionStore } from '@/stores/admin-session'
+import { useAdminTodosStore } from '@/stores/admin-todos'
 import PageHeader from '@/components/PageHeader.vue'
 import CopyText from '@/components/CopyText.vue'
 import { listAdminSupplierApps, listSupplierProfiles, type SupplierAppBrief, type SupplierProfile } from '@/api/admin/suppliers'
@@ -22,10 +24,22 @@ import { useRowClick } from '@/composables/row-click'
 import { useAutoQuery } from '@/composables/auto-query'
 
 type Tab = 'initial' | 'review' | 'all' | 'profiles'
-const TABS: Tab[] = ['initial', 'all', 'profiles']
+const admin = useAdminSessionStore()
+const todos = useAdminTodosStore()
+const canReview = computed(() => !admin.singleAdmin && admin.hasRole(['finance']))
 const route = useRoute()
 const router = useRouter()
-const tab = ref<Tab>(TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'initial')
+function fromQuery(): Tab {
+  const key = route.query.tab
+  if (key === 'review' && canReview.value) return key
+  return key === 'all' || key === 'profiles' ? key : 'initial'
+}
+const tab = ref<Tab>(fromQuery())
+watch(fromQuery, (next) => {
+  if (tab.value === next) return
+  tab.value = next
+  reload()
+})
 const filters = reactive({ q: '', status: '' })
 const counts = reactive<{ initial: number | null; review: number | null }>({ initial: null, review: null })
 
@@ -40,9 +54,8 @@ const apps = usePaged<SupplierAppBrief>((pq) =>
 const profiles = usePaged<SupplierProfile>((pq) => listSupplierProfiles(pq))
 
 async function loadCounts() {
-  const [i, r] = await Promise.all(
-    (['initial', 'review'] as const).map((t) => countOf(() => listAdminSupplierApps({ todo: t, page_size: 1 }, { silent: true }))),
-  )
+  const count = (todo: 'initial' | 'review') => countOf(() => listAdminSupplierApps({ todo, page_size: 1 }, { silent: true }))
+  const [i, r] = await Promise.all([count('initial'), canReview.value ? count('review') : null])
   Object.assign(counts, { initial: i, review: r })
 }
 function reload() {
@@ -62,6 +75,7 @@ function open(id: string) {
 // 链接直达 ?id=sap_…（旧链接 ?open= 同样认）：抽屉按编号自己取详情
 useDrawerId({ visible: () => drawer.value, id: () => currentId.value, open, prefixes: ['sap_'] })
 function onChanged() {
+  void todos.load()
   reload()
   loadCounts()
 }
@@ -89,6 +103,7 @@ const appsQuery = useAutoQuery({ instant: () => [filters.status], text: () => [f
       <div class="sx-quick">
         <a-tabs v-model:active-key="tab" type="rounded" class="st-status-tabs" @change="onTab">
           <a-tab-pane key="initial"><template #title>待初审<TabCount :count="counts.initial" /></template></a-tab-pane>
+          <a-tab-pane v-if="canReview" key="review"><template #title>待复核<TabCount :count="counts.review" /></template></a-tab-pane>
           <a-tab-pane key="all" title="全部申请" />
           <a-tab-pane key="profiles" title="已入驻供应商" />
         </a-tabs>

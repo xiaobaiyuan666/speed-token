@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,15 @@ import (
 func TestWiringMockpayAndUsageCallback(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
-	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:16379", DB: 15})
+	redisURL := os.Getenv("ST_TEST_REDIS_URL")
+	if redisURL == "" {
+		redisURL = "redis://127.0.0.1:16379/15"
+	}
+	opt, err := redis.ParseURL(redisURL)
+	if err != nil {
+		t.Fatal("ST_TEST_REDIS_URL 格式无效")
+	}
+	rdb := redis.NewClient(opt)
 	defer rdb.Close()
 	cfg := &config.Config{Env: "dev", EngineCallbackHeader: "x-st-callback-secret", EngineCallbackToken: "test-callback-secret",
 		GatewayTMax: 10 * time.Minute, BudgetSyncThreshold: 10_000}

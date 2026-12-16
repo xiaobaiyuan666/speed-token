@@ -563,6 +563,19 @@ func (s *Service) listDeductions(w http.ResponseWriter, r *http.Request, supplie
 		default:
 			return httpx.BadRequest("todo 取 review、approve、appealed、recovery、overdue、expired")
 		}
+		if q.Get("for_me") == "1" {
+			st, err := staffOf(r)
+			if err != nil {
+				return err
+			}
+			if st.Role != enum.RoleSuper && (st.Role != enum.RoleFinance || q.Get("todo") == "approve") {
+				conds = append(conds, "false")
+			}
+			add("created_by IS DISTINCT FROM ?", st.ID)
+			if q.Get("todo") == "approve" {
+				add("reviewed_by IS DISTINCT FROM ?", st.ID)
+			}
+		}
 	}
 	where := strings.Join(conds, " AND ")
 	ctx := r.Context()
@@ -794,6 +807,11 @@ func (s *Service) handleDeductionApprove(w http.ResponseWriter, r *http.Request)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE po_deductions SET approved_by = $2, approved_at = $3, version = version + 1 WHERE id = $1`, d.ID, actor, now); err != nil {
 			return err
+		}
+		if strings.TrimSpace(req.Note) != "" {
+			if err := event(ctx, tx, p.ID, 0, 0, "approval_note", enum.ActorStaff, actor, d.No+"："+req.Note); err != nil {
+				return err
+			}
 		}
 		return notifyDeduction(ctx, tx, p, d, days, now)
 	})

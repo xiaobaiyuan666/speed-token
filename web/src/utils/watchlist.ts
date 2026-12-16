@@ -1,5 +1,5 @@
 /**
- * 自选（登录后合并本机自选并保存到账号）的纯函数。
+ * 只有游客自选在登录时整份合并。账号已有副本只用于显示，后续只提交明确改动。
  * 本机：localStorage `st-hall-watchlist`（字符串数组）；账号：GET/PUT /api/console/hall/watchlist。
  * 合并口径与后端 market.MergeWatch 一致：前一个列表在前保持顺序，后一个列表里没有的按顺序追加；去空白、去重。
  */
@@ -42,6 +42,7 @@ export function toggleWatch(list: readonly string[], code: string): string[] {
 
 /** 本机存的自选归哪个账号：没有 = 游客时加的；有 = 登录后与该账号同步过的副本 */
 export const WATCH_OWNER_KEY = 'st-hall-watchlist-owner'
+export const WATCH_PENDING_KEY = 'st-hall-watchlist-pending'
 
 /** 截到上限（与后端一致 200 条；超了 PUT 会 400，且被静默吞掉、永远同步不上） */
 export function capWatchlist(list: readonly string[]): string[] {
@@ -54,28 +55,53 @@ export function toggleWatchCapped(list: readonly string[], code: string): string
   return toggleWatch(list, code)
 }
 
-/** 登录时本机列表能不能并进账号：只有游客时加的（没有归属），或本来就是这个账号的副本 */
+/** 只有游客或同一账号可沿用本机显示副本。 */
 export function localMergeable(owner: string | null, account: string): boolean {
   return !owner || owner === account
 }
 
-/**
- * 合并请求在途时用户又切换过的模型：以服务端合并结果为底，把这些模型按「现在本机的状态」补上或去掉。
- * server：合并接口返回的列表；current：本机现在的列表；toggled：在途期间切换过的模型。返回最终列表与是否要再写一次账号。
- */
-export function replayToggles(server: readonly string[], current: readonly string[], toggled: readonly string[]): { list: string[]; changed: boolean } {
-  let list = mergeWatchlists(server)
-  let changed = false
-  for (const code of new Set(toggled)) {
-    const want = current.includes(code)
-    const has = list.includes(code)
-    if (want && !has && list.length < MAX_WATCHLIST) {
-      list = [...list, code]
-      changed = true
-    } else if (!want && has) {
-      list = list.filter((c) => c !== code)
-      changed = true
-    }
+/** 以模型为单位记录最后一次明确选择。重复提交同一增删操作不会反转星标。 */
+export type WatchChanges = Map<string, boolean>
+
+export function initialWatchChanges(
+  account: string, owner: string | null, local: readonly string[], raw: string | null,
+): WatchChanges {
+  const pending: WatchChanges = new Map()
+  if (!owner) {
+    for (const code of local) pending.set(code, true)
+  } else if (owner === account && raw) {
+    try {
+      const stored = JSON.parse(raw)
+      if (stored?.owner !== account || !Array.isArray(stored.changes)) return pending
+      for (const item of stored.changes) {
+        if (!Array.isArray(item) || item.length !== 2) continue
+        const [code, added] = item
+        if (typeof code === 'string' && code.length <= 128 && code.trim() && typeof added === 'boolean') {
+          pending.set(code.trim(), added)
+        }
+      }
+    } catch { /* 损坏的缓存不能变成一次写入 */ }
   }
-  return { list, changed }
+  return pending
+}
+
+export function splitWatchChanges(changes: WatchChanges) {
+  const add: string[] = []
+  const remove: string[] = []
+  for (const [code, wanted] of changes) (wanted ? add : remove).push(code)
+  return { add, remove }
+}
+
+/** 同步返回时只确认发出过且仍符合当前意图的变更，保留请求在途期间的新操作。 */
+export function reconcileWatchlist(server: readonly string[], pending: WatchChanges, sent: WatchChanges) {
+  const remaining = new Map(pending)
+  for (const [code, wanted] of sent) {
+    if (remaining.get(code) === wanted) remaining.delete(code)
+  }
+  const next = new Set(server)
+  for (const [code, wanted] of remaining) {
+    if (wanted) next.add(code)
+    else next.delete(code)
+  }
+  return { list: [...next], remaining }
 }

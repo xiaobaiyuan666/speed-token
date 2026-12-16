@@ -94,9 +94,10 @@ func (s *Service) scanWindow(ctx context.Context, runID int64, from, to time.Tim
 			if !ev.HasUsage || !ev.Success {
 				continue
 			}
-			// 回调已到（处理中或已处理）的，让回调优先补录
+			// 回调优先补录。已确认缺少用量的回调无法入账，应交给 SpendLogs 兜底。
 			var cb bool
-			if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM usage_events_raw WHERE litellm_call_id = $1 AND source = $2)`,
+			if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM usage_events_raw
+				WHERE litellm_call_id = $1 AND source = $2 AND (processed_at IS NULL OR error IS DISTINCT FROM 'no_usage'))`,
 				ev.CallID, enum.EventCallback).Scan(&cb); err != nil {
 				return st, err
 			}
@@ -283,7 +284,7 @@ func (s *Service) reconcileDay(ctx context.Context, dayStart time.Time) (RunStat
 	if err != nil {
 		return st, err
 	}
-	bad, err := s.listingSums(ctx, id, dayStart, dayEnd)
+	bad, err := s.listingSums(ctx, id, dayStart, dayEnd, scanEnd)
 	if err != nil {
 		return st, err
 	}
@@ -299,7 +300,7 @@ func (s *Service) reconcileDay(ctx context.Context, dayStart time.Time) (RunStat
 
 // listingSums 按 listing 汇总比较业务侧 Σengine_cost 与 SpendLogs Σspend（只比两边都有的 call id；缺行计入差值监控，不算差异）。
 // 返回差异超过 recon_tolerance 的 listing。
-func (s *Service) listingSums(ctx context.Context, runID int64, from, to time.Time) (map[int64]bool, error) {
+func (s *Service) listingSums(ctx context.Context, runID int64, dayStart, dayEnd, scanEnd time.Time) (map[int64]bool, error) {
 	tolPPM := int64(100)
 	if s.Settings != nil {
 		if v, err := s.Settings.Int64(ctx, "recon_tolerance_ppm"); err == nil {
@@ -310,7 +311,9 @@ func (s *Service) listingSums(ctx context.Context, runID int64, from, to time.Ti
 	sums := map[int64]*agg{}
 	cursor := ""
 	for {
-		evs, next, err := s.Spend.PullUsage(ctx, from, to, cursor, 2000)
+		// 网关在午夜前收到的请求可能在次日才到引擎。扫描范围包含次日的缓冲窗口，
+		// 汇总归属仍以业务请求时间为准，与 markReconciled 使用同一个半开区间。
+		evs, next, err := s.Spend.PullUsage(ctx, dayStart, scanEnd, cursor, 2000)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +330,8 @@ func (s *Service) listingSums(ctx context.Context, runID int64, from, to time.Ti
 		}
 		if len(callIDs) > 0 {
 			rows, err := s.DB.Query(ctx, `SELECT litellm_call_id, listing_id, engine_cost FROM usage_records
-				WHERE litellm_call_id = ANY($1) AND engine_cost IS NOT NULL AND listing_id IS NOT NULL`, callIDs)
+				WHERE litellm_call_id = ANY($1) AND engine_cost IS NOT NULL AND listing_id IS NOT NULL
+				  AND request_time >= $2 AND request_time < $3`, callIDs, dayStart, dayEnd)
 			if err != nil {
 				return nil, err
 			}
@@ -357,7 +361,7 @@ func (s *Service) listingSums(ctx context.Context, runID int64, from, to time.Ti
 		cursor = next
 	}
 	bad := map[int64]bool{}
-	day := from.In(clock.Shanghai).Format("2006-01-02")
+	day := dayStart.In(clock.Shanghai).Format("2006-01-02")
 	for lid, a := range sums {
 		diff := a.biz - a.eng
 		if diff < 0 {

@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IconMenuFold, IconMenuUnfold } from '@arco-design/web-vue/es/icon'
 import { useSessionStore } from '@/stores/session'
-import { showWorkbenchSwitch, useWorkbenchStore, WORKSPACE_HOME, WORKSPACE_LABEL, type Workspace } from '@/stores/workbench'
+import { useWorkbenchStore, WORKSPACE_HOME, WORKSPACE_LABEL, type Workspace } from '@/stores/workbench'
 import { useSellerTodosStore } from '@/stores/seller-todos'
 import { useIsMobile } from '@/composables/viewport'
 import { useTableCards } from '@/composables/table-cards'
@@ -15,7 +15,7 @@ import SiteBeian from '@/components/SiteBeian.vue'
 import ContactPlatformModal from '@/components/ContactPlatformModal.vue'
 import { openContact } from '@/composables/contact'
 import ConsoleTopbar from './ConsoleTopbar.vue'
-import { BUYER_MENU, SELLER_MENU, isGroup, type MenuItem } from './menus'
+import WorkspaceMenu from './WorkspaceMenu.vue'
 import { sellerMenuOf } from './sections'
 import SectionTabs from './SectionTabs.vue'
 import { pageRefreshKey } from '@/utils/page-refresh'
@@ -30,30 +30,15 @@ const guestMode = computed(() => !session.loggedIn)
 const publicPage = computed(() => route.meta.access === 'guest')
 const workspace = computed<Workspace>(() => route.meta.workspace ?? workbench.current)
 const isSeller = computed(() => workspace.value === 'seller')
-/** 侧栏工作台名与顶栏切换同一条件 */
-const showWsName = computed(() => isSeller.value || showWorkbenchSwitch(session.account, route.path))
 /** 游客页脚「成为卖家」：卖家中心要登录，先进验证码登录，登录后回 /sell（与模型列表「我要卖」同一去向，stores/workbench sellEntry） */
 const becomeSellerLink = { path: '/login', query: { mode: 'code', redirect: WORKSPACE_HOME.seller } }
 const sellerTodos = useSellerTodosStore()
-const isSupplier = computed(() => !!sellerTodos.data?.is_supplier)
-/** 卖家中心：按是否平台供应商筛菜单项；空分组不显示 */
-const menu = computed(() => {
-  if (!isSeller.value) return BUYER_MENU
-  const keep = (m: MenuItem) =>
-    (!m.supplier || (m.supplier === 'only' ? isSupplier.value : !isSupplier.value)) &&
-    // 认定程序：只在有过记录时显示（停在该页时也显示，免得高亮落空）
-    (m.onlyWith !== 'cases' || sellerTodos.hasCases || route.path === m.path)
-  return SELLER_MENU.map((e) => (isGroup(e) ? { ...e, items: e.items.filter(keep) } : e)).filter((e) => !isGroup(e) || e.items.length)
-})
-const badgeOf = (m: MenuItem) => {
-  const disputes = sellerTodos.data?.disputes_to_reply ?? 0
-  if (m.badge === 'disputes') return disputes
-  if (m.badge === 'cases') return sellerTodos.casesToAppeal()
-  if (m.badge === 'all-disputes') return disputes + sellerTodos.casesToAppeal()
-  return 0
-}
 /** 横幅（卖出冻结的沿用下面的 showFrozenBanner） */
-const banners = computed(() => (isSeller.value && session.loggedIn ? (sellerTodos.data?.banners ?? []).filter((b) => b.type !== 'sell_frozen') : []))
+const banners = computed(() => {
+  if (!isSeller.value || !session.loggedIn) return []
+  const inRecovery = route.path === '/sell/listings' && route.query.status === 'paused'
+  return (sellerTodos.data?.banners ?? []).filter(b => b.type !== 'sell_frozen' && !(inRecovery && b.type === 'paused_by_system'))
+})
 function loadSellerTodos(force = false) {
   if (isSeller.value && session.loggedIn && (session.sellAccess || session.sellFrozen)) void sellerTodos.load(force)
 }
@@ -63,8 +48,6 @@ const pendingMenu = ref<string | null>(null)
 const shownMenu = computed(() => pendingMenu.value ?? activeMenu.value)
 /** 平台托管账号：只能由超管从管理端进入，常驻提示当前身份 */
 const managedSession = computed(() => session.loggedIn && !!session.account?.managed_by_platform)
-/** 卖家中心未开通卖出：sellGated 的菜单项置灰 */
-const itemDisabled = (item: MenuItem) => !!item.sellGated && !session.sellAccess
 const showFrozenBanner = computed(() => isSeller.value && session.loggedIn && session.sellFrozen)
 
 // 侧栏收起：窗口 < 1200px 自动收起（04 0.6），也可手动切换
@@ -120,12 +103,8 @@ onBeforeUnmount(() => unreadTimer && clearInterval(unreadTimer))
 
 function go(path: string) {
   drawerOpen.value = false
-  if (path === '/hall') {
-    // 侧栏「模型」与顶栏「模型」一样固定进简洁视图；市场视图走顶栏「市场」
-    if (route.path !== '/hall' || route.query.view !== 'simple') nav(path, { path: '/hall', query: { view: 'simple' } })
-    return
-  }
-  if (path !== route.path) nav(path, path)
+  // 同一路径的成交明细、质量申诉等子页可能归在另一个菜单。
+  if (path !== route.path || path !== activeMenu.value) nav(path, path)
 }
 /** 托管会话「返回管理端」：管理端会话独立（另一套 Cookie），直接回托管账号页 */
 function backToAdmin() {
@@ -153,28 +132,7 @@ const desktopHint = computed(() => (isMobile.value && !guestMode.value ? route.m
     <ConsoleTopbar :workspace="workspace" :guest="guestMode" :mobile="isMobile" @open-menu="drawerOpen = true" />
 
     <aside v-if="!guestMode && !isMobile" class="st-sider" :aria-label="`${WORKSPACE_LABEL[workspace]}菜单`">
-      <div v-if="showWsName" class="st-sider__ws" :class="{ 'is-seller': isSeller }">
-        <span class="st-sider__ws-dot" />
-        <span class="st-sider__ws-name">{{ WORKSPACE_LABEL[workspace] }}</span>
-      </div>
-      <a-menu class="st-menu" :selected-keys="[shownMenu]" :collapsed="collapsed" :collapsed-width="64" @menu-item-click="go">
-        <template v-for="entry in menu" :key="isGroup(entry) ? entry.group : entry.path">
-          <a-menu-item-group v-if="isGroup(entry)" :title="entry.group">
-            <a-menu-item v-for="item in entry.items" :key="item.path" :disabled="itemDisabled(item)">
-              <template #icon><component :is="item.icon" /></template>
-              <a-tooltip v-if="itemDisabled(item)" content="开通卖出后可用" position="right"><span>{{ item.title }}</span></a-tooltip>
-              <template v-else>
-                {{ item.title }}<span v-if="badgeOf(item)" class="st-menu__badge">{{ badgeOf(item) }}</span>
-              </template>
-            </a-menu-item>
-          </a-menu-item-group>
-          <a-menu-item v-else :key="entry.path" :disabled="itemDisabled(entry)">
-            <template #icon><component :is="entry.icon" /></template>
-            <a-tooltip v-if="itemDisabled(entry)" content="开通卖出后可用" position="right"><span>{{ entry.title }}</span></a-tooltip>
-            <template v-else>{{ entry.title }}<span v-if="badgeOf(entry)" class="st-menu__badge">{{ badgeOf(entry) }}</span></template>
-          </a-menu-item>
-        </template>
-      </a-menu>
+      <WorkspaceMenu :seller="isSeller" :selected-keys="[shownMenu]" :collapsed="collapsed" @select="go" />
       <button type="button" class="st-sider__toggle" :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" @click="collapsed = !collapsed">
         <IconMenuUnfold v-if="collapsed" /><IconMenuFold v-else />
       </button>
@@ -189,33 +147,13 @@ const desktopHint = computed(() => (isMobile.value && !guestMode.value ? route.m
       unmount-on-close
       class="st-sider-drawer"
     >
-      <div v-if="showWsName" class="st-sider__ws" :class="{ 'is-seller': isSeller }">
-        <span class="st-sider__ws-dot" />
-        <span class="st-sider__ws-name">{{ WORKSPACE_LABEL[workspace] }}</span>
-      </div>
-      <a-menu class="st-menu st-menu--drawer" :selected-keys="[shownMenu]" :collapsed="false" :collapsed-width="64" @menu-item-click="go">
-        <template v-for="entry in menu" :key="isGroup(entry) ? entry.group : entry.path">
-          <a-menu-item-group v-if="isGroup(entry)" :title="entry.group">
-            <a-menu-item v-for="item in entry.items" :key="item.path" :disabled="itemDisabled(item)">
-              <template #icon><component :is="item.icon" /></template>
-              <a-tooltip v-if="itemDisabled(item)" content="开通卖出后可用" position="right"><span>{{ item.title }}</span></a-tooltip>
-              <template v-else>
-                {{ item.title }}<span v-if="badgeOf(item)" class="st-menu__badge">{{ badgeOf(item) }}</span>
-              </template>
-            </a-menu-item>
-          </a-menu-item-group>
-          <a-menu-item v-else :key="entry.path" :disabled="itemDisabled(entry)">
-            <template #icon><component :is="entry.icon" /></template>
-            <a-tooltip v-if="itemDisabled(entry)" content="开通卖出后可用" position="right"><span>{{ entry.title }}</span></a-tooltip>
-            <template v-else>{{ entry.title }}<span v-if="badgeOf(entry)" class="st-menu__badge">{{ badgeOf(entry) }}</span></template>
-          </a-menu-item>
-        </template>
-      </a-menu>
-      <nav class="st-drawer-links">
+      <WorkspaceMenu :seller="isSeller" :selected-keys="[shownMenu]" class="st-menu--drawer" @select="go" />
+      <nav class="st-drawer-links" @click="drawerOpen = false">
+        <router-link to="/hall">模型市场</router-link>
         <router-link to="/pricing">实时价格</router-link>
-        <router-link :to="{ path: '/hall', query: { view: 'market' } }">市场</router-link>
         <a :href="DOCS_URL" target="_blank" rel="noopener">文档</a>
         <router-link to="/help/billing">计费细则</router-link>
+        <router-link to="/status">服务状态</router-link>
       </nav>
     </a-drawer>
 
@@ -245,7 +183,7 @@ const desktopHint = computed(() => (isMobile.value && !guestMode.value ? route.m
           type="error"
           class="st-frozen-banner st-urgent-banner"
         >
-          <template v-if="b.type === 'paused_by_system'">有 {{ b.count }} 个挂牌被系统暂停，买家调用不到；看每个挂牌的「怎么办」处理。</template>
+          <template v-if="b.type === 'paused_by_system'">系统已暂停 {{ b.count }} 个挂牌，可查看恢复进度和处理方式。</template>
           <template v-else-if="b.type === 'arrears'">有欠款 <Money :value="b.amount_micros ?? 0" />，每天自动从待结算收入抵扣；抵完前不能申请结算。</template>
           <template v-else-if="b.type === 'po_overdue'">有逾期的平台采购追偿款 <Money :value="b.amount_micros ?? 0" /><template v-if="b.due_at">（截止 {{ b.due_at.slice(5, 10) }}）</template>，开放市场收入相应暂挂；请尽快付款。</template>
           <template #action>
@@ -279,27 +217,9 @@ const desktopHint = computed(() => (isMobile.value && !guestMode.value ? route.m
 .st-guest-foot__link { color: var(--st-text-2); margin-left: 4px; }
 .st-guest-foot { min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; font-size: 12px; color: var(--st-text-3); padding: 0 12px; box-sizing: border-box; }
 .st-guest-foot.st-beian-foot { min-height: 44px; }
-.st-sider__ws {
-  height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 24px;
-  font-size: 12px;
-  color: var(--st-text-3);
-  border-bottom: 1px solid var(--st-table-line);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.st-sider__ws-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--st-text-4); }
-.st-sider__ws.is-seller { color: var(--st-primary-active); }
-.st-sider__ws.is-seller .st-sider__ws-dot { background: var(--st-primary-fill); }
-.is-collapsed .st-sider__ws { justify-content: center; padding: 0; }
-.is-collapsed .st-sider__ws-name { display: none; }
 .st-frozen-banner { margin-top: 16px; }
 .st-urgent-banner + .st-urgent-banner { margin-top: 8px; }
 .st-managed-banner { font-weight: 600; }
 .st-drawer-links { display: flex; flex-direction: column; padding: 8px 16px 16px; border-top: 1px solid var(--st-table-line); }
 .st-drawer-links a { line-height: 40px; color: var(--st-text-2); text-decoration: none; font-size: 14px; padding-left: 8px; }
-.st-menu__badge { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--st-danger, #f53f3f); color: #fff; font-size: 11px; line-height: 16px; display: inline-block; text-align: center; }
 </style>

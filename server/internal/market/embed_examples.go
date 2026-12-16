@@ -14,12 +14,10 @@ func modelKind(m *catalog.Model) int16 { return catalog.KindOf(m) }
 // 对话模型返回 nil（沿用 Examples）。键：curl_embeddings / python_embeddings / typescript_embeddings，
 // curl_rerank / python_rerank / typescript_rerank。Key 用占位符 KeyPlaceholder，前端拿明文替换。
 func EmbedExamples(base, model string, kind int16, fallback bool) map[string]string {
-	fb, fbPy, fbTS := "", "", ""
-	if fallback {
-		fb = " \\\n  -H 'X-ST-Fallback: smart'"
-		fbPy = "\n    extra_headers={\"X-ST-Fallback\": \"smart\"},"
-		fbTS = "\n  headers: { 'X-ST-Fallback': 'smart' },"
-	}
+	return embedExamples(base, model, kind, exampleHeader(fallback, ""))
+}
+func embedExamples(base, model string, kind int16, h requestHeader) map[string]string {
+	fb, fbPy, fbTS := h.snippets()
 	k := KeyPlaceholder
 	switch kind {
 	case enum.ModelEmbedding:
@@ -34,9 +32,9 @@ func EmbedExamples(base, model string, kind int16, fallback bool) map[string]str
 	case enum.ModelRerank:
 		hdrPy := ""
 		hdrTS := ""
-		if fallback {
-			hdrPy = ", \"X-ST-Fallback\": \"smart\""
-			hdrTS = ", 'X-ST-Fallback': 'smart'"
+		if h.key != "" {
+			hdrPy = fmt.Sprintf(`, "%s": "%s"`, h.key, h.value)
+			hdrTS = fmt.Sprintf(`, '%s': '%s'`, h.key, h.value)
 		}
 		return map[string]string{
 			"curl_rerank": fmt.Sprintf("curl %s/v1/rerank \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'Content-Type: application/json'%s \\\n  -d '{\"model\": \"%s\", \"query\": \"法国的首都是哪里？\", \"documents\": [\"巴黎是法国的首都。\", \"长城很长。\", \"光合作用产生氧气。\"], \"top_n\": 2}'",

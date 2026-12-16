@@ -82,6 +82,9 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	// 自选存到账号（watchlist.go）
 	r.Console("GET /api/console/hall/watchlist", httpx.Handle(h.getWatchlist))
 	r.Console("PUT /api/console/hall/watchlist", httpx.Handle(h.putWatchlist))
+	r.Console("GET /api/console/hall/watch-alerts", httpx.Handle(h.getWatchAlerts))
+	r.Console("PUT /api/console/hall/watch-alerts", httpx.Handle(h.putWatchAlerts))
+	registerDemands(r, h)
 
 	r.Admin("GET /api/admin/market", app.Operator, httpx.Handle(h.adminMarket))
 	r.Admin("GET /api/admin/status-incidents", app.Operator, httpx.Handle(h.adminIncidents))
@@ -94,8 +97,12 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	// 可信报告、方法说明、卖家等级、卖家列表、申诉（trust_appeal.go）
 	h.agg = New(d)
 	registerTrust(r, h)
+	r.Public("GET /api/market/sellers/{seller_ref}", httpx.Handle(h.storefront))
+	registerSellerStore(r, h)
+	registerStoreFavorites(r, h)
 	// 卖家经营分析（seller_analytics.go）：GET /api/console/sell/analytics、…/analytics/listings/{id}
 	registerSellerAnalytics(r, h)
+	r.Console("GET /api/console/sell/opportunities", httpx.Handle(h.sellerOpportunities))
 }
 
 // Jobs 返回本模块的定时任务。
@@ -108,6 +115,10 @@ func Jobs(d *app.Deps) []app.Job {
 	return []app.Job{
 		{Name: "market.aggregate", Proc: app.ProcWorker, Every: every, Run: a.Run,
 			Doc: "从 listing_stats_5m 滚动求和到 listing_metrics，再汇总 market_model_stats（2.1）"},
+		{Name: "market.watch_alerts", Proc: app.ProcWorker, Every: every, Run: a.WatchAlertsJob,
+			Doc: "检查自选模型的有效供给与最低综合单价，按账号偏好发送恢复供应、降价站内信"},
+		{Name: "market.demand_alerts", Proc: app.ProcWorker, Every: every, Run: a.DemandAlertsJob,
+			Doc: "按卖家订阅汇总新匹配的可回应求购，最多每小时一封站内信"},
 		{Name: "market.metrics_history", Proc: app.ProcWorker, Every: time.Hour, Run: a.MetricsHistory,
 			Doc: "listing_metrics 按天快照到 listing_metrics_history"},
 		{Name: "market.trust_baselines", Proc: app.ProcWorker, Every: time.Hour, Run: a.TrustBaselinesJob,

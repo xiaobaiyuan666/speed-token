@@ -405,7 +405,7 @@ onMounted(async () => {
     </a-result>
 
     <a-spin v-else :loading="loading" class="wallet__spin">
-      <!-- 充过值、没绑邮箱的买家常驻提示（短信通知未接入，余额预警只能发站内信和邮件）；充值余额用到 0 或欠费时同样显示（emailTipShown） -->
+      <!-- 充过值、没绑邮箱的买家常驻提示；充值余额用到 0 或欠费时同样显示（emailTipShown） -->
       <a-alert v-if="emailTipShown" type="info" class="wallet__email-tip">
         当前账号未绑定邮箱，余额预警、Key 额度用尽只发站内信。绑定邮箱后可另发邮件提醒，避免调用因欠费中断。
         <template #action><a-button size="mini" type="primary" @click="router.push(BIND_EMAIL_TARGET)">绑定邮箱</a-button></template>

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 /**
  * 收入与结算（原「卖出收入」并入本页，/sell/income 重定向到这里）。
- * 顶部「收入进度」（Statements/MoneyPath.vue）：成交 → 待结算 → 可用（转入余额 / 申请结算）→ 已到账
- *   （累计已结算 + 累计转入余额，结算处理中挂在旁边）；代替原 5 张卡和「收入去向」说明框，数字一个不少（与钱包的卖出收入科目同一组数）。
+ * 顶部「收入进度」展示待结算、可用与两种收入去向，使用钱包的卖出收入科目。
  * 页签 3 个：收入明细（原收入流水：成交入账 / 按科目，?view=ledger）、结算与转入记录（原「结算申请」「转入记录」两个页签合成一个，按方式切换）、对账单。
  *   另有转入余额弹窗、发起结算申请弹窗；收款账户只在「卖家资料 › 收款账户」管理，页头按钮与结算申请弹窗里的「管理收款账户」跳过去。
  * 入口参数：?action=transfer 打开转入弹窗、?action=request 打开结算申请弹窗；?tab=flow|payouts|statements，
@@ -20,6 +19,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import Money from '@/components/Money.vue'
 import { useSessionStore } from '@/stores/session'
+import { kycTypeNum } from '@/utils/status'
 import {
   getSettlePrecheck,
   listLedger,
@@ -49,11 +49,10 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 
-/** 后端 kyc_type 是 individual / enterprise，兼容旧版 Account 的 1 / 2 */
-const accountExtra = computed(() => (session.account ?? {}) as unknown as { kyc_type?: unknown; sell_status?: string; sell_frozen_reason?: string | null })
-const kycIndividual = computed(() => accountExtra.value.kyc_type === 'individual' || accountExtra.value.kyc_type === 1)
+const accountExtra = computed(() => (session.account ?? {}) as unknown as { sell_status?: string; sell_frozen_reason?: string | null })
 /** 结算参数（GET /sell/eligibility）：读不到时按默认值（个人不能结算、最低 ¥100、每月 10 日） */
 const eligibility = ref<SellEligibility | null>(null)
+const kycIndividual = computed(() => (kycTypeNum(eligibility.value?.kyc_type) || session.kycLevel) === 1)
 /** 个人卖家且平台未开放个人结算：不能发起结算申请 */
 const individual = computed(() => kycIndividual.value && !eligibility.value?.individual_settlement_enabled)
 const statementDay = computed(() => eligibility.value?.statement_day ?? 10)
@@ -236,7 +235,7 @@ onMounted(async () => {
 
 <template>
   <div class="st-page">
-    <PageHeader title="收入与结算" description="卖出收入的结算进度：待结算、可用与已到账，以及转入余额、申请结算和对账单。">
+    <PageHeader title="收入与结算" description="核对每笔成交、冲正和应结金额，查看对账单与收入去向。">
       <template #extra>
         <!-- 转入余额、申请结算两个按钮在下方「收入进度」的「可用」里 -->
         <a-button v-if="!selfOp" @click="router.push(PAYOUT_PAGE)">收款账户</a-button>
@@ -289,9 +288,12 @@ onMounted(async () => {
         @transfer="openTransfer"
         @request="openRequest()"
         @requests="showPayouts('requests')"
+        @transfers="showPayouts('transfers')"
       />
       <div v-if="!individual && !selfOp" class="sm-path-note">
-        结算周期：每月 {{ statementDay }} 日出具上月对账单，确认并开票后申请结算。
+        每月 {{ statementDay }} 日出具上月对账单，确认并锁定后可申请结算。
+        <template v-if="kycIndividual">个人卖家无需开票。</template>
+        <template v-else>企业卖家可在申请时或提交后上传发票。</template>
         <a-tooltip :content="`月末卖出约 15–25 天到账，月初卖出约 45–55 天（按观察期 ${holdDays} 天估算）`"><icon-question-circle style="color: var(--st-text-3); cursor: help" /></a-tooltip>
         <span v-if="settledPeriods !== null">已结算 {{ settledPeriods }} 期</span><span v-if="transferCount !== null"> · 已转入 {{ transferCount }} 笔</span>
       </div>
@@ -327,11 +329,11 @@ onMounted(async () => {
     </div>
 
     <div v-if="!selfOp" class="sm-foot">
-      当前为线下结算：企业卖家按月对账、开票后由平台对公打款。卖出收入转入余额后只能用于本平台消费，不可退款、不可再结算。
+      <template v-if="!kycIndividual">企业卖家按月对账、开票后由平台对公打款。</template>卖出收入转入余额后只能用于本平台消费，不可退款、不可再结算。
     </div>
 
     <TransferModal v-model:visible="transferVisible" :income="income" :cash-micros="cashMicros" @done="refreshAll" />
-    <CreateRequestModal v-if="!selfOp" v-model:visible="requestVisible" :preselect="requestPreselect" :settle-min-micros="settleMinMicros" @done="refreshAll" @manage-payout="onManagePayout" />
+    <CreateRequestModal v-if="!selfOp && !individual" v-model:visible="requestVisible" :personal="kycIndividual" :preselect="requestPreselect" :settle-min-micros="settleMinMicros" @done="refreshAll" @manage-payout="onManagePayout" />
   </div>
 </template>
 

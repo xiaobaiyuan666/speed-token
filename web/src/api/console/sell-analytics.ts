@@ -4,6 +4,7 @@
  * 没有数据时为 null（显示「—」）。
  */
 import { http, p, type RequestOptions } from '../http'
+import type { RecentQuality } from './sell-reports'
 import type { ID, Micro } from '../types'
 
 export type FailClass = 'rate_limited' | 'timeout' | 'upstream_5xx' | 'stream_broken' | 'rejected_4xx' | 'client_closed' | 'other'
@@ -51,7 +52,17 @@ export interface AnalyticsQuality {
   model_benchmark_window: '7d' | '30d'
 }
 
+/** 本期有正扣费的去重账号，以及至少两个北京自然日有扣费的账号。 */
+export interface BuyerCounts {
+  paid: number
+  repeat: number
+}
+
 export interface AnalyticsListing {
+  /** 仅波动挂牌返回相邻两小时质量，不随 7 / 30 天周期缩放。 */
+  recent?: RecentQuality
+  asset_id?: ID
+  buyers: BuyerCounts
   listing_id: ID
   short_code: string
   asset_name: string
@@ -70,6 +81,7 @@ export interface AnalyticsListing {
 }
 
 export interface AnalyticsModel {
+  buyers: BuyerCounts
   model_code: string
   listing_n: number
   route: RouteShare
@@ -83,6 +95,7 @@ export interface AnalyticsModel {
 }
 
 export interface AnalyticsDay {
+  paid_buyers: number
   day: string
   candidate_n: number
   selected_n: number
@@ -97,6 +110,10 @@ export interface AnalyticsDay {
 }
 
 export interface SellerAnalytics {
+  demands: { responded: number; charged: number }
+  buyers: BuyerCounts
+  truncated: boolean
+  available_models?: string[]
   days: number
   from: string
   to: string
@@ -109,7 +126,30 @@ export interface SellerAnalytics {
   notice: string
 }
 
+export interface PricePeriod {
+  in_micros: Micro
+  out_micros: Micro
+  cache_read_micros: Micro
+  cache_write_micros: Micro
+  cache_supported: boolean
+  calls: number
+  gross_micros: Micro
+  income_micros: Micro
+  buyers: BuyerCounts
+  crosses_day: boolean
+  excluded: number
+}
+
+export interface PriceEffect {
+  start: string
+  effective_at: string
+  end: string
+  before: PricePeriod
+  after: PricePeriod
+}
+
 export interface SellerListingAnalytics {
+  price_changes?: PriceEffect[]
   days: number
   from: string
   to: string

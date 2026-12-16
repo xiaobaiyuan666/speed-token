@@ -18,24 +18,18 @@ import (
 	"speedtoken/server/internal/platform/ids"
 )
 
-// 路由偏好：账号级（routing_prefs.route_prefs）与 Key 级（api_keys.route_prefs）。
+// 路由偏好由账号和 Key 分别存储，Key 按字段覆盖账号。
+// 字段为 nil 时继承，显式设置的 0、false 和空数组均生效。
 //
-//   - 排除卖家：按「路由卖家」（RouteSellerSQL）排除：普通挂牌 = 资产所有者；平台采购挂牌 = 平台自营卖家（不是供应商）。
-//     平台采购挂牌对买家展示为「SpeedToken 自营」、不公开供应商（02 §自营，照词元所），所以排除它就是排除整个自营
-//     （平台自有资产挂牌与各供应商的采购挂牌一起），不会连带排除供应商自己开的挂牌，也不能借此反推供应商。
-//     买家从「用过的卖家」或模型详情报价表里挑，传的是挂牌短码（或 lst_ ID），这里解析成路由卖家存下，via 留着那个短码只做展示（卖家 ID 不对买家公开）。
-//   - 单价上限：输入、输出单价（微元 / 百万 token）各一个全局上限，另可按模型设（按模型的覆盖全局；0 = 不限）。
-//   - 排序：balanced（默认 = 原智能路由权重）/ price（综合单价从低到高）/ ttft（24 小时首字延迟 P50 从低到高）/ throughput（输出吞吐从高到低）。
-//     Key 级自定义路由的优先级与权重优先于排序。
-//   - 只用数据政策声明「不留存」/「不用于训练」的挂牌（未声明的不算）。
-//   -：排序新增 stable（稳定优先：同一层级内 24 小时成功率从高到低、再首字延迟 P50 从低到高）；
-//     折扣上限 vendor_caps（厂商 → 比例 ppm，100000～1000000、步长 50000，即 1～10 折、步长 0.5 折）：挂牌综合单价（同市场比价权重，
-//     与「单价上限」一样按挂牌标价，不含附加提示词）超过「该模型官方参考价综合单价 × 比例」的不参与路由；厂商取模型目录 vendor 原值；
-//     比例 1000000（10 折）= 不限，存库时去掉；没有官方参考价（输入或输出参考价为 0）的模型不受限。
+//   - 两份名单按路由卖家筛选。普通挂牌归资产所有者，采购挂牌归平台自营，
+//     选择自营会覆盖平台自有及全部采购挂牌，不涉及供应商单独销售的挂牌。
+//     买家用挂牌短码或 lst_ ID 选择，存储时解析为路由卖家 ID，对外只返回短码与展示名。
+//     放行名单默认不限，显式空数组禁止自动选路。两份名单重叠时排除优先。
+//   - 单价上限按输入和输出分别设置，单位为微元 / 百万 token。模型设置覆盖全局，0 表示不限。
+//     折扣上限按厂商设置，比较挂牌与模型官方参考价的综合单价，权重同市场比价。
+//     两种上限均按挂牌标价计算，不含附加提示词。缺少官方参考价时跳过折扣上限。
+//   - 可要求挂牌明确声明不留存或不用于训练。Key 自定义路由按其优先级及权重排序。
 //
-// Key 级逐项覆盖账号级：某项在 Key 级出现（含 0、false、空数组）就以 Key 级为准，没出现沿用账号级。
-// 网关在鉴权那一次查询里把两份 JSON 一起读出，用 EffectivePrefs 合并；挂牌被偏好筛空时返回 503 并写明是哪一项（不悄悄放宽）。
-
 // 排序方式。
 const (
 	SortBalanced   = "balanced"
@@ -47,7 +41,7 @@ const (
 
 // 上限。
 const (
-	MaxExcludeSellers = 50
+	MaxRouteSellers   = 50
 	MaxModelCaps      = 50
 	MaxPriceCap       = 1_000_000_000_000 // 每百万 token 100 万元，防误填
 	MaxFallbackModels = 2                 // 跨模型回退链：每个模型最多 2 个备用模型
@@ -58,8 +52,8 @@ const (
 	VendorCapStep = 50_000
 )
 
-// ExcludedSeller 是一条「排除卖家」。
-type ExcludedSeller struct {
+// RouteSeller 是卖家名单中的一个路由主体。
+type RouteSeller struct {
 	SellerID int64  `json:"seller_id"`
 	Via      string `json:"via"` // 挑选时用的挂牌短码（展示用）
 }
@@ -72,7 +66,8 @@ type PriceCap struct {
 
 // RoutePrefs 是 route_prefs 列的存储形状；nil 字段 = 没设（Key 级时沿用账号级）。
 type RoutePrefs struct {
-	ExcludeSellers *[]ExcludedSeller    `json:"exclude_sellers,omitempty"`
+	AllowSellers   *[]RouteSeller       `json:"allow_sellers,omitempty"`
+	ExcludeSellers *[]RouteSeller       `json:"exclude_sellers,omitempty"`
 	MaxPriceIn     *int64               `json:"max_price_in,omitempty"`
 	MaxPriceOut    *int64               `json:"max_price_out,omitempty"`
 	ModelCaps      *map[string]PriceCap `json:"model_caps,omitempty"`
@@ -84,7 +79,7 @@ type RoutePrefs struct {
 
 // Empty 报告一项都没设。
 func (p *RoutePrefs) Empty() bool {
-	return p == nil || (p.ExcludeSellers == nil && p.MaxPriceIn == nil && p.MaxPriceOut == nil && p.ModelCaps == nil &&
+	return p == nil || (p.AllowSellers == nil && p.ExcludeSellers == nil && p.MaxPriceIn == nil && p.MaxPriceOut == nil && p.ModelCaps == nil &&
 		p.Sort == nil && p.NoRetention == nil && p.NoTraining == nil && p.VendorCaps == nil)
 }
 
@@ -112,6 +107,7 @@ func marshalPrefs(p *RoutePrefs) any {
 
 // EffectivePrefs 是合并后的生效偏好（网关用）。
 type EffectivePrefs struct {
+	AllowSellers   map[int64]bool // nil 为不限，空 map 仍是一份生效中的名单
 	ExcludeSellers map[int64]bool
 	MaxIn, MaxOut  int64
 	ModelCaps      map[string]PriceCap
@@ -132,6 +128,12 @@ func MergePrefs(acct, key *RoutePrefs) EffectivePrefs {
 			return acct
 		}
 		return nil
+	}
+	if p := pick(func(p *RoutePrefs) bool { return p.AllowSellers != nil }); p != nil {
+		e.AllowSellers = map[int64]bool{}
+		for _, s := range *p.AllowSellers {
+			e.AllowSellers[s.SellerID] = true
+		}
 	}
 	if p := pick(func(p *RoutePrefs) bool { return p.ExcludeSellers != nil }); p != nil && len(*p.ExcludeSellers) > 0 {
 		e.ExcludeSellers = map[int64]bool{}
@@ -200,6 +202,7 @@ type ModelCapInput struct {
 
 // PrefsInput 是 PUT 的部分更新：字段不出现 = 不改；出现且为 null = 清除（账号级回到默认，Key 级回到沿用账号级）。
 type PrefsInput struct {
+	AllowSellers   json.RawMessage `json:"allow_sellers"`
 	ExcludeSellers json.RawMessage `json:"exclude_sellers"` // ["短码" | "lst_…"]
 	MaxPriceIn     json.RawMessage `json:"max_price_in_micros_per_m"`
 	MaxPriceOut    json.RawMessage `json:"max_price_out_micros_per_m"`
@@ -212,7 +215,7 @@ type PrefsInput struct {
 
 // Any 报告请求里有没有任何一项偏好字段。
 func (in *PrefsInput) Any() bool {
-	return in.ExcludeSellers != nil || in.MaxPriceIn != nil || in.MaxPriceOut != nil || in.ModelCaps != nil ||
+	return in.AllowSellers != nil || in.ExcludeSellers != nil || in.MaxPriceIn != nil || in.MaxPriceOut != nil || in.ModelCaps != nil ||
 		in.Sort != nil || in.NoRetention != nil || in.NoTraining != nil || in.VendorCaps != nil
 }
 
@@ -317,19 +320,37 @@ func ApplyPrefsInput(ctx context.Context, q db.Querier, uid int64, base *RoutePr
 			out.VendorCaps = &m
 		}
 	}
-	if in.ExcludeSellers != nil {
-		out.ExcludeSellers = nil
-		if !isNull(in.ExcludeSellers) {
-			var refs []string
-			if json.Unmarshal(in.ExcludeSellers, &refs) != nil {
-				return nil, httpx.BadRequest("exclude_sellers 须是挂牌短码数组（从报价表或「用过的卖家」里选）")
-			}
-			list, err := resolveSellerRefs(ctx, q, uid, refs)
-			if err != nil {
-				return nil, err
-			}
-			out.ExcludeSellers = &list
+	applySellers := func(field string, raw json.RawMessage, dst **[]RouteSeller) error {
+		if raw == nil {
+			return nil
 		}
+		if isNull(raw) {
+			*dst = nil
+			return nil
+		}
+		var refs []string
+		if json.Unmarshal(raw, &refs) != nil {
+			return httpx.BadRequest(field + " 须是挂牌短码数组（从报价表或「用过的卖家」里选）")
+		}
+		if field == "allow_sellers" {
+			for _, ref := range refs {
+				if strings.TrimSpace(ref) == "" {
+					return httpx.BadRequest("放行名单的挂牌短码不能为空")
+				}
+			}
+		}
+		list, err := resolveSellerRefs(ctx, q, uid, refs)
+		if err != nil {
+			return err
+		}
+		*dst = &list
+		return nil
+	}
+	if err := applySellers("allow_sellers", in.AllowSellers, &out.AllowSellers); err != nil {
+		return nil, err
+	}
+	if err := applySellers("exclude_sellers", in.ExcludeSellers, &out.ExcludeSellers); err != nil {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -374,8 +395,8 @@ func parseVendorCaps(ctx context.Context, q db.Querier, raw json.RawMessage) (ma
 	return out, nil
 }
 
-// resolveSellerRefs 把挂牌短码 / lst_ ID 解析成资产所有者（同一所有者只留第一条）。
-func resolveSellerRefs(ctx context.Context, q db.Querier, uid int64, refs []string) ([]ExcludedSeller, error) {
+// resolveSellerRefs 把挂牌短码 / lst_ ID 解析成路由卖家（同一卖家只留第一条）。
+func resolveSellerRefs(ctx context.Context, q db.Querier, uid int64, refs []string) ([]RouteSeller, error) {
 	var lids []int64
 	var shorts []string
 	clean := make([]string, 0, len(refs))
@@ -391,8 +412,8 @@ func resolveSellerRefs(ctx context.Context, q db.Querier, uid int64, refs []stri
 			shorts = append(shorts, strings.ToLower(s))
 		}
 	}
-	if len(clean) > MaxExcludeSellers {
-		return nil, httpx.BadRequest(fmt.Sprintf("排除的卖家最多 %d 个", MaxExcludeSellers))
+	if len(clean) > MaxRouteSellers {
+		return nil, httpx.BadRequest(fmt.Sprintf("每份名单最多 %d 个卖家", MaxRouteSellers))
 	}
 	if shorts == nil {
 		shorts = []string{}
@@ -401,7 +422,7 @@ func resolveSellerRefs(ctx context.Context, q db.Querier, uid int64, refs []stri
 	if err != nil {
 		return nil, err
 	}
-	out := []ExcludedSeller{}
+	out := []RouteSeller{}
 	seen := map[int64]bool{}
 	for _, s := range clean {
 		var l *listingRow
@@ -414,13 +435,13 @@ func resolveSellerRefs(ctx context.Context, q db.Querier, uid int64, refs []stri
 			return nil, httpx.BadRequest("挂牌 " + s + " 不存在：请从报价表或「用过的卖家」里选")
 		}
 		if l.OwnerID == uid || l.SellerID == uid {
-			return nil, httpx.BadRequest("不需要排除自己：智能路由本来就不会选自己的挂牌")
+			return nil, httpx.BadRequest("不能选择自己，智能路由不会选自己的挂牌")
 		}
 		if seen[l.RouteSellerID] {
 			continue
 		}
 		seen[l.RouteSellerID] = true
-		out = append(out, ExcludedSeller{SellerID: l.RouteSellerID, Via: l.ShortCode})
+		out = append(out, RouteSeller{SellerID: l.RouteSellerID, Via: l.ShortCode})
 	}
 	return out, nil
 }
@@ -431,11 +452,11 @@ type SellerRef struct {
 	DisplayName string `json:"display_name"`
 }
 
-// RouteSellerSQL 是排除卖家用的「路由卖家」（要求查询里 l = listings、a = assets）：平台采购挂牌（po_item_id 非空）
+// RouteSellerSQL 是卖家名单用的「路由卖家」（要求查询里 l = listings、a = assets）：平台采购挂牌（po_item_id 非空）
 // 取挂牌主体 = 平台自营卖家，其余取资产所有者。网关在售表（gateway.Listing.RouteSellerID）用同一表达式，两边只比这一个身份。
 const RouteSellerSQL = `CASE WHEN l.po_item_id IS NOT NULL THEN l.seller_id ELSE COALESCE(a.seller_id, l.seller_id) END`
 
-// sellerDisplaySQL 是「排除卖家」里的卖家展示名（要求查询里 u = 挂牌卖家 users、a = assets、sp = 挂牌卖家 seller_profiles）：
+// sellerDisplaySQL 是名单里的卖家展示名（要求查询里 u = 挂牌卖家 users、a = assets、sp = 挂牌卖家 seller_profiles）：
 // 自营（平台采购挂牌，或挂牌卖家是平台自营卖家）一律为平台账号昵称，没有时「SpeedToken 自营」——同一个路由卖家只有一个名字；
 // 其余同报价表（market.poAssetName）：昵称，没有时用资产名。
 const sellerDisplaySQL = `CASE WHEN l.po_item_id IS NOT NULL OR COALESCE(sp.is_self_operated, false)
@@ -508,7 +529,7 @@ func RecentSellers(ctx context.Context, q db.Querier, uid int64) ([]RecentSeller
 		}
 		i, ok := idx[owner]
 		if !ok {
-			if len(out) >= MaxExcludeSellers {
+			if len(out) >= MaxRouteSellers {
 				continue
 			}
 			idx[owner] = len(out)
@@ -534,6 +555,7 @@ func contains(s []string, v string) bool {
 
 // RoutePrefsDTO 是一份偏好的展示（null = 没设）。
 type RoutePrefsDTO struct {
+	AllowSellers   []SellerRef      `json:"allow_sellers"`
 	ExcludeSellers []SellerRef      `json:"exclude_sellers"`
 	MaxPriceIn     *int64           `json:"max_price_in_micros_per_m"`
 	MaxPriceOut    *int64           `json:"max_price_out_micros_per_m"`
@@ -544,7 +566,7 @@ type RoutePrefsDTO struct {
 	VendorCaps     map[string]int64 `json:"vendor_caps"` // 厂商 → 比例 ppm（只含 < 10 折的项）；null = 没设
 }
 
-// PrefsView 把存储形状转成展示（排除卖家补上展示名）。
+// PrefsView 把存储形状转成展示（卖家名单补上展示名）。
 func PrefsView(ctx context.Context, q db.Querier, p *RoutePrefs) (RoutePrefsDTO, error) {
 	var out RoutePrefsDTO
 	if p == nil {
@@ -564,19 +586,30 @@ func PrefsView(ctx context.Context, q db.Querier, p *RoutePrefs) (RoutePrefsDTO,
 		}
 		sort.Slice(out.ModelCaps, func(i, j int) bool { return out.ModelCaps[i].ModelCode < out.ModelCaps[j].ModelCode })
 	}
-	if p.ExcludeSellers != nil {
-		out.ExcludeSellers = []SellerRef{}
-		shorts := make([]string, 0, len(*p.ExcludeSellers))
-		for _, s := range *p.ExcludeSellers {
-			shorts = append(shorts, s.Via)
+	if p.AllowSellers != nil || p.ExcludeSellers != nil {
+		var shorts []string
+		for _, list := range []*[]RouteSeller{p.AllowSellers, p.ExcludeSellers} {
+			if list != nil {
+				for _, seller := range *list {
+					shorts = append(shorts, seller.Via)
+				}
+			}
 		}
 		names, err := SellerDisplayNames(ctx, q, shorts)
 		if err != nil {
 			return out, err
 		}
-		for _, s := range *p.ExcludeSellers {
-			out.ExcludeSellers = append(out.ExcludeSellers, SellerRef{Ref: s.Via, DisplayName: names[s.Via]})
+		refs := func(list *[]RouteSeller) []SellerRef {
+			if list == nil {
+				return nil
+			}
+			out := make([]SellerRef, 0, len(*list))
+			for _, s := range *list {
+				out = append(out, SellerRef{Ref: s.Via, DisplayName: names[s.Via]})
+			}
+			return out
 		}
+		out.AllowSellers, out.ExcludeSellers = refs(p.AllowSellers), refs(p.ExcludeSellers)
 	}
 	return out, nil
 }
@@ -641,10 +674,13 @@ func effectiveView(ctx context.Context, q db.Querier, acct, key *RoutePrefs) (Ro
 		}
 		return nil
 	}
+	if p := pickAll(func(p *RoutePrefs) bool { return p.AllowSellers != nil }); p != nil {
+		merged.AllowSellers = p.AllowSellers
+	}
 	if p := pickAll(func(p *RoutePrefs) bool { return p.ExcludeSellers != nil }); p != nil {
 		merged.ExcludeSellers = p.ExcludeSellers
 	} else {
-		merged.ExcludeSellers = &[]ExcludedSeller{}
+		merged.ExcludeSellers = &[]RouteSeller{}
 	}
 	zero, f, bal := int64(0), false, SortBalanced
 	merged.MaxPriceIn, merged.MaxPriceOut, merged.Sort, merged.NoRetention, merged.NoTraining = &zero, &zero, &bal, &f, &f

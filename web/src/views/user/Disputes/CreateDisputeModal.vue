@@ -10,11 +10,18 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { useRouter } from 'vue-router'
 import Money from '@/components/Money.vue'
-import { createDispute, DISPUTE_REASON_LABEL, type Dispute, type DisputeReason } from '@/api/console/disputes'
+import { createDispute, DISPUTE_REASON_LABEL, type DisputeReason } from '@/api/console/disputes'
 import type { UploadedFile } from '@/api/console/files'
 import EvidenceUpload from './EvidenceUpload.vue'
 import { errMsg } from '../Usage/util'
 import { groupBySeller } from './group'
+
+export interface DisputeReceipt {
+  id: string
+  no: string
+  seller: string
+  count: number
+}
 
 export interface DisputeTarget {
   request_id: string
@@ -32,7 +39,7 @@ const props = defineProps<{
   initialReason?: DisputeReason
   initialStatement?: string
 }>()
-const emit = defineEmits<{ 'update:visible': [v: boolean]; created: [d: Dispute] }>()
+const emit = defineEmits<{ 'update:visible': [v: boolean]; created: [receipts: DisputeReceipt[]] }>()
 const router = useRouter()
 
 const REASONS = Object.entries(DISPUTE_REASON_LABEL) as [DisputeReason, string][]
@@ -75,8 +82,7 @@ async function submit() {
   if (errors.reason || errors.statement || !form.reason) return
   saving.value = true
   const todo = groups.value.filter((g) => !results.value[g.key]?.ok)
-  let last: Dispute | null = null
-  const created: string[] = []
+  const created: DisputeReceipt[] = []
   try {
     // 逐组提交（不并发）：同一个人短时间连发多笔时，后端的限频与重复检查按顺序判断，结果也按顺序显示
     for (const g of todo) {
@@ -91,8 +97,7 @@ async function submit() {
           { silent: true },
         )
         results.value = { ...results.value, [g.key]: { ok: true, text: d.dispute_no } }
-        created.push(d.dispute_no)
-        last = d
+        created.push({ id: d.id, no: d.dispute_no, seller: g.seller, count: g.targets.length })
       } catch (e) {
         results.value = { ...results.value, [g.key]: { ok: false, text: errMsg(e, '提交失败，请重试') || '提交失败，请重试' } }
       }
@@ -100,14 +105,9 @@ async function submit() {
   } finally {
     saving.value = false
   }
-  if (last) emit('created', last)
+  if (created.length) emit('created', created)
   if (!failedLeft.value) {
-    Message.success({
-      content: Object.keys(results.value).length > 1
-        ? `已按卖家提交 ${Object.keys(results.value).length} 笔争议（${Object.values(results.value).map((r) => r.text).join('、')}），平台将先做初筛`
-        : `争议 ${created[0]} 已提交，平台将先做初筛`,
-      duration: 4000,
-    })
+    Message.success('争议已提交，可在用量明细中查看进度')
     emit('update:visible', false)
   } else if (!multi.value) {
     // 只有一组：照旧弹错误提示
@@ -127,7 +127,7 @@ function goList() {
   <a-modal
     :visible="visible"
     title="发起争议"
-    :width="520"
+    width="min(520px, 100vw)"
     :mask-closable="false"
     :ok-loading="saving"
     :ok-text="okText"
@@ -153,7 +153,7 @@ function goList() {
       </div>
 
       <div v-if="multi" class="cd__groups">
-        <div class="cd__groups-tip">这些请求属于 {{ groups.length }} 个卖家，提交时按卖家各建一笔争议，原因、说明和材料共用。</div>
+        <div class="cd__groups-tip">按卖家分为 {{ groups.length }} 组，每组最多 50 条请求。各组共用原因、说明和材料。</div>
         <div v-for="g in groups" :key="g.key" class="cd__group">
           <span class="cd__group-name">{{ g.seller }}</span>
           <span class="cd__group-n">{{ g.targets.length }} 笔 · <Money :value="g.total" /></span>

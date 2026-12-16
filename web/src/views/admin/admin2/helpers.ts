@@ -171,10 +171,12 @@ export const RISK_SUBJECT: Record<string, string> = { user: '用户', asset: '�
 
 /** 风控事件类型（rule_code → 中文），与 server/internal/risk/risk.go ruleSummary 键与文字一致（后端 names_test 校验） */
 export const RISK_RULE: Record<string, string> = {
+  probe_traffic_gap: '平台探测与买家调用表现差异过大',
   probe_budget_exceeded: '检测额度已用尽',
   dns_change: '上游地址解析变化',
   po_low_balance: '采购单预付余额低',
   po_overshoot: '采购单预付超额使用',
+  stream_delivery_risk: '连续两小时断流偏多',
   low_success: '成功率过低自动暂停',
   liveness_failed: '可用性检测失败自动暂停',
   reconcile_gap: '对账差异自动暂停',
@@ -188,6 +190,8 @@ export const RISK_RULE: Record<string, string> = {
   price_churn: '短时高频改价',
   self_purchase: '自买拦截',
   key_usage_spike: 'API Key 用量突增',
+  key_ip_spread: 'API Key 来源地址增多',
+  key_4xx_ratio: 'API Key 客户端错误率过高',
   wash_trade: '疑似对倒交易',
   suspect_related: '疑似关联交易',
   duplicate_response_id: '上游响应 ID 重复',

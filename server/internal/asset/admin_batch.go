@@ -9,6 +9,7 @@ import (
 	"speedtoken/server/internal/platform/db"
 	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/ids"
+	"speedtoken/server/internal/platform/sellerpolicy"
 	"speedtoken/server/internal/verification"
 )
 
@@ -24,7 +25,7 @@ func sellerBriefs(ctx context.Context, q db.Querier, sellerIDs []int64) map[int6
 	if len(sellerIDs) == 0 {
 		return out
 	}
-	rows, err := q.Query(ctx, `SELECT u.id, u.phone, u.kyc_type, u.kyc_verified_at,
+	rows, err := q.Query(ctx, `SELECT u.id, u.phone, u.kyc_type, u.kyc_verified_at, `+sellerpolicy.SelfOperatedSQL("u.id")+`,
 		(SELECT iv.real_name FROM identity_verifications iv WHERE iv.user_id = u.id AND iv.status = $2 ORDER BY iv.decided_at DESC NULLS LAST LIMIT 1)
 		FROM users u WHERE u.id = ANY ($1)`, sellerIDs, enum.KYCApproved)
 	if err != nil {
@@ -36,7 +37,7 @@ func sellerBriefs(ctx context.Context, q db.Querier, sellerIDs []int64) map[int6
 		var phone string
 		var kyc int16
 		b := sellerBrief{}
-		if rows.Scan(&id, &phone, &kyc, &b.SellerSince, &b.RealName) != nil {
+		if rows.Scan(&id, &phone, &kyc, &b.SellerSince, &b.SelfOperated, &b.RealName) != nil {
 			continue
 		}
 		b.ID, b.KYCType, b.PhoneMasked = ids.Format(ids.User, id), enum.KYCType(kyc), maskPhone(phone)

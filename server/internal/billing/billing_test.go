@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -691,6 +692,10 @@ func TestDailyReconcileMarksReconciled(t *testing.T) {
 	l := time.Date(2026, 11, 12, 4, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	f.clk.Set(l.Add(-20 * time.Hour))
 	m := f.meter(f.listing)
+	// 固定历史账期也要有挂牌统计的 UTC 日分区。这里请求跨 UTC 零点，按开始时刻归桶。
+	day := m.StartedAt.UTC().Truncate(24 * time.Hour)
+	f.exec(fmt.Sprintf(`CREATE TABLE IF NOT EXISTS listing_stats_5m_%s PARTITION OF listing_stats_5m
+		FOR VALUES FROM ('%s') TO ('%s')`, day.Format("20060102"), day.Format(time.RFC3339), day.AddDate(0, 0, 1).Format(time.RFC3339)))
 	if err := f.svc.SubmitMeters(f.ctx, []Meter{m}); err != nil {
 		t.Fatal(err)
 	}
@@ -718,6 +723,9 @@ func TestDailyReconcileMarksReconciled(t *testing.T) {
 	}
 	if n := f.scalar(`SELECT count(*) FROM reconcile_runs WHERE kind = 2`); n != 1 {
 		t.Fatalf("runs after rerun %d", n)
+	}
+	if n := f.scalar(`SELECT count(*) FROM listing_stats_5m WHERE listing_id=$1 AND bucket_start=$2 AND req_n=1 AND success_n=1`, f.listing, m.StartedAt.UTC().Truncate(5*time.Minute)); n != 1 {
+		t.Fatalf("missing or duplicated storefront usage after reconciliation: %d", n)
 	}
 }
 

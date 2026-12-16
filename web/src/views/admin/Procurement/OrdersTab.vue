@@ -19,16 +19,18 @@ import { PAYMENT_TERMS, PO_STATUS, PO_STATUS_ORDER, SUPPLIER_TYPE } from './labe
 import { useRowClick } from '@/composables/row-click'
 import { useAutoQuery } from '@/composables/auto-query'
 
-defineEmits<{ changed: [] }>()
+const props = defineProps<{ todo?: 'review' | 'approve' }>()
 const router = useRouter()
 const admin = useAdminSessionStore()
 // 地址栏 ?status=draft 预选状态（运营待办「系统起草的采购单待核对提交」直达）
 const route = useRoute()
-const filters = reactive({ status: (typeof route.query.status === 'string' ? route.query.status : '') as POStatus | '', q: '', supplier_id: '' })
+const filters = reactive({ status: (!props.todo && route.query.tab === 'orders' && typeof route.query.status === 'string' && PO_STATUS_ORDER.includes(route.query.status as POStatus) ? route.query.status : '') as POStatus | '', q: '', supplier_id: '' })
 
 const list = usePaged<POSummary2>((pq) =>
   listPurchaseOrders2({
     ...pq,
+    todo: props.todo,
+    for_me: props.todo ? 1 : undefined,
     status: filters.status || undefined,
     q: filters.q.trim() || undefined,
     supplier_id: filters.supplier_id.trim() || undefined,
@@ -42,7 +44,7 @@ function reset() {
   search()
   filterQuery.sync()
 }
-const open = (r: POSummary2) => router.push(`/admin/procurement/orders/${r.id}`)
+const open = (r: POSummary2) => router.push({ path: `/admin/procurement/orders/${r.id}`, query: { from: props.todo } })
 onMounted(() => list.reload())
 /** 整行点开详情 */
 const rowClick = useRowClick((r: any) => open(r))
@@ -53,7 +55,7 @@ const filterQuery = useAutoQuery({ instant: () => [filters.status, filters.suppl
 <template>
   <div>
     <a-form :model="filters" layout="inline" class="ot-filter" @submit="filterQuery.flush()" @keydown.enter="filterQuery.flush()">
-      <a-form-item label="状态">
+      <a-form-item v-if="!todo" label="状态">
         <a-select v-model="filters.status" allow-clear placeholder="全部" style="width: 150px">
           <a-option v-for="s in PO_STATUS_ORDER" :key="s" :value="s">{{ PO_STATUS[s].label }}</a-option>
         </a-select>
@@ -144,7 +146,7 @@ const filterQuery = useAutoQuery({ instant: () => [filters.status, filters.suppl
         <a-table-column title="操作" :width="120" fixed="right">
           <template #cell="{ record }">
             <a-space>
-              <a-link @click="open(record)">详情</a-link>
+              <a-link @click="open(record)">{{ todo === 'review' ? '查看并复核' : todo === 'approve' ? '查看并审批' : '详情' }}</a-link>
               <a-link v-if="record.status === 'draft' && admin.hasRole(['ops'])" @click="router.push(`/admin/procurement/orders/${record.id}/edit`)">编辑</a-link>
             </a-space>
           </template>

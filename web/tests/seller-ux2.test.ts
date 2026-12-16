@@ -52,7 +52,7 @@ test('「近 1 小时」改名「流量档位」，悬停解释并链到质量�
   const ml = src('views/user/MyListings.vue')
   assert.ok(!ml.includes('title="近 1 小时"'))
   assert.match(ml, /<Term k="流量档位" \/>/)
-  assert.match(ml, /to="\/sell\/quality"/)
+  assert.match(ml, /path: '\/sell\/quality', query: \{ tab: 'overview', listing_id: l.id \}/)
   assert.match(src('views/user/Quality/OverviewTab.vue'), /流量档位 <a-tooltip/)
 })
 

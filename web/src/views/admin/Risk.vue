@@ -4,17 +4,20 @@
  * 风控事件：运营、超管处理（必填处理结论），财务只读。
  * 关联交易线索：财务确认或排除（单管理员模式下发起即生效；关掉该模式时超管复核）；确认后生成全额冲正（related_party），卖家不结算、买家按原来源退回。
  * 对账差异不在这里，在「引擎与对账」页签。
- * 风控事件默认看「自动处置待复核」（暂停挂牌 / 暂停结算 / 拦截 Key），告警类单独一栏（由系统自动关闭），
+ * 风控事件默认看「待人工复核」（暂停挂牌 / 暂停结算 / 拦截 Key），告警类单独一栏（由系统自动关闭），
  * 都按处置严重程度排序；涉及对象做成链接（用户、Key、资产打开用户抽屉，挂牌打开挂牌详情）；处理弹窗按事件给一键操作，与结论一次提交。
  * 告警类只通知运营（员工通知推一次），由系统自动关闭，删除批量「已知悉关闭」。关联交易线索的卖家 / 买家用用户选择器，筛选写进地址栏。
  * 风控事件可按用户筛（?user=usr_…，事件对象所属用户：用户本人 / 资产与挂牌的卖家 / Key 的持有人）；带 user 进入时落在「全部」页签、全部状态。
  */
+import StreamReview from '@/components/StreamReview.vue'
+import { streamReview } from '@/components/streamReview'
 import TabCount from '@/components/TabCount.vue'
 import { listCounts } from '@/api/admin/list-counts'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { queryStr, useQueryTab } from '@/utils/route-query'
 import { useDrawerId } from '@/utils/drawer-id'
+import SampleReview from './SampleReview.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Money from '@/components/Money.vue'
@@ -320,7 +323,9 @@ const linksQuery = useAutoQuery({ instant: () => [lf.status, lf.kind, lf.signal,
 
 <template>
   <div class="st-page">
-    <PageHeader description="看系统命中的事件并登记处理结论，确认或排除关联交易线索。" :help="fourEyesText('关联交易线索由财务发起确认或排除、超管复核。告警类只通知，由系统自动关闭（带「系统自动」标签）。', '关联交易线索确认或排除后立即生效。告警类只通知，由系统自动关闭（带「系统自动」标签）。')" />
+    <PageHeader description="看系统命中的事件并登记处理结论，确认或排除关联交易线索。" :help="fourEyesText('关联交易线索由财务发起确认或排除、超管复核。告警类只通知，由系统自动关闭（带「系统自动」标签）。', '关联交易线索确认或排除后立即生效。告警类只通知，由系统自动关闭（带「系统自动」标签）。')">
+      <template #extra><SampleReview /></template>
+    </PageHeader>
     <div class="st-card">
       <a-tabs :active-key="tab" @change="onTab">
         <a-tab-pane key="events">
@@ -333,13 +338,13 @@ const linksQuery = useAutoQuery({ instant: () => [lf.status, lf.kind, lf.signal,
 
       <template v-if="tab === 'events'">
         <a-radio-group :model-value="view" type="button" class="rk-views" @change="onView">
-          <a-radio value="review">自动处置待复核<TabCount :count="viewCounts.review" /></a-radio>
+          <a-radio value="review">待人工复核<TabCount :count="viewCounts.review" /></a-radio>
           <a-radio value="alert">告警<TabCount :count="viewCounts.alert" kind="total" /></a-radio>
           <a-radio value="all">全部</a-radio>
         </a-radio-group>
         <div v-if="view !== 'all'" class="rk-view-tip">
-          <template v-if="view === 'review'">系统已自动处置、待人工复核的事件，按严重程度排序。</template>
-          <template v-else>仅告警类事件，只作通知：条件恢复或满 7 天后由系统自动关闭（自动处置达到当日上限的告警次日关闭），无需处理。</template>
+          <template v-if="view === 'review'">按严重程度排序。持续断流需核查交付情况，系统不会因此自动停单。</template>
+          <template v-else>系统将跟踪恢复情况。断流告警复查后仍连续两小时异常，会转入待人工复核。</template>
         </div>
         <a-form :model="ef" layout="inline" class="rk-filter" @submit="eventsQuery.flush()" @keydown.enter="eventsQuery.flush()">
           <a-form-item v-if="view === 'all'" label="状态"><a-select v-model="ef.status" :options="statusOpts" allow-clear placeholder="全部" style="width: 130px" /></a-form-item>
@@ -372,6 +377,7 @@ const linksQuery = useAutoQuery({ instant: () => [lf.status, lf.kind, lf.signal,
             <a-table-column title="类型" :width="150">
               <template #cell="{ record }">
                 <div>{{ RULES[record.rule_code] ?? record.summary }}</div>
+                <div v-if="record.rule_code === 'stream_delivery_risk'" class="rk-sub">{{ streamReview(record.evidence, record.subject_id)?.label }}</div>
               </template>
             </a-table-column>
             <a-table-column title="涉及用户" :width="150">
@@ -510,6 +516,7 @@ const linksQuery = useAutoQuery({ instant: () => [lf.status, lf.kind, lf.signal,
           <div class="st-section-title rk-gap">关联单据</div>
           <div v-for="r in evRefs(current)" :key="r.k" class="rk-ref"><span class="rk-sub">{{ r.label }}</span> <CopyText :text="r.v" /></div>
         </template>
+        <StreamReview v-if="current.rule_code === 'stream_delivery_risk'" :evidence="current.evidence" :listing-id="current.subject_id" :closed="current.status !== 'pending'" />
         <a-collapse v-if="current.evidence" :bordered="false" class="rk-gap">
           <a-collapse-item key="raw" header="原始数据">
             <pre class="rk-json">{{ prettyJson(current.evidence) }}</pre>

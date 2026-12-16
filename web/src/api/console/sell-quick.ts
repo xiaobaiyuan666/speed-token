@@ -152,6 +152,9 @@ export const getProbeResult = (taskId: ID, o?: O) => http.get<ProbeTask>(p`/cons
 /** 返回资产详情（含全部挂牌） */
 export const putAssetListings = (assetId: ID, rows: ListingDraftRow[], o?: O) =>
   http.put<AssetDetail>(p`/console/sell/assets/${assetId}/listings`, { listings: rows }, o).then(withListings)
+/** 只更新所选模型，其余草稿保持不变。旧服务不支持 PATCH 时不可回退到 PUT。 */
+export const patchAssetListings = (assetId: ID, rows: ListingDraftRow[], o?: O) =>
+  http.patch<AssetDetail>(p`/console/sell/assets/${assetId}/listings`, { listings: rows }, o).then(withListings)
 export const submitAsset = (assetId: ID, body: SubmitReq, o?: O) =>
   http.post<SubmitResp>(p`/console/sell/assets/${assetId}/submit`, body, { idempotencyKey: true, ...o })
 export const getVerificationProgress = (assetId: ID, o?: O) =>

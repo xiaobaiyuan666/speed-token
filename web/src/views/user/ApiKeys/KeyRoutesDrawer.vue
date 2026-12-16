@@ -709,7 +709,7 @@ const hasSaved = computed(() => (view.value?.routes?.length ?? 0) > 0)
       </div>
 
       <div class="kr__rules">
-        自定义路由同样受路由配置约束（只用官方直连、只用自营、排除卖家、单价与折扣上限等），冲突的挂牌在调用时跳过。详见<router-link to="/docs/routing">《路由规则说明》</router-link>
+        自定义路由同样受路由配置约束（只用官方直连、只用自营、卖家名单、单价与折扣上限等），冲突的挂牌在调用时跳过。详见<router-link to="/docs/routing">《路由规则说明》</router-link>
       </div>
     </template>
 

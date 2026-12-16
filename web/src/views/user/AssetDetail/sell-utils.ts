@@ -6,6 +6,7 @@ import { isApiError } from '@/api/errors'
 import type { SellHint } from '@/api/console/hall'
 import type { SellerListing, VerificationReport } from '@/api/console/sell-listings'
 import { PAUSE_REASON } from '@/utils/status'
+import { recoveryGuide } from '@/utils/todo-view'
 
 const CJK = /[一-龥]/
 
@@ -29,27 +30,29 @@ export function showErr(e: unknown) {
 /** 后端小写状态码 → StatusTag 用的大写码 */
 export const up = (s: string | null | undefined) => (s ? s.toUpperCase() : s)
 
+// 原因与当前进度分开。是否仍在复核、能否重测取决于本轮任务。
+export const sellerPauseReasons: Record<string, string> = {
+  ...PAUSE_REASON,
+  fingerprint: '模型一致性异常', overhead: '附加提示词变化', metering: '计量偏差',
+  po_exclusive: '独家采购占用', seller_frozen: '卖出能力曾冻结', account_disabled: '账号曾停用',
+}
+
 export function pauseText(reason: string | null | undefined): string {
-  if (!reason) return ''
-  return (PAUSE_REASON as Record<string, string>)[reason] ?? reason
+  return reason && Object.hasOwn(sellerPauseReasons, reason)
+    ? sellerPauseReasons[reason]!.replace(/^系统暂停：/, '')
+    : '暂停原因待确认'
 }
 
 /** 不是卖家自己暂停的（系统、运营、风控） */
 export const isSystemPaused = (l: SellerListing) => l.status === 'paused' && l.pause_reason !== 'seller'
 
-/**
- * 卖家可直接「恢复」的暂停：自己暂停的；卖出能力冻结、账号禁用暂停的（解冻 / 启用后不自动恢复，由卖家自行恢复；
- * 冻结期间按钮由页面置灰，后端在 can_sell 恢复前回 409）。超限价暂停走「改价」。
- */
-export const canSellerResume = (l: SellerListing) =>
-  l.status === 'paused' && ['seller', 'seller_frozen', 'account_disabled'].includes(l.pause_reason ?? '')
+export const canSellerResume = (l: SellerListing) => recoveryGuide(l).action === 'resume'
 
-/** 系统暂停中可由卖家「申请重新验真」的原因（冻结、禁用、超限价不行） */
 export function canReverify(l: SellerListing): boolean {
   if (l.status === 'listed') return true
-  if (l.status !== 'paused') return false
-  // 平台采购联动的暂停（po_*）由采购单自动恢复，重新验真解不了；亏损暂停（upstream_cost）改价后恢复，也不走重新验真
-  return !['seller', 'seller_frozen', 'account_disabled', 'price_cap', 'upstream_cost', 'po_exclusive', 'po_exhausted', 'po_supplier'].includes(l.pause_reason ?? '')
+  const action = recoveryGuide(l).action
+  // 欠费补足后可沿用原 Key 再验。平台复核与采购联动不会因手动重验解除暂停。
+  return action === 'retest' || action === 'replace_key'
 }
 
 /* ------------------------- 价格输入 ------------------------- */

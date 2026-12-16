@@ -13,6 +13,7 @@ import (
 	"speedtoken/server/internal/platform/audit"
 	"speedtoken/server/internal/platform/clock"
 	"speedtoken/server/internal/platform/db"
+	"speedtoken/server/internal/platform/enum"
 	"speedtoken/server/internal/platform/httpx"
 	"speedtoken/server/internal/platform/ids"
 	"speedtoken/server/internal/risk/acctgroup"
@@ -232,17 +233,19 @@ type BuyerSpread struct {
 
 // AdminGradeDetail 是 GET /api/admin/seller-grades/{seller_id} 的响应。
 type AdminGradeDetail struct {
-	SellerID    string          `json:"seller_id"`
-	DisplayName string          `json:"display_name"`
-	Official    *SellerGrade    `json:"official"`
-	Live        *SellerGrade    `json:"live"`
-	Rules       GradeRules      `json:"rules"`
-	History     []AdminGradeDay `json:"history"`
-	Changes     []GradeChange   `json:"changes"`
-	Buyers      BuyerSpread     `json:"buyers"`
-	Overrides   []GradeOverride `json:"overrides"`
-	Appeals     []TrustAppeal   `json:"appeals"`
-	LastRun     *GradeRun       `json:"last_run"`
+	Storefront   adminStorefront   `json:"storefront"`
+	SellerID     string            `json:"seller_id"`
+	DisplayName  string            `json:"display_name"`
+	Official     *SellerGrade      `json:"official"`
+	Live         *SellerGrade      `json:"live"`
+	LiveDisputes *gradeDisputePage `json:"live_disputes,omitempty"`
+	Rules        GradeRules        `json:"rules"`
+	History      []AdminGradeDay   `json:"history"`
+	Changes      []GradeChange     `json:"changes"`
+	Buyers       BuyerSpread       `json:"buyers"`
+	Overrides    []GradeOverride   `json:"overrides"`
+	Appeals      []TrustAppeal     `json:"appeals"`
+	LastRun      *GradeRun         `json:"last_run"`
 }
 
 var curveKeys = []string{CritSuccess, CritMeter, CritSampling}
@@ -258,7 +261,10 @@ func (h *handlers) adminGradeDetail(w http.ResponseWriter, r *http.Request) erro
 	out := AdminGradeDetail{SellerID: ids.Format(ids.User, sid), Rules: rules, History: []AdminGradeDay{}, Changes: []GradeChange{},
 		Overrides: []GradeOverride{}, Appeals: []TrustAppeal{}}
 	var name *string
-	err = h.d.DB.QueryRow(ctx, `SELECT `+AdminAccountNameSQL("u.id")+` FROM users u WHERE u.id = $1`, sid).Scan(&name)
+	var active bool
+	err = h.d.DB.QueryRow(ctx, `SELECT `+AdminAccountNameSQL("u.id")+`,
+	    u.status=$2 AND u.can_sell AND EXISTS(SELECT 1 FROM seller_profiles sp WHERE sp.user_id=u.id AND sp.status=$3)
+	    FROM users u WHERE u.id = $1`, sid, enum.UserActive, enum.SellerApproved).Scan(&name, &active)
 	if db.IsNoRows(err) {
 		return httpx.NotFound("卖家不存在")
 	}
@@ -266,6 +272,11 @@ func (h *handlers) adminGradeDetail(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	out.DisplayName = AccountLabel(name, sid)
+	store, err := readSellerStore(ctx, h.d.DB, sid, !active, now)
+	if err != nil {
+		return err
+	}
+	out.Storefront = storeSummary(store)
 	var raw []byte
 	err = h.d.DB.QueryRow(ctx, `SELECT metrics FROM seller_grades WHERE seller_id = $1`, sid).Scan(&raw)
 	if err != nil && !db.IsNoRows(err) {
@@ -277,11 +288,19 @@ func (h *handlers) adminGradeDetail(w http.ResponseWriter, r *http.Request) erro
 			out.Official = &g
 		}
 	}
-	live, err := ComputeGrades(ctx, h.d.DB, now, rules, []int64{sid})
+	pg, err := httpx.ParsePage(r)
+	if err != nil {
+		return err
+	}
+	disputes := gradeDisputePage{List: httpx.NewList([]gradeDisputeCase{}, 0, pg)}
+	live, err := computeGrades(ctx, h.d.DB, now, rules, []int64{sid}, &disputes)
 	if err != nil {
 		return err
 	}
 	out.Live = live[sid]
+	if out.Live != nil {
+		out.LiveDisputes = &disputes
+	}
 	if out.Official == nil && out.Live == nil {
 		return httpx.NotFound("这个卖家还没有等级（没有开通卖出或没有挂牌）")
 	}
@@ -488,4 +507,29 @@ func (h *handlers) adminRecomputeGrades(w http.ResponseWriter, r *http.Request) 
 	}
 	httpx.OK(w, map[string]any{"sellers": n, "changed": changed, "grade_day": GradeDay(h.now())})
 	return nil
+}
+
+// 运营只能核对卖家选择和实际展示的差异，店铺推荐不改变平台评定。
+type adminStorefront struct {
+	SellerRef string           `json:"seller_ref"`
+	Visible   bool             `json:"visible"`
+	Picks     []adminStorePick `json:"picks"`
+}
+
+type adminStorePick struct {
+	PublicListing
+	Active bool `json:"active"`
+}
+
+func storeSummary(s sellerStoreView) adminStorefront {
+	out := adminStorefront{SellerRef: s.SellerRef, Visible: s.Visible, Picks: []adminStorePick{}}
+	for _, code := range s.Codes {
+		for _, item := range s.Items {
+			if item.ShortCode == code {
+				out.Picks = append(out.Picks, adminStorePick{PublicListing: item.PublicListing, Active: s.Visible && item.Eligible})
+				break
+			}
+		}
+	}
+	return out
 }

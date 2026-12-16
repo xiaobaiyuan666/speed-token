@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "provider": "reef-demo",
+  "model": "stone-chat",
+  "protocol": "chat_completions",
+  "version": "v1",
+  "date": "2026-12-01",
+  "stream": {
+    "format": "sse",
+    "delta": "incremental",
+    "end": "eof"
+  },
+  "tools": {
+    "calls": "single",
+    "arguments": "json_string",
+    "result": "accepted"
+  },
+  "usage": {
+    "placement": "non_stream_only",
+    "fields": "prompt_completion",
+    "cache": "omitted",
+    "total": "omitted"
+  },
+  "errors": {
+    "invalid_status": 422,
+    "limit_status": 429,
+    "limit_shape": "error.type",
+    "retry_after": "missing",
+    "stream_failure": "truncated"
+  }
+}

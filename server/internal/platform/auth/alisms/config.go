@@ -148,6 +148,10 @@ func (c Config) templateFor(p auth.CodePurpose) string {
 	if t := c.TemplateCodes[p]; t != "" {
 		return t
 	}
+	// 复用通用验证码模板。只有分用途模板的部署沿用已配置的绑定验证模板。
+	if c.TemplateCode == "" && (p == auth.PurposeKeyCreate || p == auth.PurposeNotifyEmail) {
+		return c.TemplateCodes[auth.PurposeBind]
+	}
 	return c.TemplateCode
 }
 
@@ -193,10 +197,29 @@ func (c Config) validate() error {
 }
 
 func knownPurpose(p auth.CodePurpose) bool {
+	if p == auth.PurposeKeyCreate || p == auth.PurposeNotifyEmail {
+		return true
+	}
 	for _, q := range Purposes {
 		if q == p {
 			return true
 		}
 	}
 	return false
+}
+
+// CheckNoticeTemplate 拒绝把验证码模板误作通知模板。
+func (c Config) CheckNoticeTemplate(t string) error {
+	if !templateCodeRe.MatchString(t) {
+		return fmt.Errorf("通知模板 CODE 应为 SMS_ 加数字")
+	}
+	if t == c.TemplateCode {
+		return fmt.Errorf("通知模板不能与验证码模板相同")
+	}
+	for _, v := range c.TemplateCodes {
+		if v == t {
+			return fmt.Errorf("通知模板不能与验证码模板相同")
+		}
+	}
+	return nil
 }

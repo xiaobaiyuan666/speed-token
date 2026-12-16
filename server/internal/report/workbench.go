@@ -55,19 +55,20 @@ func (w who) visible(v roleView) bool {
 
 // approvalDef 是一类四眼待办。SQL 片段只拼常量（枚举值用 %d 写进去），不拼用户输入。
 type approvalDef struct {
-	Type      string // 待办类型（与总览、顶栏一致）
-	Title     string // 「我的审批」里的类型名
-	Who       who
-	From      string // FROM 子句（别名 x）
-	Where     string // 待处理条件
-	Initiator string // 发起 / 经办人列（staff.id）：等于我时不进「待我处理」，进「我发起、等别人」
-	Amount    string // 金额表达式（微元；没有金额写 0）
-	Since     string // 等待起点
-	IDKind    ids.Kind
-	Ref       string // 行的说明（编号、原因等）
-	Subject   string // 相关用户（users.id，展示名称用；没有写 NULL）
-	Target    string // 待办落点（页签 + 筛选）
-	Quick     string // 前端快捷处理的类型（空 = 只能「打开」）
+	Type          string // 待办类型（与总览、顶栏一致）
+	Title         string // 「我的审批」里的类型名
+	Who           who
+	From          string // FROM 子句（别名 x）
+	Where         string // 待处理条件
+	Initiator     string // 发起 / 经办人列（staff.id）：等于我时不进「待我处理」，进「我发起、等别人」
+	Amount        string // 金额表达式（微元；没有金额写 0）
+	Since         string // 等待起点
+	IDKind        ids.Kind
+	Ref           string // 行的说明（编号、原因等）
+	Subject       string // 相关用户（users.id，展示名称用；没有写 NULL）
+	Target        string // 待办落点（页签 + 筛选）
+	WaitingTarget string // 经办人查看进度，避免跳进只显示可处理项目的审批页
+	Quick         string // 前端快捷处理的类型（空 = 只能「打开」）
 
 	// 以下为审查修正：
 	AlsoMine  string // 除 Initiator 外，还算「我经办过」的条件（$1 = 我）：复核人、改过 / 提交过草稿的人。业务接口不让这些人再处理
@@ -107,7 +108,7 @@ func (h *handlers) fillSettings(ctx context.Context, s string) string {
 		return s
 	}
 	th := int64(50_000_000_000)
-	if v, err := h.d.Settings.Int64(ctx, "po_review_threshold"); err == nil && v > 0 {
+	if v, err := h.d.Settings.Int64(ctx, "po_review_threshold"); err == nil && v >= 0 {
 		th = v
 	}
 	return strings.ReplaceAll(s, "{po_review_threshold}", strconv.FormatInt(th, 10))
@@ -124,11 +125,7 @@ var poDraftedSQL = fmt.Sprintf(`EXISTS (SELECT 1 FROM po_events e WHERE e.po_id 
 // offlineCreditSQL：对公入账复核通过时真正入账的金额（经办人登记的到账金额，payment.ReviewOfflineConfirm 按它入账）。
 const offlineCreditSQL = `(x.confirm_payload->>'amount_micros')::bigint`
 
-// approvalDefs 汇总需要第二人处理的事项，包括调账、对公入账、结算复核、采购单 / 付款 / 扣款 / 售价 / 追加预付、
-// 等级调整、供应商入驻复核。关联交易复核、系统设置 / 服务费率 / 官方端点复核在单管理员模式下发起即生效，不再进工作台。
-// 数据导入不进工作台：在服务器上用 speedtoken import-init --approve 复核。
-// （平台采购）：采购单复核 / 审批、采购付款登记复核、追加预付审批、自营售价复核、采购扣款超管审批、供应商入驻复核在单管理员模式下
-// 发起即生效，不再列为待办（「质量扣款复核」只剩系统转人工的例外：身份组失败的掉包、大额或反复出现的可用率扣款）。
+// 单管理员模式仍保留需要人工处理的扣款例外与申辩。
 var approvalDefs = []approvalDef{
 	{Type: "adjustment_reviews", Title: "调账复核", Who: whoSuper, From: "adjustments x", Where: fmt.Sprintf("x.status = %d", enum.ApprovalPending),
 		Initiator: "x.applicant_id", Amount: "abs(x.amount)", Since: "x.created_at", IDKind: ids.Adjustment, Ref: "x.reason", Subject: "x.target_id",
@@ -146,11 +143,57 @@ var approvalDefs = []approvalDef{
 	{Type: "po_deductions_review", Title: "质量扣款复核", Who: whoFinance, From: "po_deductions x JOIN purchase_orders p ON p.id = x.po_id",
 		Where:     fmt.Sprintf("x.status = %d", enum.PODedPendingReview),
 		Initiator: "x.created_by", Amount: "x.amount", Since: "x.created_at", IDKind: ids.PODeduction, Ref: "p.po_no", Subject: "p.supplier_id",
-		Target: "/admin/procurement?tab=approvals&sub=ded_review"},
+		Target: "/admin/procurement?tab=approvals&sub=ded_review", WaitingTarget: "/admin/procurement?tab=deductions&sub=review", RowLink: true},
 	{Type: "po_deductions_appealed", Title: "扣款申辩裁定", Who: whoFinance, From: "po_deductions x JOIN purchase_orders p ON p.id = x.po_id",
 		Where:     fmt.Sprintf("x.status = %d", enum.PODedAppealed),
 		Initiator: "x.created_by", Amount: "x.amount", Since: "COALESCE(x.appealed_at, x.updated_at)", IDKind: ids.PODeduction, Ref: "p.po_no", Subject: "p.supplier_id",
-		Target: "/admin/procurement?tab=approvals&sub=ded_appealed"},
+		Target: "/admin/procurement?tab=approvals&sub=ded_appealed", WaitingTarget: "/admin/procurement?tab=deductions&sub=appealed", RowLink: true},
+}
+
+// 多人采购必须由不同员工经办，工作台、待办和「等别人」共用同一组限制。
+// 从工作台打开业务页面核对单据后再处理，不提供跳过材料的一键通过。
+var multiApprovalDefs = append(approvalDefs, []approvalDef{
+	{Type: "po_review", Title: "采购单复核", Who: whoFinance, From: "purchase_orders x",
+		Where:     fmt.Sprintf("x.status = %d AND x.reviewed_by IS NULL", enum.POApproving),
+		Initiator: "x.created_by", Amount: "x.prepay_total", Since: "COALESCE(x.submitted_at, x.updated_at)", IDKind: ids.PurchaseOrder, Ref: "x.po_no", Subject: "x.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=review", WaitingTarget: "/admin/procurement?tab=orders&status=approving", AlsoMine: poDraftedSQL},
+	{Type: "po_approve", Title: "采购单审批", Who: whoSuper, From: "purchase_orders x",
+		Where:     fmt.Sprintf("x.status = %d AND x.reviewed_by IS NOT NULL AND x.needs_super", enum.POApproving),
+		Initiator: "x.created_by", Amount: "x.prepay_total", Since: "COALESCE(x.reviewed_at, x.submitted_at, x.updated_at)", IDKind: ids.PurchaseOrder, Ref: "x.po_no", Subject: "x.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=approve", WaitingTarget: "/admin/procurement?tab=orders&status=approving", AlsoMine: "x.reviewed_by = $1 OR " + poDraftedSQL},
+	{Type: "po_payments_review", Title: "采购付款登记复核", Who: whoFinance, From: "po_payments x JOIN purchase_orders p ON p.id = x.po_id",
+		Where:     fmt.Sprintf("x.status = %d", enum.POPayPendingReview),
+		Initiator: "x.registered_by", Amount: "x.amount", Since: "COALESCE(x.registered_at, x.created_at)", IDKind: ids.POPayment, Ref: "p.po_no", Subject: "p.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=payment", WaitingTarget: "/admin/procurement?tab=payments&status=pending_review"},
+	{Type: "po_top_ups", Title: "追加预付审批", Who: whoFinance, From: "po_payments x JOIN purchase_orders p ON p.id = x.po_id",
+		Where:     fmt.Sprintf("x.requested_by IS NOT NULL AND x.approved_at IS NULL AND x.status = %d", enum.POPayPlanned),
+		Initiator: "x.requested_by", Amount: "x.amount", Since: "x.created_at", IDKind: ids.POPayment, Ref: "p.po_no", Subject: "p.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=topup", WaitingTarget: "/admin/procurement?tab=payments&status=planned",
+		// 追加后预付总额超过审批线、或采购单命中关联：handleTopUpApprove 只许超管处理；命中关联还要写意见，不给快捷按钮
+		SuperOnly: "(p.prepay_total + x.amount > {po_review_threshold} OR p.related_hit IS NOT NULL)",
+		Warn: `CASE WHEN p.related_hit IS NOT NULL THEN '供应商与发起人有关联，须在原页面写明意见审批' ` +
+			`WHEN p.prepay_total + x.amount > {po_review_threshold} THEN '追加后预付总额超过审批线，须超管审批' END`,
+		Detail: "x.note"},
+	{Type: "po_sale_prices", Title: "自营售价复核", Who: whoFinance,
+		From:      "po_sale_price_requests x JOIN purchase_order_items i ON i.id = x.po_item_id JOIN purchase_orders p ON p.id = i.po_id",
+		Where:     fmt.Sprintf("x.status = %d", enum.ApprovalPending),
+		Initiator: "x.requested_by", Amount: "0", Since: "x.requested_at", IDKind: ids.POSalePrice, Ref: "p.po_no || ' · ' || x.reason", Subject: "p.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=sale", WaitingTarget: "/admin/procurement?tab=sale-prices&status=pending", SuperOnly: "x.floor_override"},
+	{Type: "po_deductions_approve", Title: "质量扣款审批", Who: whoSuper, From: "po_deductions x JOIN purchase_orders p ON p.id = x.po_id",
+		Where:     fmt.Sprintf("x.status = %d", enum.PODedPendingSuper),
+		Initiator: "x.created_by", Amount: "x.amount", Since: "COALESCE(x.reviewed_at, x.created_at)", IDKind: ids.PODeduction, Ref: "p.po_no", Subject: "p.supplier_id",
+		Target: "/admin/procurement?tab=approvals&sub=ded_approve", WaitingTarget: "/admin/procurement?tab=deductions&sub=approve", RowLink: true, AlsoMine: "x.reviewed_by = $1"},
+	{Type: "supplier_apps_review", Title: "供应商入驻复核", Who: whoFinance, From: "supplier_applications x",
+		Where:     fmt.Sprintf("x.status = %d", enum.SupplierAppPendingReview),
+		Initiator: "x.initial_by", Amount: "0", Since: "COALESCE(x.initial_at, x.submitted_at)", IDKind: ids.SupplierApp, Ref: "''", Subject: "x.user_id",
+		Target: "/admin/suppliers?tab=review", WaitingTarget: "/admin/suppliers?tab=all", RowLink: true},
+}...)
+
+func approvalsFor(me int64) []approvalDef {
+	if me == 0 { // fourEyesMe 在单管理员模式下返回 0
+		return approvalDefs
+	}
+	return multiApprovalDefs
 }
 
 // fourEyesMe 返回四眼排除用的员工 ID：单管理员模式开着时返回 0——自己发起 / 经办的单也算「待我处理」，
@@ -164,7 +207,7 @@ func (h *handlers) fourEyesMe(ctx context.Context, me int64) int64 {
 
 // approvalTodos 把四眼待办加进待办列表：只计我能处理的（排除我发起 / 经办的）。
 func (h *handlers) approvalTodos(ctx context.Context, view roleView, me int64, add func(AdminTodo)) error {
-	for _, a := range approvalDefs {
+	for _, a := range approvalsFor(me) {
 		if !a.Who.visible(view) {
 			continue
 		}
@@ -196,7 +239,7 @@ type WaitingTodo struct {
 func (h *handlers) waitingTodos(ctx context.Context, me int64) ([]WaitingTodo, error) {
 	me = h.fourEyesMe(ctx, me)
 	out := []WaitingTodo{}
-	for _, a := range approvalDefs {
+	for _, a := range approvalsFor(me) {
 		var n, amt int64
 		var oldest *time.Time
 		if err := h.d.DB.QueryRow(ctx, `SELECT count(*), COALESCE(sum(`+a.Amount+`), 0)::bigint, min(`+a.Since+`)`+
@@ -207,6 +250,9 @@ func (h *handlers) waitingTodos(ctx context.Context, me int64) ([]WaitingTodo, e
 			continue
 		}
 		w := WaitingTodo{Type: a.Type, Title: a.Title, Count: n, OldestAt: oldest, Target: a.Target}
+		if a.WaitingTarget != "" {
+			w.Target = a.WaitingTarget
+		}
 		if a.Amount != "0" {
 			w.AmountMicros = &amt
 		}
@@ -240,7 +286,7 @@ const staffNameSQL = `(SELECT COALESCE(NULLIF(btrim(s.display_name), ''), s.user
 func (h *handlers) approvalRows(ctx context.Context, view roleView, me int64, limit int, now time.Time) ([]ApprovalRow, error) {
 	me = h.fourEyesMe(ctx, me)
 	out := []ApprovalRow{}
-	for _, a := range approvalDefs {
+	for _, a := range approvalsFor(me) {
 		if !a.Who.visible(view) {
 			continue
 		}
@@ -286,7 +332,9 @@ func (h *handlers) approvalRows(ctx context.Context, view roleView, me int64, li
 			if a.IDKind == ids.RechargeOrder {
 				r.ID = r.Ref // 对公入账接口按订单号
 			}
-			if a.RowLink {
+			if a.IDKind == ids.PurchaseOrder {
+				r.Target = "/admin/procurement/orders/" + r.ID + "?from=" + strings.TrimPrefix(a.Type, "po_")
+			} else if a.RowLink {
 				r.Target = withID(a.Target, r.ID)
 			}
 			if a.Amount != "0" {

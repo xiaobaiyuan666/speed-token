@@ -68,8 +68,9 @@ func newFx(t *testing.T) *fx {
 	f.exec(`INSERT INTO listings (id, asset_id, seller_id, model_code, upstream_model, protocol, source_tag, short_code, status, verify_status,
 		rpm_limit, tpm_limit, engine_state) VALUES ($1, $2, $3, 'deepseek-chat', 'deepseek-chat', 1, 2, 'opn001', 4, 1, 100, 1000000, 2)`, f.open, f.asset, f.supplier)
 	pid := ids.New()
+	// PriceAt 按业务时钟取生效价格，测试数据也必须以同一个时间点为基准。
 	f.exec(`INSERT INTO listing_prices (id, listing_id, price_in, price_out, price_cache_read, price_cache_write, effective_from)
-		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, now() - interval '30 days')`, pid, f.open)
+		VALUES ($1, $2, 1800000, 7200000, 500000, 1800000, $3)`, pid, f.open, f.clk.Now().AddDate(0, 0, -30))
 	f.exec(`UPDATE listings SET current_price_id = $2 WHERE id = $1`, f.open, pid)
 	f.agr = ids.New()
 	f.exec(`INSERT INTO agreements (id, kind, version, content_key, effective_from) VALUES ($1, 4, 'v1', 'k', '2026-01-01')`, f.agr)

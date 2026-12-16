@@ -55,6 +55,8 @@ type Gateway struct {
 	engine   string // LiteLLM 地址
 	hc       *http.Client
 	snaps    *snapStore
+	lines    lineHealth
+	lineIO   lineRedisGate
 	meters   *meterSink
 	rejs     *rejectionLog                    // 鉴权阶段被拒的拒绝日志
 	clock    atomic.Pointer[func() time.Time] // 当前时间；测试经 setNow 替换（原子读写，后台刷写协程同时在读）
@@ -157,6 +159,13 @@ func (g *Gateway) rateOK(ctx context.Context, key string, limit int64) bool {
 // 不会把并发进来的别人的计数一起删掉。被拒的请求不续期。
 var (
 	counterAcquireScript = redis.NewScript(`
+local before = ARGV[4]
+if before ~= "0" then
+  -- 按非负整数的十进制字符串比较，避免 Lua 浮点数在大额临界值上丢失精度。
+  local held = redis.call("get", KEYS[1])
+  if held and string.match(held, "^[1-9]%d*$") and
+     (#held > #before or (#held == #before and held >= before)) then return 0 end
+end
 local n = redis.call("incrby", KEYS[1], ARGV[1])
 local limit = tonumber(ARGV[2])
 if limit > 0 and n > limit then
@@ -191,12 +200,18 @@ func (g *Gateway) inflightTTL() time.Duration { return g.tMax + inflightTTLHeadr
 
 // acquire 对计数键加 delta，超过 limit（limit ≤ 0 表示不限）时回滚并返回 false。返回释放函数。用于按金额累加的 Key 额度预留（keyres）。
 func (g *Gateway) acquire(ctx context.Context, key string, delta, limit int64) (bool, func()) {
+	return g.acquireCounter(ctx, key, delta, limit, 0)
+}
+
+// acquireCounter 可在同一个脚本内额外检查加之前的计数。beforeLimit > 0 时，
+// 已达上限就拒绝，不续期；尚有余量则允许本次预估超过余量。
+func (g *Gateway) acquireCounter(ctx context.Context, key string, delta, limit, beforeLimit int64) (bool, func()) {
 	noop := func() {}
 	if g.rdb == nil || delta <= 0 {
 		return true, noop
 	}
 	k := redisx.Key("gw", key)
-	ok, err := counterAcquireScript.Run(ctx, g.rdb, []string{k}, delta, limit, g.inflightTTL().Milliseconds()).Int()
+	ok, err := counterAcquireScript.Run(ctx, g.rdb, []string{k}, delta, limit, g.inflightTTL().Milliseconds(), beforeLimit).Int()
 	if err != nil {
 		g.log.Warn("gateway: inflight counter unavailable", "err", err)
 		return true, noop

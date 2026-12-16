@@ -83,12 +83,13 @@ var methodSections = []MethodSection{
 	}},
 	{Key: "grade", Title: "卖家等级（每天北京时间重算）", Items: []MethodItem{
 		{Key: "suspended", Name: "暂停", How: "卖出能力被冻结、已退出，或账号被禁用；这些卖家的挂牌已暂停，不参与路由。"},
-		{Key: "watch", Name: "观察", How: "近 30 天任一项命中（样本不足的项不判）：成功率低于 watch_success_below_ppm；计量一致率低于 watch_meter_below_ppm；例行抽检通过率低于 watch_sampling_below_ppm；成立的争议超过 watch_dispute_upheld_above 笔，或成立比例超过 watch_dispute_rate_above_ppm（已结案 ≥ min_disputes 笔才看比例）；有经人工确认的违规处置（暂停挂牌、暂挂结算）。观察期间智能路由将该卖家挂牌的分配比例降为 watch_weight_ppm。"},
-		{Key: "preferred", Name: "优选", How: "不是新上架，且全部满足：首次上架满 preferred_min_days 天；近 30 天有效请求 ≥ preferred_min_requests；成功率 ≥ preferred_success_ppm；计量一致率 ≥ preferred_meter_ppm（该卖家的模型只记录、样本不足时不看这一项）；抽检通过率 ≥ preferred_sampling_ppm（抽检不足 min_checks 次算未达到）；成立的争议不超过 preferred_dispute_upheld_max 笔；没有确认违规；至少一个在售挂牌。优选只做展示，不加路由权重。"},
-		{Key: "normal", Name: "正常", How: "其他情况。首次上架不满 new_days 天、或近 30 天有效请求不足 min_requests 的为「新上架」，等级固定为正常（争议成立笔数与确认违规照样会让它进入观察）。"},
+		{Key: "public_record", Name: "履约与售后", How: "卖家整体表现取最近一次评定，涵盖该卖家全部报价。售后只计评定期内结案且纳入计算的争议。部分或全额退款计为成立，驳回计入结案。结案少于 min_disputes 笔时只展示结案数。单份报价展示近 7 天买家请求，平台探测单独列出。"},
+		{Key: "watch", Name: "观察", How: "近 window_days 天任一项命中即进入观察，样本不足的指标单独跳过。成功率低于 watch_success_below_ppm；计量一致率低于 watch_meter_below_ppm；例行抽检通过率低于 watch_sampling_below_ppm；成立的争议超过 watch_dispute_upheld_above 笔，或成立比例超过 watch_dispute_rate_above_ppm（已结案 ≥ min_disputes 笔才看比例）；有经人工确认的违规处置（暂停挂牌、暂挂结算）。观察期间智能路由将该卖家报价的权重乘以 watch_weight_ppm。"},
+		{Key: "preferred", Name: "优选", How: "已过新上架阶段，须同时满足下列条件。首次上架满 preferred_min_days 天；近 window_days 天有效请求 ≥ preferred_min_requests；成功率 ≥ preferred_success_ppm；计量一致率 ≥ preferred_meter_ppm（该卖家的模型只记录、样本不足时不看这一项）；抽检通过率 ≥ preferred_sampling_ppm（抽检不足 min_checks 次算未达到）；成立的争议不超过 preferred_dispute_upheld_max 笔；没有确认违规；至少一个在售挂牌。优选只做展示，不加路由权重。"},
+		{Key: "normal", Name: "正常", How: "其他情况。首次上架不满 new_days 天、或近 window_days 天有效请求不足 min_requests 的为「新上架」，未触发观察或暂停时为正常。"},
 		{Key: "appeal", Name: "申诉", How: "卖家申诉后，平台自提交起 5 个工作日内给出结论（更正、维持或驳回）并说明理由。结论为「更正」的，可以把被证实受影响的一段时间（最长 7 天、近 30 天内）的样本从等级计算中剔除：挂牌类申诉只剔除该挂牌、等级类申诉剔除该卖家全部挂牌在这段时间的数据，然后立即重算。公开报告的数字按近 7 天滚动，不改数字，只在对应分组旁公示更正说明。"},
 		{Key: "manual", Name: "人工调整", How: "平台可临时人工调整卖家等级（仅限优选、正常、观察），须说明理由，有效期最长 30 天，到期恢复公式结果，调整期间标注「人工调整」；因暂停或经确认违规所致的等级不能人工调高。"},
-		{Key: "buyers", Name: "买家分散度", How: "单个买家占近 30 天有效请求超过 buyer_share_ppm 的为主导买家：成功率、计量一致率另算一遍去掉主导买家后的值（剩下的样本够 min_requests 才算），两者取低；有效请求数里主导买家最多按 buyer_share_ppm 计入。优选还要求不同买家不少于 preferred_min_buyers 个，且无待核实的异常交易。同一关联账户组的账号合并算一个买家；与卖家同组的买家视同自买，不计入。"},
+		{Key: "buyers", Name: "买家分散度", How: "单个买家占近 window_days 天有效请求超过 buyer_share_ppm 的为主导买家：成功率、计量一致率另算一遍去掉主导买家后的值（剩下的样本够 min_requests 才算），两者取低；有效请求数里主导买家最多按 buyer_share_ppm 计入。优选还要求不同买家不少于 preferred_min_buyers 个，且无待核实的异常交易。同一关联账户组的账号合并算一个买家；与卖家同组的买家视同自买，不计入。"},
 	}},
 }
 

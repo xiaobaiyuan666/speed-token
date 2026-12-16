@@ -30,6 +30,11 @@ func (g *Gateway) listModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, st, e, reqID)
 		return
 	}
+	sn, err := sn.quoted(r.Context(), g.db, g.now())
+	if err != nil {
+		writeErr(w, st, errUnavailable, reqID)
+		return
+	}
 	var codes []string
 	for code, ls := range sn.byModel {
 		if !c.allows(code) {

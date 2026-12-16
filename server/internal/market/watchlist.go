@@ -3,8 +3,8 @@ package market
 // 自选模型保存到账号，登录后合并本机数据。
 //
 //	GET /api/console/hall/watchlist   → {model_codes, updated_at}
-//	PUT /api/console/hall/watchlist   {model_codes, merge?}：merge = false 整体替换；merge = true 与账号里已有的合并（已有的在前，新的按顺序追加），
-//	                                  登录后前端用 merge 把本机 localStorage（st-hall-watchlist）并进账号，避免两台设备互相覆盖。
+//	PUT /api/console/hall/watchlist   {model_codes, merge?, remove_codes?}：merge = false 整体替换；merge = true 与账号里已有的合并（已有的在前，新的按顺序追加），
+//	                                  游客首次同步后只增补明确关注的模型，remove_codes 指定要移除的模型，避免旧设备覆盖其他变更。
 //	表：user_watchlists（迁移 20261121000503）。不在模型目录里的代码静默丢弃；去重后最多 200 个。
 
 import (
@@ -43,11 +43,8 @@ func MergeWatch(a, b []string) []string {
 	return out
 }
 
-func loadWatchlist(ctx context.Context, q db.Querier, uid int64, lock bool) (Watchlist, error) {
+func loadWatchlist(ctx context.Context, q db.Querier, uid int64) (Watchlist, error) {
 	sql := `SELECT model_codes, updated_at FROM user_watchlists WHERE user_id = $1`
-	if lock {
-		sql += ` FOR UPDATE`
-	}
 	var w Watchlist
 	err := q.QueryRow(ctx, sql, uid).Scan(&w.ModelCodes, &w.UpdatedAt)
 	if db.IsNoRows(err) {
@@ -65,7 +62,7 @@ func (h *handlers) getWatchlist(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpx.E(httpx.CodeUnauthorized, "请先登录")
 	}
-	wl, err := loadWatchlist(r.Context(), h.d.DB, uid, false)
+	wl, err := loadWatchlist(r.Context(), h.d.DB, uid)
 	if err != nil {
 		return err
 	}
@@ -74,8 +71,9 @@ func (h *handlers) getWatchlist(w http.ResponseWriter, r *http.Request) error {
 }
 
 type watchlistReq struct {
-	ModelCodes []string `json:"model_codes"`
-	Merge      bool     `json:"merge"`
+	ModelCodes  []string `json:"model_codes"`
+	Merge       bool     `json:"merge"`
+	RemoveCodes []string `json:"remove_codes,omitempty"`
 }
 
 // PUT /api/console/hall/watchlist
@@ -89,23 +87,26 @@ func (h *handlers) putWatchlist(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.ReadJSON(w, r, &req, 64<<10); err != nil {
 		return err
 	}
-	if len(req.ModelCodes) > 2*MaxWatchlist {
+	if !req.Merge && len(req.RemoveCodes) > 0 {
+		return httpx.BadRequest("增量取消自选请指定 merge=true")
+	}
+	if len(req.ModelCodes) > 2*MaxWatchlist || len(req.RemoveCodes) > 2*MaxWatchlist {
 		return httpx.BadRequest("自选最多 200 个模型")
 	}
-	now := h.now()
+	weights := LoadWeights(ctx, h.d.Settings)
 	var out Watchlist
 	err := db.InTx(ctx, h.d.DB, func(tx pgx.Tx) error {
-		// 先插空行再锁，保证并发的两次合并串行
-		if _, err := tx.Exec(ctx, `INSERT INTO user_watchlists (user_id, model_codes, updated_at) VALUES ($1, '{}', $2) ON CONFLICT (user_id) DO NOTHING`, uid, now); err != nil {
-			return err
-		}
-		cur, err := loadWatchlist(ctx, tx, uid, true)
+		cur, err := lockWatch(ctx, tx, uid, h.now())
 		if err != nil {
 			return err
 		}
 		next := MergeWatch(req.ModelCodes, nil)
 		if req.Merge {
-			next = MergeWatch(cur.ModelCodes, req.ModelCodes)
+			next = MergeWatch(cur.Codes, req.ModelCodes)
+			if len(req.RemoveCodes) > 0 {
+				remove := MergeWatch(req.RemoveCodes, nil)
+				next = slices.DeleteFunc(next, func(code string) bool { return slices.Contains(remove, code) })
+			}
 		}
 		// 只留目录里有的模型（下线的模型保留，目录删除的才丢）
 		if len(next) > 0 {
@@ -122,7 +123,11 @@ func (h *handlers) putWatchlist(w http.ResponseWriter, r *http.Request) error {
 		if len(next) > MaxWatchlist {
 			return httpx.BadRequest("自选最多 200 个模型")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE user_watchlists SET model_codes = $2, updated_at = $3 WHERE user_id = $1`, uid, next, now); err != nil {
+		now := h.now()
+		if err := cur.seed(ctx, tx, next, cur.Prefs, weights, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE user_watchlists SET model_codes = $2, updated_at = $3, alert_snapshot=$4 WHERE user_id = $1`, uid, next, now, cur.Snapshot); err != nil {
 			return err
 		}
 		out = Watchlist{ModelCodes: next, UpdatedAt: &now}

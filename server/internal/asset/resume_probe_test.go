@@ -96,6 +96,18 @@ func TestResumeRunsConnectivityProbe(t *testing.T) {
 		t.Fatal("seller not notified")
 	}
 
+	receipt := func() map[string]any {
+		t.Helper()
+		r := s.Do("GET", "/api/console/sell/listings", nil)
+		if r.Status != 200 || strings.Contains(string(r.Body), "sk-bad-77") {
+			t.Fatalf("list %d", r.Status)
+		}
+		return r.M(t)["items"].([]any)[0].(map[string]any)
+	}
+	result, ok := receipt()["recovery_result"].(map[string]any)
+	if !ok || result["kind"] != "resume" || result["id"] != tid || result["result"] != asset.ErrCatAuth || result["finished_at"] == nil || len(result) != 4 {
+		t.Fatalf("lost recovery failure after refresh: %+v", result)
+	}
 	// 修好 Key 后再恢复：通过 → 在售
 	probeable(t, k, f.AssetID, base, "sk-good-77")
 	r = s.Do("POST", lp+"/resume", nil)
@@ -111,6 +123,13 @@ func TestResumeRunsConnectivityProbe(t *testing.T) {
 	out, _ = r.M(t)["outcome"].(map[string]any)
 	if out == nil || len(out["resumed"].([]any)) != 1 || out["reason"] != nil {
 		t.Fatalf("pass outcome %s", r.Body)
+	}
+	if receipt()["recovery_result"] != nil {
+		t.Fatal("stale receipt after recovery")
+	}
+	if k.Count(`SELECT count(*) FROM messages WHERE user_id=$1 AND title='连通检测通过，挂牌已恢复' AND target=$2`, s.ID,
+		"/sell/assets/"+ids.Format(ids.Asset, f.AssetID)+"?listing_id="+ids.Format(ids.Listing, f.ListingID)) != 1 {
+		t.Fatal("expected seller receipt linking to resumed listing")
 	}
 	if k.Count(`SELECT count(*) FROM audit_logs WHERE action = 'listing.resume' AND object_id = $1`, ids.Format(ids.Listing, f.ListingID)) != 1 {
 		t.Fatal("resume audit")
@@ -253,6 +272,10 @@ func TestResumeProbePlatformErrorAndDedupe(t *testing.T) {
 	if out == nil || !strings.Contains(out["reason"].(string), "平台检测出错") || strings.Contains(body, "Key 已失效") || strings.Contains(body, "key_unavailable") {
 		t.Fatalf("platform error outcome %s", body)
 	}
+	item := s.Do("GET", "/api/console/sell/listings?status=paused", nil).M(t)["items"].([]any)[0].(map[string]any)
+	if result, ok := item["recovery_result"].(map[string]any); !ok || result["result"] != "platform_error" {
+		t.Fatalf("platform problem shown as seller key failure: %v", result)
+	}
 	cnt := func() int {
 		return k.Count(`SELECT count(*) FROM messages WHERE user_id = $1 AND title LIKE '恢复未成功%'`, s.ID)
 	}
@@ -271,5 +294,36 @@ func TestResumeProbePlatformErrorAndDedupe(t *testing.T) {
 	}
 	if cnt() != 1 {
 		t.Fatalf("duplicate message on rerun: %d", cnt())
+	}
+}
+
+func TestResumeCycleRejectsOldProbe(t *testing.T) {
+	k := newKit(t)
+	seller := k.Seller(enum.KYCEnterprise)
+	now := k.Clock.Now()
+	f := k.Listing(seller.ID, "resume-cycle.example.com", "gpt-4o", enum.ListingPaused, 12_000_000, 48_000_000, now.Add(-time.Hour))
+	probeable(t, k, f.AssetID, devHost(t, fakeUpstream(t, "sk-good-cycle")), "sk-good-cycle")
+	path := "/api/console/sell/listings/" + ids.Format(ids.Listing, f.ListingID) + "/resume"
+	start := func() string {
+		r := seller.Do("POST", path, nil)
+		if r.Status != 200 {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
+		return r.M(t)["probe_task_id"].(string)
+	}
+	first := start()
+	k.Clock.Advance(time.Second)
+	k.Exec(`UPDATE listings SET paused_at=$1 WHERE id=$2`, k.Clock.Now(), f.ListingID)
+	runProbe(t, k)
+	if listingStatus(t, k, f.ListingID) != enum.ListingPaused {
+		t.Fatal("old probe resumed a new seller pause")
+	}
+	if result := seller.Do("GET", "/api/console/sell/quick/probe/"+first, nil); !strings.Contains(string(result.Body), "暂停") {
+		t.Fatal(string(result.Body))
+	}
+	start()
+	runProbe(t, k)
+	if listingStatus(t, k, f.ListingID) != enum.ListingListed {
+		t.Fatal("fresh probe should resume")
 	}
 }

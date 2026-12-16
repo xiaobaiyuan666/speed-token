@@ -8,6 +8,7 @@
  * fee-rebates 发起仅财务、复核仅超管。
  */
 import { http, p, type RequestOptions } from '../http'
+import type { ReturnDays, ReturnReport } from '../market-returns'
 import type { ID, ISOTime, Micro, MicroPerMTok, Origin, Page, PageQuery, Ppm, Protocol } from '../types'
 import type { BaselineBody } from '@/views/admin/Models/baseline-import'
 import type { ModelKind } from '@/utils/model-kind'
@@ -124,6 +125,120 @@ export interface ModelQuery extends PageQuery {
 }
 
 export const listModels = (q?: ModelQuery, opts?: RequestOptions) => http.get<Page<CatalogModel>>('/admin/models', { ...opts, query: { ...q } })
+export interface ModelSupply {
+  model_code: string
+  display_name: string
+  sellers: number
+  quotes: number
+  verified_sellers: number
+  verified_quotes: number
+  rechecking: number
+  unpriced: number
+  paused: number
+  pending: number
+  watchers: number
+  buyers: number
+}
+export interface SupplyReport {
+  as_of: ISOTime
+  from: string
+  to: string
+  items: ModelSupply[]
+}
+export const getMarketSupply = (opts?: RequestOptions) => http.get<SupplyReport>('/admin/market-supply', opts)
+
+export type DeliveryWindow = '1h' | '24h' | '7d'
+export interface ModelDelivery {
+  charge_review?: import('../listing-delivery').DeliveryCharges
+  model_code: string
+  display_name: string
+  delivered: number
+  limited: number
+  service_errors: number
+  stream_errors: number
+  disconnected: number
+  other: number
+  blocked: number
+  no_channel: number
+  route_mismatch: number
+  admission_limit: number
+  affected_buyers: number
+  retried: number
+  recovered: number
+  sellers: number
+  unknown_seller: number
+}
+export interface DeliveryReport {
+  from: ISOTime
+  as_of: ISOTime
+  items: ModelDelivery[]
+}
+export type RecoveryStage = 'cooling' | 'trial' | 'due' | 'probation'
+export interface RecoveryLine {
+  listing_id: ID
+  model_code: string
+  short_code: string
+  call_type: 'chat' | 'messages' | 'responses' | 'embeddings' | 'rerank'
+  stream: boolean
+  stage: RecoveryStage
+  until?: ISOTime
+}
+export type RecoveryEvent = 'open' | 'limited' | 'trial' | 'trial_success' | 'trial_failed' | 'trial_released' | 'recovered' | 'reopen' | 'relapse'
+export interface RecoveryReport {
+  as_of: ISOTime
+  from: ISOTime
+  events: Partial<Record<RecoveryEvent, number>>
+  items: RecoveryLine[]
+}
+export const getRecoveryReport = (opts?: RequestOptions) =>
+  http.get<RecoveryReport>('/admin/market-supply/recovery', opts)
+
+export const getMarketDelivery = (window: DeliveryWindow, opts?: RequestOptions) =>
+  http.get<DeliveryReport>('/admin/market-supply/delivery', { ...opts, query: { window } })
+
+export const getMarketReturns = (days: ReturnDays, opts?: RequestOptions) =>
+  http.get<ReturnReport>('/admin/market-supply/returns', { ...opts, query: { days } })
+
+export interface WatchOutcome {
+  observing: boolean
+  kind: 'all' | 'watch_supply' | 'watch_price_drop'
+  model_code: string
+  messages: number
+  recipients: number
+  buyers: number
+}
+export interface WatchOutcomeReport {
+  from: ISOTime
+  cutoff: ISOTime
+  as_of: ISOTime
+  items: WatchOutcome[]
+}
+export const getWatchOutcomes = (opts?: RequestOptions) => http.get<WatchOutcomeReport>('/admin/market-supply/watch-outcomes', opts)
+
+export interface WaitingCoverage {
+  no_price: number
+  ineligible: number
+  over_budget: number
+  ready: number
+}
+export interface DemandMatch {
+  model_code: string
+  published: number
+  waiting: number
+  responded: number
+  charged: number
+  waiting_coverage?: WaitingCoverage
+  quoted?: number
+  requote?: number
+  requote_coverage?: WaitingCoverage
+}
+export interface DemandMatchReport {
+  from: ISOTime
+  as_of: ISOTime
+  items: DemandMatch[]
+}
+export const getDemandMatches = (opts?: RequestOptions) => http.get<DemandMatchReport>('/admin/market-supply/demands', opts)
+
 export const createModel = (body: ModelInput & { model_code: string }) => http.post<CatalogModel>('/admin/models', body)
 export const patchModel = (code: string, body: ModelInput) => http.patch<CatalogModel>(p`/admin/models/${code}`, body)
 

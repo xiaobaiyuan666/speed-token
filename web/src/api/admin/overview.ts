@@ -224,6 +224,13 @@ export const TODO_LABEL: Record<string, string> = {
   // 财务待办
   po_system_drafts: '系统起草的采购单待核对提交',
   po_payments_due: '采购付款待登记',
+  po_review: '采购单待财务复核',
+  po_approve: '采购单待超管审批',
+  po_payments_review: '采购付款登记待复核',
+  po_top_ups: '追加预付待审批',
+  po_sale_prices: '自营售价待复核',
+  po_deductions_approve: '采购扣款待超管审批',
+  supplier_apps_review: '供应商申请待复核',
   po_deductions_review: '采购扣款待确认',
   po_statements_to_invoice: '采购对账单逾期未开票',
   po_statements_to_pay: '付款批次生成失败',
@@ -313,6 +320,32 @@ export async function getAdminOverview(opts?: RequestOptions): Promise<AdminOver
   const r = await http.get<Omit<AdminOverview, 'todos'> & { todos: Omit<AdminTodo, 'label'>[] | null }>('/admin/overview', opts)
   return { ...r, todos: (r?.todos ?? []).map((t) => ({ ...t, label: TODO_LABEL[t.type] ?? t.type })) }
 }
+
+export type TradeView = 'gross' | 'active'
+export type TradeOwnership = 'self' | 'third'
+export interface TradeSeller {
+  seller_id: ID
+  seller_name: string | null
+  ownership: TradeOwnership | 'unknown'
+  listings: number
+  buyers: number
+  gross_micros: Micro | null
+  platform_fee_micros: Micro | null
+}
+export interface TradeCall {
+  request_id: string
+  request_time: ISOTime
+  model_code: string
+  gross_micros: Micro
+  gift_micros: Micro
+  purchase?: { order_id: ID; po_no: string; usage_id: ID; cost_micros: Micro | null }
+}
+export type TradePage<T> = Page<T> & { gross_micros: Micro | null }
+type TradeQuery = PageQuery & Pick<AdminOverview, 'from' | 'to'>
+export const getTradeSellers = (q: TradeQuery & { view: TradeView; ownership?: TradeOwnership }) =>
+  http.get<TradePage<TradeSeller>>('/admin/overview/sellers', { query: { ...q }, silent: true })
+export const getTradeCalls = (q: TradeQuery & { seller_id: ID }) =>
+  http.get<TradePage<TradeCall>>('/admin/overview/trades', { query: { ...q }, silent: true })
 
 /**
  * GET /admin/todos：只返回待办（顶栏每 60 秒与切换路由时刷新，不再拉整个大盘）；返回前补上 label。
@@ -490,11 +523,13 @@ export const resolveReconcile = (id: ID, body: { action: ReconcileAction; resolu
 export const listEgressDenied = (q?: PageQuery & { host?: string; listing_id?: ID; asset_id?: ID }, opts?: RequestOptions) =>
   http.get<Page<EgressDenied>>('/admin/egress/denied', { ...opts, query: { ...q } })
 
-/** 转化漏斗：窗口内注册的新用户 → 首次成功调用 → 首次充值 → 7 日留存（留存分母只算注册满 7 天的） */
+/** 转化漏斗按注册用户统计，首次充值可早于首次成功调用 */
 export interface FunnelStep {
   key: 'registered' | 'first_call' | 'first_recharge' | 'retained_7d'
   label: string
   count: number
+  /** 首次到账晚于首次成功请求发起的人数，旧接口不返回。 */
+  after_first_call_count?: number
   base: number
 }
 export interface Funnel {
@@ -504,3 +539,34 @@ export interface Funnel {
   median_first_call_minutes: number | null
 }
 export const getAdminFunnel = (days: 7 | 30 | 90, opts?: RequestOptions) => http.get<Funnel>('/admin/funnel', { ...opts, query: { days } })
+
+export interface GiftFlowMetrics {
+  buyers: number
+  calls: number
+  spent_micros: Micro
+  returned_micros: Micro
+  net_micros: Micro
+  review_calls: number
+}
+export type GiftFlowRow = GiftFlowMetrics & { label: string }
+export interface GiftFlow {
+  from: string
+  to: string
+  total: GiftFlowMetrics
+  days: GiftFlowRow[]
+  models: GiftFlowRow[]
+}
+export const getGiftFlow = (days: 7 | 30) => http.get<GiftFlow>('/admin/gift-flow', { query: { days }, silent: true })
+
+export interface GiftReviewRow {
+  request_id: string
+  request_time: string
+  model_code: string
+  spent_micros: Micro
+  returned_micros: Micro
+  reasons: ('seller' | 'missing' | 'parties' | 'refund')[]
+}
+export const getGiftReview = (days: 7 | 30, cursor?: string) =>
+  http.get<{ items: GiftReviewRow[]; next_cursor?: string }>('/admin/gift-flow/review', {
+    query: { days, cursor }, silent: true,
+  })

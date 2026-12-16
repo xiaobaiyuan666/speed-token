@@ -39,7 +39,29 @@ export const EVIDENCE_REF_LABEL: Record<string, string> = {
   buyer_material: '买家材料',
 }
 
+/** 仅收到争议的卖家在详情里可见。单价为微元 / 百万 Token。 */
+export interface SellerTrade {
+  usage_record_id: ID
+  in_tokens: number
+  out_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  price_in: Micro | null
+  price_out: Micro | null
+  price_cache_read: Micro | null
+  price_cache_write: Micro | null
+  platform_fee_micros: Micro
+  seller_income_micros: Micro
+  reversals_micros: Micro
+  hold_flags: string[]
+  status: 'booked' | 'reconciled' | 'released' | 'reversed'
+  statement_no: string | null
+  release_at: ISOTime | null
+  released_at: ISOTime | null
+}
+
 export interface DisputeItem {
+  seller_trade?: SellerTrade
   request_id: string
   listing_id: ID | null
   /** 挂牌短码 */
@@ -144,6 +166,7 @@ export interface CreateDisputeReq {
 export interface DisputeQuery extends PageQuery {
   status?: DisputeStatusCode
   reason?: DisputeReason
+  queue?: 'reply' | 'confirm'
 }
 
 // 我发起的

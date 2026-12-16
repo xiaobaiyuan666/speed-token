@@ -18,8 +18,8 @@ const read = (p: string) => readFileSync(join(repo, p), 'utf8')
 const all = ADMIN_MENU.flatMap((g) => g.items)
 
 /* ---------------- 上游平台只读页 ---------------- */
-test('「上游平台」在「模型与运营」分组、仅超管；路由存在', () => {
-  const g = ADMIN_MENU.find((x) => x.group === '模型与运营')!
+test('「上游平台」在「自营与采购」分组、仅超管；路由存在', () => {
+  const g = ADMIN_MENU.find((x) => x.group === '自营与采购')!
   const it = g.items.find((m) => m.path === '/admin/upstream-platforms')
   assert.ok(it)
   assert.equal(it!.title, '上游平台')
@@ -125,7 +125,7 @@ test('/me 带 self_operated；隐藏结算申请、收款账户、对账单、�
 test('「上架审核」改名「挂牌管理」，地址不变；默认打开在售，?tab=pending 与 ?id=rev_ 落待审核', () => {
   const it = all.find((m) => m.path === '/admin/reviews')!
   assert.equal(it.title, '挂牌管理')
-  assert.equal(ADMIN_MENU.find((g) => g.group === '审核')!.items[0].path, '/admin/reviews')
+  assert.equal(ADMIN_MENU.find((g) => g.group === '市场管理')!.items[0].path, '/admin/reviews')
   assert.equal(reviewsInitialTab({}), 'listed')
   assert.equal(REVIEWS_DEFAULT_TAB, 'listed')
   assert.equal(reviewsInitialTab({ tab: 'pending' }), 'pending')
@@ -141,16 +141,15 @@ test('「上架审核」改名「挂牌管理」，地址不变；默认打开�
   assert.match(read('server/internal/report/admin.go'), /Target: "\/admin\/reviews\?tab=pending"/)
 })
 
-test('「结算与打款」没有待办时收进「更多」，有待办回到「充值与退款」之后；多人模式常驻；成交额卡片照常直达', () => {
-  const SUPER = { hasRole: () => true, countFor: () => 0, setupPending: false }
-  const idle = buildAdminMenu(SUPER)
-  assert.deepEqual(idle.find((g) => g.group === '交易与售后')!.items.map((i) => i.path), ['/admin/recharge-orders', '/admin/adjustments']) // 调账记录为常驻菜单
-  assert.ok(idle.at(-1)!.items.some((i) => i.path === '/admin/settlements'))
-  const busy = buildAdminMenu({ ...SUPER, countFor: (p) => (p === '/admin/settlements' || p === '/admin/disputes' ? 1 : 0) })
-  assert.deepEqual(busy.find((g) => g.group === '交易与售后')!.items.map((i) => i.title), ['充值与退款', '结算与打款', '调账记录', '争议处理'])
-  const multi = buildAdminMenu({ ...SUPER, singleAdmin: false })
-  assert.ok(multi.find((g) => g.group === '交易与售后')!.items.some((i) => i.path === '/admin/settlements'))
-  assert.match(read('web/src/views/admin/Overview/StatCards.vue'), /to: '\/admin\/settlements\?tab=entries'/)
+test('争议与结算常驻对应业务分组，成交额先打开同期间明细', () => {
+  for (const singleAdmin of [true, false]) {
+    for (const count of [0, 2]) {
+      const groups = buildAdminMenu({ hasRole: () => true, countFor: () => count, setupPending: false, singleAdmin })
+      assert.ok(groups.find(g => g.group === '交易与售后')?.items.some(i => i.path === '/admin/disputes'))
+      assert.ok(groups.find(g => g.group === '财务与结算')?.items.some(i => i.path === '/admin/settlements'))
+    }
+  }
+  assert.match(read('web/src/views/admin/Overview/StatCards.vue'), /detail: 'gross'/)
   assert.match(read('web/src/router/routes.ts'), /path: '\/admin\/settlements'/)
 })
 

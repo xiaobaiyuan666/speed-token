@@ -214,7 +214,7 @@ func TestRoutePrefsExcludePriceSortPolicy(t *testing.T) {
 		t.Fatalf("exclude all: %d %s", r.Status, r.Body)
 	}
 	// Key 级空数组覆盖账号级（Key 级不排除任何卖家）
-	empty := []apikey.ExcludedSeller{}
+	empty := []apikey.RouteSeller{}
 	w.setKeyPrefs(kid, apikey.RoutePrefs{ExcludeSellers: &empty})
 	if r := call(); r.Status != 200 {
 		t.Fatalf("key override exclude: %d %s", r.Status, r.Body)
@@ -492,4 +492,82 @@ func TestRouteShareStats(t *testing.T) {
 	if cand2 != 10 {
 		t.Fatalf("double flush: %d", cand2)
 	}
+}
+
+// 同一卖家的其他挂牌也可入选，排除名单优先。手动指定不受这两份名单限制。
+func TestAllowSellersRouting(t *testing.T) {
+	w := newWorld(t)
+	const model = "m-allow"
+	w.model(modelSpec{Code: model, MaxOutput: 4096})
+	sa, sb := w.user(), w.user()
+	a := w.listing(listingSpec{Model: model, Seller: sa, PriceIn: 3_000_000, PriceOut: 6_000_000})
+	a2 := w.listing(listingSpec{Model: model, Seller: sa, PriceIn: 2_000_000, PriceOut: 4_000_000})
+	b := w.listing(listingSpec{Model: model, Seller: sb, PriceIn: 1_000_000, PriceOut: 2_000_000})
+	for _, l := range []testListing{a, a2, b} {
+		w.fe.add(model, l, "ok")
+	}
+	uid, secret, kid := w.buyerKey(rich, keySpec{})
+	ck, csrf := w.session(uid)
+	const path = "/api/console/buy/routing"
+	put := func(in map[string]any) {
+		t.Helper()
+		if r := w.console("PUT", path, in, ck, csrf); r.Status != 200 {
+			t.Fatalf("put %v: %d %s", in, r.Status, r.Body)
+		}
+	}
+	check := func(m string, want testListing) {
+		t.Helper()
+		r := w.do("POST", "/v1/chat/completions", chatBody(m, nil), bearer(secret))
+		if r.Status != 200 || w.listingOf(r) != want.Short {
+			t.Fatalf("%s want %s: %d %s %s", m, want.Short, r.Status, w.listingOf(r), r.Body)
+		}
+	}
+	blocked := func(reason string) {
+		t.Helper()
+		n := len(w.fe.requests())
+		r := w.do("POST", "/v1/chat/completions", chatBody(model, nil), bearer(secret))
+		if r.Status != 503 || !strings.Contains(r.Body, reason) || len(w.fe.requests()) != n {
+			t.Fatalf("want %s before dispatch: %d %s", reason, r.Status, r.Body)
+		}
+	}
+
+	put(map[string]any{"sort": "price"})
+	check(model, b)
+	// 名单内的卖家只提供其他模型时，不回落到名单外的卖家。
+	w.model(modelSpec{Code: "m-other", MaxOutput: 4096})
+	other := w.listing(listingSpec{Model: "m-other", Seller: w.user()})
+	put(map[string]any{"allow_sellers": []string{other.Short}})
+	blocked("放行名单")
+	put(map[string]any{"allow_sellers": []string{a.Short}})
+	check(model, a2)
+	put(map[string]any{"exclude_sellers": []string{a2.Short}})
+	blocked("排除卖家")
+	put(map[string]any{"exclude_sellers": nil})
+	w.setKeyPrefs(kid, apikey.RoutePrefs{AllowSellers: &[]apikey.RouteSeller{{SellerID: sb, Via: b.Short}}})
+	check(model, b)
+	w.setKeyPrefs(kid, apikey.RoutePrefs{AllowSellers: &[]apikey.RouteSeller{}})
+	blocked("放行名单为空")
+	check(model+"@"+a.Short, a)
+	w.setKeyPrefs(kid, apikey.RoutePrefs{})
+	check(model, a2)
+	put(map[string]any{"allow_sellers": []string{}})
+	blocked("放行名单为空")
+	check(model+"@"+b.Short, b)
+	put(map[string]any{"allow_sellers": nil})
+	check(model, b)
+
+	// 无效的名单使同一次请求中的基础配置一同回滚。
+	if r := w.console("PUT", path, map[string]any{"self_only": true, "allow_sellers": []string{"missing"}}, ck, csrf); r.Status != 400 {
+		t.Fatalf("invalid list: %d %s", r.Status, r.Body)
+	}
+	check(model, b)
+
+	// 自定义路由及其智能回退也须尊重名单。
+	put(map[string]any{"allow_sellers": []string{a.Short}})
+	w.setRoutes(kid, model, "none", rt{b, 1, 100}, rt{a, 2, 100})
+	check(model, a)
+	w.setRoutes(kid, model, "none", rt{b, 1, 100})
+	blocked("放行名单")
+	w.setRoutes(kid, model, "smart", rt{b, 1, 100})
+	check(model, a2)
 }

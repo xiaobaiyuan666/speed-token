@@ -27,8 +27,10 @@ import {
   type Dispute,
 } from '@/api/console/disputes'
 import type { UploadedFile } from '@/api/console/files'
-import { formatTime, formatTokens, microToYuan } from '@/utils/format'
-import { buildTimeline, formatSize, type Dot, type TimelineStep } from '@/utils/dispute-timeline'
+import { formatTime, formatTokens, yuanToMicro } from '@/utils/format'
+import { buildTimeline, disputeProgress, formatSize, timeLeft, type Dot, type TimelineStep } from '@/utils/dispute-timeline'
+import { useDisputeClock } from '@/composables/dispute-clock'
+import TradeItem from './TradeItem.vue'
 import EvidenceUpload from './EvidenceUpload.vue'
 import { replySuccessText } from './reply-message'
 import { errMsg } from '../Usage/util'
@@ -50,38 +52,30 @@ const emit = defineEmits<{
 const d = ref<Dispute | null>(null)
 const loading = ref(false)
 
-watch(
-  () => [props.visible, props.dispute?.id] as const,
-  async ([v]) => {
-    if (!v || !props.dispute) return
-    d.value = props.dispute
-    replyOpen.value = false
-    appealOpen.value = false
-    resubmitOpen.value = false
-    supplementOpen.value = false
-    loading.value = true
-    try {
-      d.value = props.side === 'buyer' ? await getMyDispute(props.dispute.id, { silent: true }) : await getReceivedDispute(props.dispute.id, { silent: true })
-    } catch {
-      /* 用列表数据兜底 */
-    } finally {
-      loading.value = false
-    }
-  },
-  { immediate: true },
-)
-
-const TERMINAL = new Set(['rejected', 'partial_refund', 'full_refund', 'withdrawn'])
+// 快速切换不同争议时，只显示最后一次请求的结果。
+let revision = 0
+const detailFailed = ref(false)
+async function refresh(id: string) {
+  const current = ++revision
+  loading.value = true
+  detailFailed.value = false
+  try {
+    const next = props.side === 'buyer' ? await getMyDispute(id, { silent: true }) : await getReceivedDispute(id, { silent: true })
+    if (current === revision) d.value = next
+  } catch {
+    if (current === revision) detailFailed.value = true
+  } finally {
+    if (current === revision) loading.value = false
+  }
+}
 
 const isBuyer = computed(() => props.side === 'buyer')
-const canWithdraw = computed(() => isBuyer.value && !!d.value && !TERMINAL.has(d.value.status))
+const now = useDisputeClock()
+const progress = computed(() => d.value && disputeProgress(d.value, props.side, now.value, props.canSell))
+const canWithdraw = computed(() => progress.value?.canWithdraw)
 /** 裁决前（未终结）可补充材料，最多 5 次（后端限制） */
 const canSupplement = computed(() => canWithdraw.value && (d.value?.buyer_supplements?.length ?? 0) < 5)
-const replyDeadlinePassed = computed(() => !!d.value?.seller_reply_deadline && new Date(d.value.seller_reply_deadline) < new Date())
-const canReply = computed(
-  () => !isBuyer.value && d.value?.status === 'seller_reply' && !d.value.seller_reply && !replyDeadlinePassed.value,
-)
-const myAppeal = computed(() => (isBuyer.value ? d.value?.buyer_appeal : d.value?.seller_appeal) ?? null)
+const canReply = computed(() => progress.value?.canReply)
 
 const DOT_VAR = { green: '--st-success', orange: '--st-warning', gray: '--st-text-4', red: '--st-danger', blue: '--st-primary' } as const
 const dotColor = (c?: Dot) => (c ? `var(${DOT_VAR[c]})` : undefined)
@@ -89,7 +83,7 @@ const dotColor = (c?: Dot) => (c ? `var(${DOT_VAR[c]})` : undefined)
 /** 时间线按后端事件排（utils/dispute-timeline），材料带文件名与预览，双方都能看对方的材料 */
 const steps = computed<TimelineStep[]>(() =>
   d.value
-    ? buildTimeline(d.value, props.side, { reasonLabel: DISPUTE_REASON_LABEL, refLabel: EVIDENCE_REF_LABEL, fmtTime: (t) => formatTime(t) })
+    ? buildTimeline(d.value, props.side, { now: new Date(now.value), reasonLabel: DISPUTE_REASON_LABEL, refLabel: EVIDENCE_REF_LABEL, fmtTime: (t) => formatTime(t) })
     : [],
 )
 
@@ -175,7 +169,7 @@ function openReply() {
 const refundableLeft = computed(() => (d.value?.items ?? []).reduce((s, it) => s + (it.amount_micros - it.refunded_micros), 0))
 
 /* 买家对卖家部分退款表态 */
-const offerWaiting = computed(() => isBuyer.value && d.value?.status === 'arbitrating' && !!d.value?.seller_offer?.buyer_deadline && !d.value?.seller_offer?.buyer_response)
+const offerWaiting = computed(() => progress.value?.canConfirm)
 function doOffer(accept: boolean) {
   const x = d.value
   if (!x) return
@@ -236,16 +230,19 @@ async function submitReply() {
   let amount: number | undefined
   reply.err = reply.decision === 'contest' && !t ? '请填写回应内容' : [...t].length > 2000 ? '最多 2000 字' : ''
   if (!reply.err && reply.decision === 'agree_partial') {
-    const y = Number(reply.amount)
-    amount = Math.round(y * 1_000_000)
-    if (!(y > 0)) reply.err = '请填写同意退款的金额（元）'
+    const raw = reply.amount.trim()
+    const m = yuanToMicro(raw.startsWith('.') ? '0' + raw : raw)
+    amount = Number(m)
+    if (!Number.isSafeInteger(amount) || amount <= 0) reply.err = '请填写正数金额，最多 6 位小数（元）'
     else if (amount >= refundableLeft.value) reply.err = '部分退款金额要小于可退金额，全额请选「同意全额退款」'
   }
   if (reply.err) return
   acting.value = true
   try {
     const nd = await replyDispute(x.id, { reply: t, evidence_keys: reply.files.map((f) => f.key), decision: reply.decision, refund_amount_micros: amount }, { silent: true })
+    if (d.value?.id !== x.id) return
     d.value = { ...nd, items: nd.items ?? x.items }
+    void refresh(nd.id)
     emit('changed', d.value)
     replyOpen.value = false
     Message.success(replySuccessText(reply.decision, nd))
@@ -275,6 +272,7 @@ async function submitAppeal() {
     const nd = isBuyer.value ? await appealMyDispute(x.id, t, { silent: true }) : await appealReceivedDispute(x.id, t, { silent: true })
     d.value = nd
     emit('changed', nd)
+    if (!isBuyer.value) void refresh(nd.id)
     appealOpen.value = false
     Message.success('复核申请已提交，处理结果将通过站内信通知')
   } catch (e) {
@@ -285,31 +283,59 @@ async function submitAppeal() {
   }
 }
 
-const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.value?.can_appeal || offerWaiting.value || !!d.value?.can_resubmit)
+const editing = computed(() => replyOpen.value || supplementOpen.value || appealOpen.value || resubmitOpen.value)
+const showFooter = computed(() => editing.value || (!loading.value && !detailFailed.value &&
+  (canWithdraw.value || canReply.value || progress.value?.canAppeal || progress.value?.canResubmit)))
+
+watch(
+  () => [props.visible, props.dispute?.id, props.side] as const,
+  ([v]) => {
+    revision++
+    if (!v || !props.dispute) return
+    d.value = props.dispute
+    replyOpen.value = false
+    appealOpen.value = false
+    resubmitOpen.value = false
+    supplementOpen.value = false
+    void refresh(props.dispute.id)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <a-drawer :visible="visible" :width="560" :footer="showFooter" unmount-on-close @cancel="emit('update:visible', false)">
+  <a-drawer :visible="visible" width="min(560px, 100vw)" :footer="showFooter" unmount-on-close @cancel="emit('update:visible', false)">
     <template #title>
-      <span>争议详情</span>
+      争议详情
+      <a-link v-if="d && !editing" :loading="loading" @click="refresh(d.id)">刷新</a-link>
     </template>
     <a-spin :loading="loading" class="dd">
-      <template v-if="d">
+      <template v-if="d && progress">
+        <a-alert v-if="detailFailed" type="warning">当前为列表记录，详情暂时无法加载。<a-link @click="refresh(d.id)">重试</a-link></a-alert>
         <div class="dd__head">
           <div class="dd__no">
             <CopyText :text="d.dispute_no" />
-            <StatusTag kind="dispute" :value="disputeTagValue(d.status)" />
-            <a-tag v-if="d.escalated_at && !['rejected', 'partial_refund', 'full_refund', 'withdrawn'].includes(d.status)" size="small" class="st-tag st-tag--red">已超期，已升级处理</a-tag>
+            <a-tag v-if="progress.badge" size="small" class="st-tag st-tag--orange">{{ progress.badge }}</a-tag>
+            <StatusTag v-else kind="dispute" :value="disputeTagValue(d.status)" />
+            <a-tag v-if="d.escalated_at && !progress.badge && ['open', 'arbitrating'].includes(d.status)" size="small" class="st-tag st-tag--red">处理超期</a-tag>
+            <a-tag v-if="progress.pending || d.appeal_decided_at" size="small" class="st-tag st-tag--blue">{{ progress.note }}</a-tag>
+            <a-tag v-if="d.auto_decided" size="small" class="st-tag st-tag--gray">系统自动</a-tag>
           </div>
           <div class="dd__kv">
             <span>争议金额 <Money :value="d.amount_micros" detail /></span>
             <span v-if="d.refund_amount_micros">已退款 <Money :value="d.refund_amount_micros" detail class="dd__refund" /></span>
             <span v-if="isBuyer && sellerName">卖家 {{ sellerName }}</span>
           </div>
-          <div v-if="d.refund_amount_micros && isBuyer" class="dd__hint">退款已原路退回，可在资金流水中查看。</div>
-          <div v-if="d.can_appeal && d.appeal_deadline" class="dd__hint">对裁决结果有异议，可在 {{ formatTime(d.appeal_deadline, 'MM-DD HH:mm') }} 前申请复核一次。</div>
-          <div v-if="d.auto_decided" class="dd__hint"><a-tag size="small" class="st-tag st-tag--gray">系统自动</a-tag> 系统自动处理{{ !isBuyer && ['dispute.auto_refund', 'dispute.no_reply_default'].includes(d.auto_rule ?? '') ? '；如有异议可申请人工复核，认定不该退的由平台赔付补回你的收入' : '' }}。</div>
-          <div v-if="d.can_resubmit && d.resubmit_deadline" class="dd__hint">有请求与响应样本的，可在 {{ formatTime(d.resubmit_deadline, 'MM-DD HH:mm') }} 前补充证据重新提交一次。</div>
+          <div v-if="progress.deadline" class="dd__deadline">
+            <span>{{ progress.note }}</span>
+            <span>{{ formatTime(progress.deadline) }} {{ progress.expired ? '已截止' : '截止' }}</span>
+          </div>
+          <div v-if="offerWaiting" class="dd__hint">已退部分会保留。接受即结案，不接受可请平台裁决其余金额。逾期未确认视为接受。</div>
+          <div v-else-if="d.status === 'arbitrating' && d.seller_offer?.buyer_response === 'contest'" class="dd__hint">已退部分会保留，其余金额由平台裁决。</div>
+          <div v-else-if="d.refund_amount_micros && isBuyer" class="dd__hint">退款已原路退回，可在资金流水中查看。</div>
+          <div v-if="progress.canAppeal" class="dd__hint">申请复核 · {{ timeLeft(d.appeal_deadline, now) }} · {{ formatTime(d.appeal_deadline) }} 截止</div>
+          <div v-if="progress.canResubmit" class="dd__hint">补证重提 · {{ timeLeft(d.resubmit_deadline, now) }} · {{ formatTime(d.resubmit_deadline) }} 截止</div>
+          <div v-if="!isBuyer && progress.canAppeal && ['dispute.auto_refund', 'dispute.no_reply_default'].includes(d.auto_rule ?? '')" class="dd__hint">如复核认定不应退款，平台可赔付被冲减的卖家收入。</div>
         </div>
 
         <div class="dd__sec-title">处理进度</div>
@@ -338,12 +364,12 @@ const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.val
           <div class="dd__form">
             <div class="dd__hint">每笔争议只能回应一次，期限 {{ formatTime(d.seller_reply_deadline) }}。你看不到买家身份，平台也不保存请求正文，请提供上游调用记录、计量截图等材料；提交的材料买家和平台都能看到。</div>
             <a-radio-group v-model="reply.decision" type="button">
-              <a-radio value="contest">不同意，说明情况</a-radio>
-              <a-radio value="agree_full">同意全额退款</a-radio>
-              <a-radio value="agree_partial">同意部分退款</a-radio>
+              <a-radio value="contest">不同意</a-radio>
+              <a-radio value="agree_full">全额退款</a-radio>
+              <a-radio value="agree_partial">部分退款</a-radio>
             </a-radio-group>
-            <div v-if="reply.decision === 'agree_full'" class="dd__hint">同意后按可退金额 ¥{{ microToYuan(refundableLeft, 2) }} 退回买家原支付来源并结案，从你的收入里冲减。</div>
-            <div v-if="reply.decision === 'agree_partial'" class="dd__hint">这部分先退回买家；买家 48 小时内可接受结案或请平台裁决，不表态视为接受。</div>
+            <div v-if="reply.decision === 'agree_full'" class="dd__hint">通过核验后按可退金额 <Money :value="refundableLeft" trim /> 退回买家并结案，从你的收入里冲减。需人工核查时由平台裁决。</div>
+            <div v-if="reply.decision === 'agree_partial'" class="dd__hint">通过核验后先退回同意的金额，买家 48 小时内可接受结案或请平台裁决，不表态视为接受。需人工核查时由平台裁决。</div>
             <a-input v-if="reply.decision === 'agree_partial'" v-model="reply.amount" placeholder="同意退款金额（元）" style="width: 220px"><template #prefix>¥</template></a-input>
             <a-textarea v-model="reply.text" :max-length="2000" show-word-limit :auto-size="{ minRows: 4, maxRows: 8 }" placeholder="说明情况，例如：上游计数正常，附调用记录" />
             <div v-if="reply.err" class="dd__err">{{ reply.err }}</div>
@@ -381,18 +407,7 @@ const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.val
         </template>
 
         <div class="dd__sec-title">涉及的请求（{{ d.items.length }}）</div>
-        <table class="dd__table">
-          <thead><tr><th>请求 ID</th><th>模型</th><th>请求时间</th><th class="r">金额</th><th class="r">已退</th></tr></thead>
-          <tbody>
-            <tr v-for="it in d.items" :key="it.request_id">
-              <td><CopyText :text="it.request_id" :display="it.request_id.slice(0, 16)" /></td>
-              <td class="st-num">{{ it.model_code }}{{ it.listing_short_code ? `@${it.listing_short_code}` : '' }}</td>
-              <td class="st-num">{{ formatTime(it.request_time, 'MM-DD HH:mm:ss') }}</td>
-              <td class="r"><Money :value="it.amount_micros" detail /></td>
-              <td class="r"><Money :value="it.refunded_micros" detail /></td>
-            </tr>
-          </tbody>
-        </table>
+        <TradeItem v-for="item in d.items" :key="item.request_id" :item="item" :buyer="isBuyer" :dispute-id="d.id" />
 
         <template v-if="evidenceRows.length">
           <div class="dd__sec-title">平台采集的元数据</div>
@@ -417,19 +432,19 @@ const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.val
       <div class="dd__foot">
         <template v-if="replyOpen">
           <a-button @click="replyOpen = false">取消</a-button>
-          <a-button type="primary" :loading="acting" @click="submitReply">提交回应</a-button>
+          <a-button type="primary" :loading="acting" :disabled="!canReply" @click="submitReply">{{ canReply ? '提交回应' : '暂不能回应' }}</a-button>
         </template>
         <template v-else-if="supplementOpen">
           <a-button @click="supplementOpen = false">取消</a-button>
-          <a-button type="primary" :loading="acting" @click="submitSupplement">提交补充</a-button>
+          <a-button type="primary" :loading="acting" :disabled="!canSupplement" @click="submitSupplement">提交补充</a-button>
         </template>
         <template v-else-if="resubmitOpen">
           <a-button @click="resubmitOpen = false">取消</a-button>
-          <a-button type="primary" :loading="acting" @click="submitResubmit">重新提交</a-button>
+          <a-button type="primary" :loading="acting" :disabled="!progress?.canResubmit" @click="submitResubmit">{{ progress?.canResubmit ? '重新提交' : '重提已截止' }}</a-button>
         </template>
         <template v-else-if="appealOpen">
           <a-button @click="appealOpen = false">取消</a-button>
-          <a-button type="primary" :loading="acting" @click="submitAppeal">提交复核申请</a-button>
+          <a-button type="primary" :loading="acting" :disabled="!progress?.canAppeal" @click="submitAppeal">{{ progress?.canAppeal ? '提交复核申请' : '复核已截止' }}</a-button>
         </template>
         <template v-else>
           <a-button v-if="canWithdraw" @click="doWithdraw">撤回</a-button>
@@ -437,16 +452,13 @@ const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.val
             <a-button disabled>补充材料</a-button>
           </a-tooltip>
           <a-button v-if="canSupplement" @click="openSupplement">补充材料</a-button>
-          <a-tooltip v-if="canReply && !canSell" content="卖出能力未开通或已冻结，暂不能回应">
-            <a-button type="primary" disabled>回应</a-button>
-          </a-tooltip>
-          <a-button v-else-if="canReply" type="primary" @click="openReply">回应</a-button>
+          <a-button v-if="canReply" type="primary" @click="openReply">回应</a-button>
           <template v-if="offerWaiting">
             <a-button @click="doOffer(false)">不接受，请平台裁决</a-button>
             <a-button type="primary" @click="doOffer(true)">接受并结案</a-button>
           </template>
-          <a-button v-if="d?.can_resubmit" @click="openResubmit">补充证据并重新提交</a-button>
-          <a-button v-if="d?.can_appeal && !myAppeal" type="primary" @click="openAppeal">{{ d?.auto_decided ? '申请人工复核' : '申请复核' }}</a-button>
+          <a-button v-if="progress?.canResubmit" @click="openResubmit">补充证据并重新提交</a-button>
+          <a-button v-if="progress?.canAppeal" type="primary" @click="openAppeal">{{ d?.auto_decided ? '申请人工复核' : '申请复核' }}</a-button>
         </template>
       </div>
     </template>
@@ -477,5 +489,12 @@ const showFooter = computed(() => canWithdraw.value || canReply.value || !!d.val
 .dd__table th { text-align: left; font-weight: 600; color: var(--st-text-2); padding: 6px; border-bottom: 1px solid var(--st-table-line); }
 .dd__table td { padding: 6px; border-bottom: 1px solid var(--st-table-line); }
 .dd__table .r { text-align: right; }
-.dd__foot { display: flex; justify-content: flex-end; gap: 8px; }
+.dd__deadline { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.dd__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 520px) {
+  .dd__foot :deep(.arco-btn) { height: auto; min-height: 32px; white-space: normal; padding: 4px 10px; }
+  .dd__table { overflow-wrap: anywhere; table-layout: fixed; }
+  .dd__form :deep(.arco-radio-group) { display: flex; flex-wrap: wrap; }
+  .dd__form :deep(.arco-radio-button) { padding: 0 6px; }
+}
 </style>

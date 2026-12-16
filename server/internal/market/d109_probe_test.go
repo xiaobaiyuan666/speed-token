@@ -80,7 +80,7 @@ func TestFillProbeAndListingProbe(t *testing.T) {
 	if lp.ProbeSuccessRate24hPPM != nil || lp.ProbeTTFTP5024hMS != nil || lp.ProbeN24h != 30 {
 		t.Errorf("24 小时样本不足：%+v", lp)
 	}
-	if lp.ProbeSuccessRate7dPPM == nil || *lp.ProbeSuccessRate7dPPM != 990_000 || *lp.ProbeTTFTP507dMS != 1500 || lp.ProbeN7d != 400 {
+	if lp.ProbeSuccessRate7dPPM == nil || *lp.ProbeSuccessRate7dPPM != 990_000 || *lp.ProbeTTFTP507dMS != 1500 || lp.ProbeN7d != 400 || lp.ProbeTTFTN7d != 17 {
 		t.Errorf("7 天：%+v", lp)
 	}
 }

@@ -61,12 +61,14 @@ func register(mux *http.ServeMux, d *app.Deps, g *Gateway) {
 	// 路径白名单：其余 /v1/* 一律 404、不转发
 	r.Gateway("/v1/", http.HandlerFunc(g.notWhitelisted))
 
+	r.Admin("GET /api/admin/market-supply/recovery", app.Operator, httpx.Handle(g.recoveryReport))
 	r.Console("GET /api/console/buy/routing", httpx.Handle(g.getRouting))
 	r.Console("PUT /api/console/buy/routing", httpx.Handle(g.putRouting))
 	r.Console("GET /api/console/buy/routing/sellers", httpx.Handle(g.getRoutingSellers))
 	// 立即试调：用买家刚拿到的明文 Key 进程内调一次 /v1/chat/completions，按正常计费
 	r.Console("POST /api/console/buy/keys/try", httpx.Handle(g.tryKey))
 	// 按 Key ID 代为试调（刷新后没有明文也能测）
+	r.Console("GET /api/console/buy/keys/{id}/route-preview", httpx.Handle(g.routePreview))
 	r.Console("POST /api/console/buy/keys/{id}/try", httpx.Handle(g.tryKeyByID))
 	r.Console("POST /api/console/buy/keys/{id}/check", httpx.Handle(g.checkKeyByID))
 }

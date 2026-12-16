@@ -23,6 +23,8 @@ import (
 
 // Meter 是一条网关用量记录（request_meters 一行）：只有数字和标识，没有正文。
 type Meter struct {
+	// 只供当前网关判断本地响应大小上限，不进入计量队列或数据库。
+	responseLimit bool
 	RequestID     string `json:"request_id"`      // 本次尝试的 litellm_call_id
 	BaseRequestID string `json:"base_request_id"` // 买家可见的请求 ID
 	Attempt       int    `json:"attempt"`
@@ -61,11 +63,12 @@ type Meter struct {
 	ToolCallsN   int16 `json:"tool_calls_n,omitempty"`
 	ToolCallsBad int16 `json:"tool_calls_bad,omitempty"`
 	// 结构化输出校验结果（0 不适用或不计入，1 合格，2 不合格）
-	JSONOut           int16  `json:"json_out,omitempty"`
-	Pinned            bool   `json:"pinned"`
-	Restricted        bool   `json:"restricted"`
-	ProtocolConverted bool   `json:"protocol_converted"`
-	MaxTokensCapped   *int64 `json:"max_tokens_capped,omitempty"`
+	JSONOut           int16         `json:"json_out,omitempty"`
+	Pinned            bool          `json:"pinned"`
+	RouteReceipt      *routeReceipt `json:"route_receipt,omitempty"`
+	Restricted        bool          `json:"restricted"`
+	ProtocolConverted bool          `json:"protocol_converted"`
+	MaxTokensCapped   *int64        `json:"max_tokens_capped,omitempty"`
 	// 附加提示词快照：请求时实际命中挂牌的生效附加量与承担方式。billing、quality 一律读这份快照，
 	// 不读挂牌当前值（入账延迟期间遇到复测更新也不会用错值）。没有命中挂牌时为空。
 	OverheadIn     *int64 `json:"overhead_in,omitempty"`
@@ -83,6 +86,15 @@ type Meter struct {
 	// SafetyBlocked 是内容安全命中：SafetyNone / SafetyInput（不转发、不计费）/ SafetyOutput（中断，按实际用量计费）。
 	// 只是标记，不带任何正文与标签（正文只以密文进 content_hits）。
 	SafetyBlocked int16 `json:"safety_blocked,omitempty"`
+}
+
+// 每次尝试都带上原始选择，最后一次计量单独到达时仍能说明成交依据。
+// 授权只针对指定报价。模型回退由 Key 的备用模型设置决定。
+type routeReceipt struct {
+	RequestedModel   string `json:"requested_model_code"`
+	RequestedListing string `json:"requested_listing_short_code,omitempty"`
+	FallbackAllowed  *bool  `json:"fallback_allowed,omitempty"`
+	FallbackReason   string `json:"fallback_reason,omitempty"`
 }
 
 // Meter.SafetyBlocked 的取值（request_meters.safety_blocked）。
@@ -190,15 +202,15 @@ func insertMeters(ctx context.Context, q interface {
 				upstream_reasoning, engine_cost_raw, content_forwarded, client_disconnected, status_code, started_at, ended_at, ttft_ms,
 				user_id, api_key_id, client_ip, base_request_id, attempt, pinned, restricted, protocol_converted, max_tokens_capped, error_code,
 				overhead_in, overhead_bearer, in_uncalibrated, out_uncalibrated, group_failed, fallback_listing_id, overhead_min_in, out_reasoning,
-				client_request_id, usage_tag, project_id, safety_blocked, has_tools, tool_calls_n, tool_calls_bad, json_out)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49)
+				client_request_id, usage_tag, project_id, safety_blocked, has_tools, tool_calls_n, tool_calls_bad, json_out, route_receipt)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)
 			ON CONFLICT (request_id, created_at) DO NOTHING`,
 			m.RequestID, listing, truncate(m.ModelCode, 200), m.InCount, m.OutCount, cm, m.CountSkipped,
 			m.UpstreamIn, m.UpstreamOut, started, nonZero16(m.CallType), m.IsStream, m.UsageSeen, m.UpstreamCacheRead, m.UpstreamCacheWrt,
 			m.UpstreamReasoning, cost, m.ContentForwarded, m.ClientDisconnect, nonZeroInt(m.StatusCode), started, m.EndedAt.UTC(), m.TTFTMs,
 			userID, keyID, ip, m.BaseRequestID, m.Attempt, m.Pinned, m.Restricted, m.ProtocolConverted, capped, errCode,
 			m.OverheadIn, nonZero16(m.OverheadBearer), m.InUncalibrated, m.OutUncalibrated, m.GroupFailed, nonZero64(m.FallbackListingID), m.OverheadMinIn, m.OutReasoning,
-			nullText(m.ClientRequestID), nullText(m.UsageTag), nonZero64(m.ProjectID), m.SafetyBlocked, m.HasTools, m.ToolCallsN, m.ToolCallsBad, m.JSONOut)
+			nullText(m.ClientRequestID), nullText(m.UsageTag), nonZero64(m.ProjectID), m.SafetyBlocked, m.HasTools, m.ToolCallsN, m.ToolCallsBad, m.JSONOut, m.RouteReceipt)
 	}
 	br := q.SendBatch(ctx, b)
 	defer br.Close()

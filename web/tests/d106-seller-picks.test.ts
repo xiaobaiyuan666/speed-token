@@ -1,7 +1,7 @@
 // 卖家报价的归纳三家、条件筛选、每行与众不同之处（views/public/ModelDetail/picks.ts）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aboveLowestText, distinctText, hasTrait, matchTraits, pickSellers, traitCounts, type PickRow } from '../src/views/public/ModelDetail/picks.ts'
+import { filterAlternatives, aboveLowestText, distinctText, hasTrait, matchTraits, pickSellers, traitCounts, type PickRow } from '../src/views/public/ModelDetail/picks.ts'
 
 const row = (short_code: string, o: Partial<PickRow> = {}): PickRow => ({
   short_code,
@@ -64,43 +64,66 @@ test('条件筛选：多选取交集；声明不留存只认卖家声明 retenti
   assert.equal(hasTrait(k, 'no_retention'), false)
   assert.equal(hasTrait(k, 'enterprise'), false)
   assert.equal(matchTraits(k, []), true)
-  assert.deepEqual(traitCounts([c, k]), { official: 1, no_retention: 1, clean: 1, cache: 1, tool_stable: 0, preferred: 1, enterprise: 1 })
+  assert.deepEqual(traitCounts([c, k]), { self: 0, official: 1, no_retention: 1, clean: 1, cache: 1, tool_stable: 0, preferred: 1, enterprise: 1 })
 })
 
 test('每行一句与众不同之处：是第一的写第一，否则样本不足写「样本较少」，都没有不写', () => {
   const items = [row('a', { is_lowest: true }), row('b', { success_rate_7d_ppm: 999_000, ttft_p50_7d_ms: 300 }), row('c'), row('new', { sample_n_7d: 4 })]
   const ps = pickSellers(items)
-  assert.equal(distinctText(items[0], ps), '本模型价格最低')
+  assert.equal(distinctText(items[0], ps), '参评报价中综合单价最低')
   assert.equal(distinctText(items[1], ps), '近 7 天成功率最高 · 近 7 天首字延迟最低')
   assert.equal(distinctText(items[2], ps), '')
   assert.equal(distinctText(items[3], ps), '近 7 天样本较少')
 })
 
 // ---- 供应方式（views/public/ModelDetail/supply.ts）
-import { supplyMode, supplyModelName, supplyNote, supplySingle } from '../src/views/public/ModelDetail/supply.ts'
+import { platform, quoteIssue, supplyChoice, supplyModelName, supplyQuery, withPriority } from '../src/views/public/ModelDetail/supply.ts'
 
-test('供应方式由「选没选定挂牌」和账号级路由排序推出', () => {
-  assert.equal(supplyMode(null, null), 'auto')
-  assert.equal(supplyMode(null, 'balanced'), 'auto')
-  assert.equal(supplyMode(null, 'price'), 'pref')
-  assert.equal(supplyMode(null, 'ttft'), 'pref')
-  assert.equal(supplyMode('ab12', 'price'), 'pin')
-  assert.equal(supplyModelName('gpt-x', null), 'gpt-x')
-  assert.equal(supplyModelName('gpt-x', 'ab12'), 'gpt-x@ab12')
+test('自己选报价：等待买家明确选用，缺失、本人、失效报价均不允许自动改选', () => {
+  const items = [
+    { short_code: 'abc123', mine: false, can_buy: true },
+    { short_code: 'own123', mine: true, can_buy: true },
+    { short_code: 'old123', mine: false, can_buy: false },
+  ]
+  const pick = supplyChoice({ pick: '1' })
+  assert.equal(supplyModelName('x', pick), '')
+  assert.match(quoteIssue(pick, items), /选用/)
+  assert.match(quoteIssue(pick, []), /暂无在售/)
+  assert.match(quoteIssue(pick, [items[1]]), /自测/)
+  assert.match(quoteIssue(pick, items.slice(1)), /没有可选/)
+  for (const listing of ['own123', 'old123', 'gone12', 'broken!', ['abc123', 'own123'], null]) {
+    const selected = supplyChoice({ listing })
+    assert.notEqual(selected.kind, 'platform')
+    assert.ok(quoteIssue(selected, items))
+  }
+  assert.equal(quoteIssue(supplyChoice({ listing: 'abc123' }), items), '')
+  assert.equal(quoteIssue(platform(), items), '')
 })
 
-test('每种供应方式的一句说明：指定时写明失败默认报错；偏好写明对全部模型生效', () => {
-  assert.match(supplyNote('auto', 3), /在 3 个可用挂牌中.*失败自动切换/)
-  // 只有一个可用挂牌时不写「失败自动切换」
-  assert.match(supplyNote('auto', 1), /^当前只有 1 个可用挂牌/)
-  assert.ok(!supplyNote('auto', 1).includes('失败自动切换'))
-  assert.ok(!supplyNote('pref', 1, '低价优先').includes('失败自动切换'))
-  assert.equal(supplyNote('auto', 0), '当前没有可调用的挂牌。')
-  assert.equal(supplySingle(1, null), true)
-  assert.equal(supplySingle(1, 'ab12'), false)
-  assert.equal(supplySingle(2, null), false)
-  assert.match(supplyNote('pref', 5, '低价优先'), /按「低价优先」选择.*对全部模型生效/)
-  assert.match(supplyNote('pin', 5), /默认直接报错/)
+test('登录和实名回跳保留选择，改选后移除旧策略或短码', () => {
+  const chosen = supplyChoice({ listing: 'abc123', priority: ':cheap' })
+  assert.equal(supplyModelName('gpt-x', chosen), 'gpt-x@abc123')
+  const query = { priority: ':cheap', ...supplyQuery(chosen) }
+  assert.equal(query.priority, undefined)
+  assert.deepEqual(supplyChoice(query), chosen)
+  for (const priority of ['', ':fast', ':cheap', ':stable']) {
+    const selection = platform(priority)
+    const changed = { ...query, ...supplyQuery(selection) }
+    assert.deepEqual(supplyChoice(changed), selection)
+    assert.equal(supplyModelName('gpt-x', selection), 'gpt-x' + priority)
+    assert.equal(changed.listing, undefined)
+  }
+  assert.deepEqual(supplyChoice({ priority: ':other' }), platform())
+})
+
+test('请求排序仅替换示例中的完整模型名，不碰地址、其它字段和密钥占位符', () => {
+  for (const snippet of ['"model": "test"', 'model="test"', "model: 'test'", 'model = "test"', '--model test']) {
+    const raw = 'https://test/v1 ' + snippet + ' key="test"'
+    assert.equal(withPriority(raw, 'test', ':cheap'), 'https://test/v1 ' + snippet.replace('test', 'test:cheap') + ' key="test"')
+    assert.equal(withPriority(raw, 'test', ''), raw)
+  }
+  assert.equal(withPriority('model = "test@abc123"', 'test', ':fast'), 'model = "test@abc123"')
+  assert.equal(withPriority('model="org/test-1.2"', 'org/test-1.2', ':stable'), 'model="org/test-1.2:stable"')
 })
 
 // ---- 工具调用稳定筛选、请求级路由后缀
@@ -117,4 +140,28 @@ test('「工具调用稳定」是一个筛选条件，只认后端给的 tool_st
 
 test('路由后缀与后端一致：:cheap / :fast / :stable', () => {
   assert.deepEqual(SORT_SUFFIXES.map((s) => s.suffix), [':cheap', ':fast', ':stable'])
+})
+
+test('自营与直连独立，条件计数和最少变更建议只统计买家可用的报价', () => {
+  const a = row('a', { self_operated: true })
+  const b = row('b', { source_tag: 'official' })
+  const both = { ...a, source_tag: 'official' as const }
+  const items = [a, b, row('c', { self_operated: true }), { ...both, mine: true }, { ...both, can_buy: false }]
+  assert.equal(traitCounts(items).self, 2)
+  assert.equal(traitCounts(items).official, 1)
+  const active = ['self', 'official', 'clean'] as const
+  assert.deepEqual(filterAlternatives(items, [...active], true), [
+    { labels: ['官方直连'], count: 2, keep: ['self', 'clean'], hideDegraded: true },
+    { labels: ['平台自营'], count: 1, keep: ['official', 'clean'], hideDegraded: true },
+  ])
+  assert.deepEqual(filterAlternatives([...items, both], [...active], true), [])
+  assert.deepEqual(filterAlternatives([{ ...both, quality_tier: 'degraded' }], [...active], true),
+    [{ labels: ['隐藏降权'], count: 1, keep: active, hideDegraded: false }])
+})
+
+test('无报价、只有自己的报价或都不可用时，平台选择也无法继续接入', () => {
+  assert.match(quoteIssue(platform(), []), /暂无在售/)
+  assert.match(quoteIssue(platform(':fast'), [row('mine', { mine: true })]), /自测/)
+  assert.match(quoteIssue(platform(), [row('off', { can_buy: false })]), /没有可选/)
+  assert.equal(quoteIssue(platform(), [row('ok')]), '')
 })

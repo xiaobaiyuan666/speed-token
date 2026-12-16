@@ -1,3 +1,5 @@
+import type { CallLogDetail } from '../api/console/usage'
+
 /**
  * 测试调用成功后的「本次调用」说明：把平台做了什么摆出来——由哪个挂牌供应、是不是智能路由选的、
  * 本次费用与对比官方参考价、计量核对结果、有没有发生线路切换。纯逻辑，便于 node --test。
@@ -7,16 +9,19 @@
 export type DiscountFn = (refCost: number, cost: number) => string
 
 /** 调用详情里本组件用到的字段（CallLogDetail 的子集；测试里不必造全量对象） */
-export interface EvidenceLog {
+type RouteSnapshot = Pick<CallLogDetail, 'route_mode' | 'listing_short_code' | 'requested_listing_short_code' |
+  'requested_model_code' | 'route_changed' | 'fallback_allowed' | 'fallback_reason'> & {
+  model_code?: string
+  attempts?: { attempt: number; status_code: number | null; listing_short_code?: string | null }[] | null
+}
+
+export interface EvidenceLog extends RouteSnapshot {
   seller_name: string | null
-  listing_short_code: string | null
   self_operated: boolean
   source_tag: 'official' | 'relay' | null
-  route_mode: 'smart' | 'pinned'
   cost_micros: number | string
   ref_cost_micros?: number | string | null
   meter?: { meter_state: string | null } | null
-  attempts?: { attempt: number; status_code: number | null }[] | null
 }
 
 export interface EvidenceRow {
@@ -44,22 +49,38 @@ export function tinyMoney(micros: number | string | null | undefined): string {
   return `¥${i}.${d.padEnd(2, '0')}`
 }
 
-/**
- * 组出要显示的几行。listingCount 是该模型当前在售挂牌数（行情表），不知道传 undefined。
- * 没有内容可说的行不出（比如没有官方参考价就不写折扣），不凑数。
- */
-export function evidenceRows(log: EvidenceLog, listingCount: number | null | undefined, discount: DiscountFn): EvidenceRow[] {
-  const rows: EvidenceRow[] = []
+const REASONS = {
+  pinned_failure: '指定报价调用失败，转用其他报价',
+  model_unavailable: '原模型暂无可用报价，转用备用模型',
+  model_failed: '原模型调用失败，转用备用模型',
+}
 
+/** 同一报价也可能多次尝试。只有存在明确的调用记录，才报告换用和授权。 */
+export function routeEvidence(log: RouteSnapshot): EvidenceRow[] {
+  const pin = log.requested_listing_short_code
+  const model = log.requested_model_code
+  const result: EvidenceRow[] = []
+  const selected = pin ? '指定报价 ' + (model || '') + '@' + pin
+    : log.route_mode === 'pinned' ? '指定报价（原短码未记录）'
+      : model && model !== log.model_code ? '平台选择 · ' + model : '平台选择'
+  const permission = log.fallback_allowed == null ? '' : log.fallback_allowed ? '允许失败替代' : '不允许失败替代'
+  result.push({ label: '请求选择', text: [selected, permission].filter(Boolean).join(' · ') })
+  const reason = log.fallback_reason && REASONS[log.fallback_reason]
+  if (reason) result.push({ label: '换用原因', text: reason, strong: true })
+  else if (log.route_changed === true) result.push({ label: '报价变更', text: '实际报价与指定报价不同，未记录原因', strong: true })
+  else if (log.attempts && log.attempts.length > 1) {
+    const count = new Set(log.attempts.map(a => a.listing_short_code).filter(Boolean)).size
+    result.push({ label: '请求尝试', text: '共尝试 ' + log.attempts.length + ' 次' + (count > 1 ? '，涉及 ' + count + ' 份报价' : '') })
+  }
+  return result
+}
+
+export function evidenceRows(log: EvidenceLog, discount: DiscountFn): EvidenceRow[] {
+  const rows: EvidenceRow[] = []
   const src = sourceLabel(log)
   const who = [log.seller_name, src && `（${src}）`, log.listing_short_code && ` @${log.listing_short_code}`].filter(Boolean).join('')
-  if (who) {
-    let how = ''
-    if (log.route_mode === 'pinned') how = '，按你的指定'
-    else if (typeof listingCount === 'number' && listingCount > 1) how = `，智能路由从 ${listingCount} 个在售挂牌中选出`
-    else how = '，智能路由选择'
-    rows.push({ label: '供应挂牌', text: who + how })
-  }
+  if (who) rows.push({ label: '供应挂牌', text: who })
+  rows.push(...routeEvidence(log))
 
   const cost = num(log.cost_micros)
   if (Number.isFinite(cost) && cost > 0) {
@@ -70,9 +91,6 @@ export function evidenceRows(log: EvidenceLog, listingCount: number | null | und
   const ms = log.meter?.meter_state
   if (ms === 'consistent') rows.push({ label: '计量核对', text: '平台计数与上游上报一致' })
   else if (ms === 'rebilled') rows.push({ label: '计量核对', text: '上游上报偏高，已按平台计数计费', strong: true })
-
-  const tries = log.attempts?.length ?? 0
-  if (tries > 1) rows.push({ label: '线路切换', text: `前 ${tries - 1} 个挂牌未成功，已自动切换，本次仍调用成功`, strong: true })
 
   return rows
 }

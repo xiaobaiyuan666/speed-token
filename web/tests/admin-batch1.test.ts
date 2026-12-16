@@ -112,23 +112,22 @@ test('渠道可用：后台打开且无错误，或沿用服务器环境变量',
 const SUPER = { hasRole: () => true, countFor: () => 0, setupPending: false }
 const all = ADMIN_MENU.flatMap((g) => g.items)
 
-test('菜单：8 组顺序与改名后的标题；每项图标不重复、地址不重复', () => {
-  assert.deepEqual(ADMIN_MENU.map((g) => g.group), ['首页', '审核', '交易与售后', '用户与卖家', '模型与运营', '风控与安全', '系统', MORE_GROUP])
+test('菜单：交易、结算和自营采购分组独立；每项图标不重复、地址不重复', () => {
+  assert.deepEqual(ADMIN_MENU.map((g) => g.group), ['首页', '市场管理', '交易与售后', '财务与结算', '用户与卖家', '自营与采购', '运营', '风控与安全', '系统', MORE_GROUP])
   const titles = all.map((m) => m.title)
   // 「卖家等级」「等级与报告申诉」合成「卖家等级与申诉」，「状态公告」并入「公告与协议」，新增「后台账号与审计」
-  for (const t of ['工作台', '充值与退款', '结算与打款', '争议处理', '发票管理', '营销活动', '违约认定', '卖家等级与申诉', '公告与协议', '后台账号与审计', '模型与价格', '用户', '运行监控', '系统设置', '上线准备'])
+  for (const t of ['工作台', '充值与退款', '结算与打款', '争议处理', '发票管理', '营销活动', '违约认定', '卖家等级与申诉', '公告与协议', '后台账号与审计', '模型与价格', '用户与调用', '运行监控', '系统设置', '上线准备'])
     assert.ok(titles.includes(t), t)
   for (const t of ['统一待办', '充值订单', '结算申请审核', '争议裁决', '买家开票', '拉新活动', '认定程序', '申诉处理', '模型目录', '用户管理', '自动处理', '运营总览'])
     assert.ok(!titles.includes(t), t)
   assert.equal(new Set(all.map((m) => m.icon)).size, all.length, '图标重复')
   assert.equal(new Set(all.map((m) => m.path)).size, all.length, '地址重复')
-  // 实名审核、争议处理、发票管理、卖家等级与申诉收进「更多」（按待办回到原分组，不设功能模块）
+  // 实名审核、用户留言、发票管理、卖家等级与申诉收进「更多」（按待办回到原分组，不设功能模块）
   const more = ADMIN_MENU.find((g) => g.group === MORE_GROUP)!.items
-  // 结算与打款也收进「更多」（按待办回到原位置，多人模式常驻）
-  assert.deepEqual(more.map((m) => m.title), ['实名审核', '结算与打款', '争议处理', '用户留言', '发票管理', '卖家等级与申诉', '平台采购', '供应商入驻', '会计分录', '银行文件', '关联账户', '违约认定'])
+  assert.deepEqual(more.map((m) => m.title), ['实名审核', '用户留言', '发票管理', '卖家等级与申诉', '平台采购', '供应商入驻', '会计分录', '银行文件', '关联账户', '违约认定'])
   for (const m of more) assert.ok(m.fold, m.title)
-  for (const m of more.slice(0, 6)) assert.equal(m.module, undefined, m.title)
-  assert.deepEqual(more.slice(0, 6).map((m) => m.fold), ['审核', '交易与售后', '交易与售后', '交易与售后', '交易与售后', '用户与卖家'])
+  for (const m of more.slice(0, 4)) assert.equal(m.module, undefined, m.title)
+  assert.deepEqual(more.slice(0, 4).map((m) => m.fold), ['市场管理', '交易与售后', '财务与结算', '用户与卖家'])
   // AdminLayout 的图标表覆盖全部菜单图标
   const layout = read('web/src/layouts/AdminLayout.vue')
   const iconTable = layout.slice(layout.indexOf('const ICONS'), layout.indexOf('}', layout.indexOf('const ICONS')))
@@ -138,26 +137,27 @@ test('菜单：8 组顺序与改名后的标题；每项图标不重复、地址
 test('菜单：「更多」默认收着，有待办的项显示到所属分组；上线准备只在未完成时出现', () => {
   const m0 = buildAdminMenu(SUPER)
   assert.equal(m0.at(-1)!.group, MORE_GROUP)
-  assert.equal(m0.at(-1)!.items.length, 12)
+  assert.equal(m0.at(-1)!.items.length, 10)
   assert.ok(!m0[0].items.some((i) => i.path === '/admin/setup'))
-  assert.deepEqual(m0.find((g) => g.group === '审核')!.items.map((i) => i.title), ['挂牌管理'])
-  assert.deepEqual(m0.find((g) => g.group === '交易与售后')!.items.map((i) => i.title), ['充值与退款', '调账记录'])
-  assert.deepEqual(m0.find((g) => g.group === '用户与卖家')!.items.map((i) => i.title), ['用户', '托管账号'])
+  assert.deepEqual(m0.find((g) => g.group === '市场管理')!.items.map((i) => i.title), ['挂牌管理', '模型与价格'])
+  assert.deepEqual(m0.find((g) => g.group === '交易与售后')!.items.map((i) => i.title), ['争议处理'])
+  assert.deepEqual(m0.find((g) => g.group === '用户与卖家')!.items.map((i) => i.title), ['用户与调用'])
   const m1 = buildAdminMenu({ ...SUPER, setupPending: true, countFor: (p) => (p === '/admin/bank-files' || p === '/admin/cases' ? 2 : 0) })
   assert.deepEqual(m1[0].items.map((i) => i.title), ['工作台', '上线准备'])
-  assert.equal(m1.find((g) => g.group === '交易与售后')!.items.at(-1)!.title, '银行文件')
+  assert.equal(m1.find((g) => g.group === '财务与结算')!.items.at(-1)!.title, '银行文件')
   assert.equal(m1.find((g) => g.group === '风控与安全')!.items.at(-1)!.title, '违约认定')
-  assert.deepEqual(m1.at(-1)!.items.map((i) => i.title), ['实名审核', '结算与打款', '争议处理', '用户留言', '发票管理', '卖家等级与申诉', '平台采购', '供应商入驻', '会计分录', '关联账户'])
+  assert.deepEqual(m1.at(-1)!.items.map((i) => i.title), ['实名审核', '用户留言', '发票管理', '卖家等级与申诉', '平台采购', '供应商入驻', '会计分录', '关联账户'])
   // 四项收起的业务队列：有待办时回到原分组（原顺序）并带数字
   const busy = new Set(['/admin/kyc', '/admin/settlements', '/admin/disputes', '/admin/contacts', '/admin/buyer-invoices', '/admin/seller-grades'])
   const m2 = buildAdminMenu({ ...SUPER, countFor: (p) => (busy.has(p) ? 1 : 0) })
-  assert.deepEqual(m2.find((g) => g.group === '审核')!.items.map((i) => i.title), ['挂牌管理', '实名审核'])
-  assert.deepEqual(m2.find((g) => g.group === '交易与售后')!.items.map((i) => i.title), ['充值与退款', '结算与打款', '调账记录', '争议处理', '用户留言', '发票管理'])
-  assert.deepEqual(m2.find((g) => g.group === '用户与卖家')!.items.map((i) => i.title), ['用户', '卖家等级与申诉', '托管账号'])
+  assert.deepEqual(m2.find((g) => g.group === '市场管理')!.items.map((i) => i.title), ['挂牌管理', '模型与价格', '实名审核'])
+  assert.deepEqual(m2.find((g) => g.group === '交易与售后')!.items.map((i) => i.title), ['争议处理', '用户留言'])
+  assert.deepEqual(m2.find((g) => g.group === '财务与结算')!.items.map((i) => i.title), ['充值与退款', '结算与打款', '调账记录', '发票管理'])
+  assert.deepEqual(m2.find((g) => g.group === '用户与卖家')!.items.map((i) => i.title), ['用户与调用', '卖家等级与申诉'])
   assert.equal(m2.at(-1)!.items.length, 6)
   // 打开功能模块不会让这四项常驻（只看待办）
   const m3 = buildAdminMenu({ ...SUPER, moduleOn: () => true })
-  assert.deepEqual(m3.at(-1)!.items.map((i) => i.title), ['实名审核', '结算与打款', '争议处理', '用户留言', '发票管理', '卖家等级与申诉'])
+  assert.deepEqual(m3.at(-1)!.items.map((i) => i.title), ['实名审核', '用户留言', '发票管理', '卖家等级与申诉'])
   const allPromoted = buildAdminMenu({ ...SUPER, countFor: () => 1 })
   assert.ok(!allPromoted.some((g) => g.group === MORE_GROUP), '全部有待办时不显示「更多」')
 })

@@ -81,7 +81,7 @@ const billingOpen = ref(false)
       </a-descriptions-item>
       <a-descriptions-item label="计费说明">
         <ul class="mi__ul">
-          <li>请求失败且未返回任何内容时不计费；被平台拦截（余额不足、Key 失效、限流等）的请求不计费。流式中途断开时，已收到的部分照常计费。</li>
+          <li>余额不足、Key 失效等转发前的拦截不计费。流式中断或上游已产生用量后输出被拦截，仍可能扣费，可按请求 ID 核对账单。</li>
           <li>按实际命中挂牌的挂牌价计费，四项单价分别计（输入、输出、缓存读取、缓存写入），价格以请求开始时为准。</li>
           <!-- 默认只显示前两条，其余折叠 -->
           <li v-if="!billingOpen" class="mi__more"><a-link :hoverable="false" @click="billingOpen = true">展开全部计费说明</a-link></li>

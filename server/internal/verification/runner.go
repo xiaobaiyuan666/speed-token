@@ -182,6 +182,11 @@ func (s *Service) Execute(ctx context.Context, id int64, fence int32) error {
 	if rep.State != StateRunning || rep.Attempts != fence {
 		return errFenced
 	}
+	if current, err := s.recoveryCurrent(ctx, s.DB, rep, false); err != nil {
+		return err
+	} else if !current {
+		return s.cancelRecovery(ctx, rep)
+	}
 	l, err := loadListingFor(ctx, s.DB, rep.ListingID, rep.AssetVersionID)
 	if err != nil {
 		return err
@@ -641,6 +646,12 @@ func (s *Service) finalize(ctx context.Context, r *run, dur time.Duration) error
 		if err := s.Channel.Release(ctx, tx, r.l.ID, r.rep.ID); err != nil {
 			return err
 		}
+		if current, err := s.recoveryCurrent(ctx, tx, r.rep, true); err != nil {
+			return err
+		} else if !current {
+			_, err := tx.Exec(ctx, `UPDATE verification_reports SET state=$2,error_code='superseded',verdict=NULL WHERE id=$1`, r.rep.ID, StateCancelled)
+			return err
+		}
 		// 附加提示词写回在结论落地之前（ApplyPendingChange 经 AfterVerdict 读本报告的 overhead_tokens）
 		if err := s.writeOverhead(ctx, tx, r); err != nil {
 			return err
@@ -848,6 +859,10 @@ func (s *Service) applyOutcome(ctx context.Context, tx pgx.Tx, rep *reportRow, v
 			return false, err
 		}
 		if rp.human != "" {
+			if _, err := tx.Exec(ctx, `DELETE FROM listing_auto_retests t USING listings l
+				WHERE t.listing_id=l.id AND l.id=$1 AND (t.paused_at IS DISTINCT FROM l.paused_at OR t.pause_reason IS DISTINCT FROM l.pause_reason)`, rep.ListingID); err != nil {
+				return false, err
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO listing_auto_retests (listing_id, paused_at, pause_reason, human_reason, updated_at)
 				SELECT id, paused_at, pause_reason, $2, $3 FROM listings WHERE id = $1 AND paused_at IS NOT NULL
 				ON CONFLICT (listing_id) DO UPDATE SET human_reason = COALESCE(listing_auto_retests.human_reason, EXCLUDED.human_reason), next_at = NULL,

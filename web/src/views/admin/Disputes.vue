@@ -10,6 +10,8 @@ import { listCounts } from '@/api/admin/list-counts'
 import UserPicker from '@/components/UserPicker.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { awaitingBuyer, disputeProgress } from '@/utils/dispute-timeline'
+import { useDisputeClock } from '@/composables/dispute-clock'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Money from '@/components/Money.vue'
@@ -32,7 +34,8 @@ const session = useAdminSessionStore()
 const isSuper = computed(() => session.role === 'super')
 const readOnly = computed(() => !session.hasRole(['ops']))
 
-const QUICKS = ['open', 'seller_reply', 'arbitrating', 'appeal', 'escalated', 'all'] as const
+const QUICKS = ['open', 'seller_reply', 'arbitrating', 'confirm', 'appeal', 'escalated', 'all'] as const
+const now = useDisputeClock()
 type Quick = (typeof QUICKS)[number]
 const route = useRoute()
 const qUser = queryStr(route.query.user).startsWith('usr_') ? queryStr(route.query.user) : ''
@@ -52,13 +55,14 @@ const counts = reactive<Record<string, number | null>>({ open: null, arbitrating
 
 function quickStatus(): AdminDisputeStatus | undefined {
   if (quick.value === 'all') return filters.status || undefined
-  if (quick.value === 'appeal' || quick.value === 'escalated') return undefined
+  if (quick.value === 'appeal' || quick.value === 'escalated' || quick.value === 'confirm') return undefined
   return quick.value
 }
 const list = usePaged<AdminDispute>((pq) =>
   listAdminDisputes({
     ...pq,
     status: quickStatus(),
+    queue: quick.value === 'arbitrating' ? 'decide' : quick.value === 'confirm' ? 'confirm' : undefined,
     reason: filters.reason || undefined,
     buyer_id: filters.buyer_id.trim() || undefined,
     seller_id: filters.seller_id.trim() || undefined,
@@ -75,7 +79,8 @@ const reasonOpts = Object.entries(DISPUTE_REASON).map(([value, label]) => ({ val
 async function loadCounts() {
   const n = await listCounts({
     open: ['/admin/disputes', { status: 'open' }],
-    arbitrating: ['/admin/disputes', { status: 'arbitrating' }],
+    arbitrating: ['/admin/disputes', { status: 'arbitrating', queue: 'decide' }],
+    confirm: ['/admin/disputes', { queue: 'confirm' }],
     appeal: ['/admin/disputes', { appeal_pending: 'true' }],
   })
   Object.assign(counts, n)
@@ -107,7 +112,9 @@ function onChanged() {
   list.load()
   loadCounts()
 }
-const isActive = (s: string) => s === 'open' || s === 'seller_reply' || s === 'arbitrating'
+const displayRows = computed(() => list.items.value.map(d => ({
+  ...d, progress: disputeProgress(d, 'admin', now.value),
+})))
 /** 系统自动结案的规则名（加自营直接退款、卖家未回应按调用记录退款） */
 const AUTO_RULE_LABEL: Record<string, string> = {
   'dispute.auto_refund': '小额误计费自动退款',
@@ -122,7 +129,7 @@ onMounted(() => {
   loadCounts()
 })
 /** 整行点开详情 */
-const rowClick = useRowClick((r: any) => open(r), { rowClass: (r: any) => (r.escalated_at && isActive(r.status) ? 'dp-row--late' : '') })
+const rowClick = useRowClick((r: any) => open(r), { rowClass: (r: any) => (r.progress.overdue ? 'dp-row--late' : '') })
 /** 下拉、日期、勾选改动即查；文本框回车或停止输入 400ms 后查 */
 const listQuery = useAutoQuery({ instant: () => [filters.status, filters.reason, filters.user_id, filters.buyer_id, filters.seller_id, filters.escalated], run: () => list.reload() })
 </script>
@@ -137,9 +144,10 @@ const listQuery = useAutoQuery({ instant: () => [filters.status, filters.reason,
         <a-tabs v-model:active-key="quick" type="rounded" class="st-status-tabs" @change="list.reload()">
           <a-tab-pane key="open"><template #title>待初筛<TabCount :count="counts.open" /></template></a-tab-pane>
           <a-tab-pane key="seller_reply" title="待卖家回应" />
-          <a-tab-pane key="arbitrating"><template #title>待裁决<TabCount :count="counts.arbitrating" /></template></a-tab-pane>
+          <a-tab-pane key="arbitrating"><template #title>待平台裁决<TabCount :count="counts.arbitrating" /></template></a-tab-pane>
+          <a-tab-pane key="confirm"><template #title>待买家确认<TabCount :count="counts.confirm" /></template></a-tab-pane>
           <a-tab-pane key="appeal"><template #title>争议复核申请<TabCount :count="counts.appeal" /></template></a-tab-pane>
-          <a-tab-pane key="escalated" title="超期已升级" />
+          <a-tab-pane key="escalated" title="已标记超期" />
           <a-tab-pane key="all" title="全部" />
         </a-tabs>
       </div>
@@ -161,23 +169,23 @@ const listQuery = useAutoQuery({ instant: () => [filters.status, filters.reason,
 
       <a-table size="small"
         row-key="id"
-        :data="list.items.value"
+        :data="displayRows"
         :loading="list.loading.value"
         :pagination="list.pager"
-        :scroll="{ x: 1164 }"
+        :scroll="{ x: 1094 }"
         :row-class="rowClick.rowClass"
         @row-click="rowClick.onRowClick"
         @page-change="list.onPageChange"
         @page-size-change="list.onPageSizeChange"
       >
         <template #columns>
-          <a-table-column title="争议号" :width="230">
+          <a-table-column title="争议号" :width="190">
             <template #cell="{ record }"><CopyText :text="record.dispute_no" /></template>
           </a-table-column>
           <a-table-column title="原因" :width="100">
             <template #cell="{ record }">{{ DISPUTE_REASON[record.reason] ?? record.reason }}</template>
           </a-table-column>
-          <a-table-column title="买家 / 卖家" :width="180">
+          <a-table-column title="买家 / 卖家" :width="150">
             <template #cell="{ record }">
               <div :title="record.buyer_id || ''">{{ record.buyer_name || record.buyer_id || '—' }}</div>
               <div class="dp-sub" :title="record.seller_id">{{ record.seller_admin_name || record.seller_id }}</div>
@@ -187,26 +195,28 @@ const listQuery = useAutoQuery({ instant: () => [filters.status, filters.reason,
             <template #cell="{ record }">{{ record.items?.length ?? 0 }}</template>
           </a-table-column>
           <a-table-column title="争议金额" align="right" :width="120">
-            <template #cell="{ record }"><Money :value="record.amount_micros" /></template>
+            <template #cell="{ record }"><Money :value="record.amount_micros" trim /></template>
           </a-table-column>
-          <a-table-column title="状态" :width="170">
+          <a-table-column title="状态" :width="158">
             <template #cell="{ record }">
-              <StatusTag kind="dispute" :value="up(record.status)" />
-              <a-tag v-if="record.escalated_at && isActive(record.status)" size="small" class="st-tag st-tag--red dp-tag">超期</a-tag>
+              <a-tag v-if="record.progress.badge" size="small" class="st-tag st-tag--orange">{{ record.progress.badge }}</a-tag>
+              <StatusTag v-else kind="dispute" :value="up(record.status)" />
+              <a-tag v-if="record.progress.overdue" size="small" class="st-tag st-tag--red dp-tag">超期</a-tag>
               <a-tag v-if="hasAppeal(record)" size="small" class="st-tag st-tag--orange dp-tag">争议复核申请</a-tag>
               <AutoTag v-if="record.auto_decided" :rule="record.auto_rule" :label="AUTO_RULE_LABEL[record.auto_rule] ?? '系统自动'" class="dp-tag" />
             </template>
           </a-table-column>
-          <a-table-column title="提交时间 / 已等待" :width="170">
+          <a-table-column title="提交时间 / 进度" :width="192">
             <template #cell="{ record }">
               <div>{{ formatTime(record.created_at) }}</div>
-              <div v-if="isActive(record.status)" class="dp-sub">已等待 {{ waited(record.created_at) }}</div>
+              <div v-if="record.progress.overdue" class="dp-sub">已等待 {{ waited(record.created_at) }}</div>
+              <div v-else-if="record.progress.note" class="dp-sub">{{ record.progress.note }}</div>
             </template>
           </a-table-column>
           <a-table-column title="操作" :width="100" fixed="right">
             <template #cell="{ record }">
               <a-button type="text" size="small" @click="open(record)">
-                {{ !readOnly && (record.status === 'open' || record.status === 'arbitrating') ? '裁决' : isSuper && hasAppeal(record) ? '处理复核' : '查看' }}
+                {{ !readOnly && !awaitingBuyer(record) && (record.status === 'open' || record.status === 'arbitrating') ? '裁决' : isSuper && hasAppeal(record) ? '处理复核' : '查看' }}
               </a-button>
             </template>
           </a-table-column>

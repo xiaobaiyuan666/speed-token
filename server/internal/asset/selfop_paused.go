@@ -46,7 +46,7 @@ func LoadSelfOpPaused(ctx context.Context, q db.Querier) ([]SelfOpPausedItem, er
 		r.verdict, r.error_code, r.finished_at, r.id IS NOT NULL AND r.finished_at IS NULL
 		FROM listings l JOIN assets a ON a.id = l.asset_id
 		LEFT JOIN supplier_platforms p ON p.id = a.platform_id
-		LEFT JOIN listing_auto_retests t ON t.listing_id = l.id
+		LEFT JOIN listing_auto_retests t ON t.listing_id = l.id AND t.paused_at=l.paused_at AND t.pause_reason=l.pause_reason
 		LEFT JOIN LATERAL (SELECT vr.id, vr.verdict, vr.error_code, vr.finished_at FROM verification_reports vr
 			WHERE vr.listing_id = l.id AND vr.created_at >= COALESCE(l.paused_at, l.status_changed_at) ORDER BY vr.created_at DESC LIMIT 1) r ON true
 		WHERE l.status = $1 AND COALESCE(l.pause_reason, '') <> $2 AND `+sellerpolicy.PlatformOwnedSQL("l.seller_id")+`

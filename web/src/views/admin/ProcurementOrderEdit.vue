@@ -101,7 +101,8 @@ interface Row {
   ref_snapshot: Prices4 | null
 }
 
-const loading = ref(false)
+const loading = ref(true)
+const loadFailed = ref(false)
 const saving = ref(false)
 const detail = ref<PODetail2 | null>(null)
 const supplier = ref<{ id: string; display_name: string } | null>(null)
@@ -306,18 +307,20 @@ async function loadEdit(id: string) {
   })
 }
 
-onMounted(async () => {
+async function loadForm() {
   loading.value = true
+  loadFailed.value = false
   try {
     if (editId.value) await loadEdit(editId.value)
     else await loadNew()
   } catch {
-    // http 层已提示
+    loadFailed.value = true
   } finally {
     loading.value = false
     void nextTick(guard.markClean)
   }
-})
+}
+onMounted(loadForm)
 
 // ---------------- 添加采购行 ----------------
 const addVisible = ref(false)
@@ -574,13 +577,14 @@ function validate(): POInput2 | null {
   }
 }
 
-// 「保存并提交」先保存草稿，再到详情页打开提交确认（系统预检、黄项勾选已知悉、命中关联或豁免写说明），提交即发给供应商
+// 「保存并提交」先保存草稿，再到详情页打开提交确认（系统预检、黄项勾选已知悉、命中关联或豁免写说明），后续按审批模式流转
 async function save(submit: boolean) {
+  if (loading.value || loadFailed.value || saving.value) return
   const body = validate()
   if (!body) return
   saving.value = true
   try {
-    let d = editId.value ? await updatePurchaseOrder2(editId.value, body, { silent: true }) : await createPurchaseOrder2(body, { silent: true })
+    const d = editId.value ? await updatePurchaseOrder2(editId.value, body, { silent: true }) : await createPurchaseOrder2(body, { silent: true })
     guard.markClean()
     if (submit) {
       router.push({ path: `/admin/procurement/orders/${d.id}`, query: { submit: '1' } })
@@ -590,7 +594,7 @@ async function save(submit: boolean) {
     detail.value = d
     if (!editId.value) router.replace(`/admin/procurement/orders/${d.id}/edit`)
   } catch (e) {
-    if (!submit) toastErr(e)
+    toastErr(e)
   } finally {
     saving.value = false
   }
@@ -626,14 +630,18 @@ const title = computed(() => (editId.value ? `编辑采购单 ${detail.value?.po
     <PageHeader :title="title" :breadcrumb="['平台采购', editId ? '编辑采购单' : '新建采购单']">
       <template #extra>
         <a-button @click="router.back()">返回</a-button>
-        <a-button v-if="editId && detail && !detail.submitted_at" status="danger" @click="remove">删除草稿</a-button>
-        <a-button :loading="saving" @click="save(false)">保存草稿</a-button>
-        <a-button type="primary" :loading="saving" @click="save(true)">保存并提交</a-button>
+        <a-button v-if="editId && detail && !detail.submitted_at" status="danger" :disabled="loading || loadFailed || saving" @click="remove">删除草稿</a-button>
+        <a-button :disabled="loading || loadFailed" :loading="saving" @click="save(false)">保存草稿</a-button>
+        <a-button type="primary" :disabled="loading || loadFailed" :loading="saving" @click="save(true)">保存并提交</a-button>
       </template>
     </PageHeader>
     <a-alert v-if="detail?.return_reason" type="warning">退回草稿：{{ detail.return_reason }}</a-alert>
 
-    <a-spin :loading="loading" class="pe-spin">
+    <a-alert v-if="loadFailed" type="error">
+      采购单加载失败，请重试
+      <template #action><a-button size="small" @click="loadForm">重试</a-button></template>
+    </a-alert>
+    <a-spin v-else :loading="loading" class="pe-spin">
       <div class="pe-grid">
         <div class="pe-main">
           <!-- 供应商 -->

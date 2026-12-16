@@ -56,14 +56,18 @@ type QualityParams struct {
 // QualityStats 是一个挂牌近 24 小时的统计。
 type QualityStats struct {
 	ListingID int64
-	Requests  int64 // 有效请求（扣除关联冲正）
-	Success   int64
-	Err429    int64
-	MeterDev  int64 // 超容差条数
-	MeterN    int64 // request_meters 里两路 token 都有的条数
-	UpstreamT int64 // Σ 上游（输入总量含缓存读写 − 附加量扣减 adj）+ 上游输出
-	PlatformT int64 // Σ 平台计数 in+out
-	OverheadT int64 // Σ 附加量扣减 adj（逐行 overhead.Adj 口径；证据展示用）
+	// 恢复前后的成功率样本分开，计量仍取完整 24 小时。
+	RecoveredAt                           *time.Time
+	ChangedAt                             time.Time
+	FreshRequests, FreshSuccess, Fresh429 int64
+	Requests                              int64 // 有效请求（扣除关联冲正）
+	Success                               int64
+	Err429                                int64
+	MeterDev                              int64 // 超容差条数
+	MeterN                                int64 // request_meters 里两路 token 都有的条数
+	UpstreamT                             int64 // Σ 上游（输入总量含缓存读写 − 附加量扣减 adj）+ 上游输出
+	PlatformT                             int64 // Σ 平台计数 in+out
+	OverheadT                             int64 // Σ 附加量扣减 adj（逐行 overhead.Adj 口径；证据展示用）
 }
 
 // QualityVerdict 是判定结果；Reason 为空表示不暂停。
@@ -95,12 +99,18 @@ func JudgeQuality(s QualityStats, p QualityParams) QualityVerdict {
 			return QualityVerdict{Reason: enum.PauseMetering, Note: "近 24 小时上游 token 汇总高于平台计数超过阈值", Evidence: ev}
 		}
 	}
-	// 成功率：成功 ÷（有效请求 − 429），样本 = 有效请求
-	if p.LowSuccessPPM > 0 && s.Requests >= p.MinSamples && s.Requests-s.Err429 > 0 {
+	// 已暂停过的坏样本不能在恢复后反复触发。跨越恢复时间的 5 分钟桶不参与。
+	if s.RecoveredAt != nil {
+		s.Requests, s.Success, s.Err429 = s.FreshRequests, s.FreshSuccess, s.Fresh429
+		ev["recovered_at"] = s.RecoveredAt
+	}
+	// 限流既不计入分母，也不能用来凑足最低样本。
+
+	if p.LowSuccessPPM > 0 && s.Requests-s.Err429 >= p.MinSamples {
 		rate := min(s.Success*1_000_000/(s.Requests-s.Err429), 1_000_000)
 		if rate < p.LowSuccessPPM {
 			ev["rule"], ev["sample_n"], ev["success_n"], ev["err_429_n"], ev["success_rate_ppm"], ev["threshold_ppm"] = "success_rate", s.Requests, s.Success, s.Err429, rate, p.LowSuccessPPM
-			return QualityVerdict{Reason: enum.PauseLowSuccess, Note: "近 24 小时成功率低于阈值", Evidence: ev}
+			return QualityVerdict{Reason: enum.PauseLowSuccess, Note: "本次观察期内成功率低于阈值", Evidence: ev}
 		}
 	}
 	return QualityVerdict{}
@@ -122,8 +132,12 @@ func qualityStats(ctx context.Context, q db.Querier, now time.Time, minSamples i
 	rows, err := q.Query(ctx, `
 		WITH s AS (
 		  SELECT listing_id, sum(req_n)::bigint req, sum(success_n)::bigint succ, sum(err_429_n)::bigint e429,
-		         sum(meter_dev_n)::bigint dev, sum(reversed_related_n)::bigint rev
-		    FROM listing_stats_5m WHERE bucket_start >= $2 AND bucket_start <= $1 GROUP BY listing_id),
+		         sum(meter_dev_n)::bigint dev, sum(reversed_related_n)::bigint rev,
+		         sum(req_n-reversed_related_n) FILTER (WHERE bucket_start>=x.quality_recovered_at)::bigint fresh,
+		         sum(success_n-reversed_related_n) FILTER (WHERE bucket_start>=x.quality_recovered_at)::bigint fresh_success,
+		         sum(err_429_n) FILTER (WHERE bucket_start>=x.quality_recovered_at)::bigint fresh_429
+		    FROM listing_stats_5m b JOIN listings x ON x.id=b.listing_id
+		    WHERE x.status=$4 AND bucket_start >= $2 AND bucket_start <= $1 GROUP BY listing_id),
 		r AS (
 		  -- 输出口径与 billing.CrossCheckCal 相同（00 A63（10））：有可见推理时比总量；没有时上游扣掉 reasoning_tokens（推理不可见）
 		  SELECT listing_id, in_count, out_count,
@@ -140,12 +154,12 @@ func qualityStats(ctx context.Context, q db.Querier, now time.Time, minSamples i
 		         sum(in_count + out_count)::bigint plat,
 		         sum(LEAST(GREATEST(oh, 0), GREATEST(0, ui - in_count)))::bigint ded
 		    FROM r GROUP BY listing_id)
-		SELECT l.id,
+		SELECT l.id,l.status_changed_at,l.quality_recovered_at, greatest(coalesce(s.fresh,0),0),greatest(coalesce(s.fresh_success,0),0),coalesce(s.fresh_429,0),
 		       greatest(COALESCE(s.req, 0) - COALESCE(s.rev, 0), 0), greatest(COALESCE(s.succ, 0) - COALESCE(s.rev, 0), 0),
 		       COALESCE(s.e429, 0), COALESCE(s.dev, 0), COALESCE(m.n, 0), COALESCE(m.up, 0), COALESCE(m.plat, 0), COALESCE(m.ded, 0)
 		  FROM listings l LEFT JOIN s ON s.listing_id = l.id LEFT JOIN m ON m.listing_id = l.id
 		 WHERE l.status = $4 AND (COALESCE(s.req, 0) >= $5 OR COALESCE(m.n, 0) >= $5)
-		 ORDER BY l.id LIMIT 5000`, now, from, mfrom, enum.ListingListed, minSamples)
+		 ORDER BY l.id`, now, from, mfrom, enum.ListingListed, minSamples)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +167,7 @@ func qualityStats(ctx context.Context, q db.Querier, now time.Time, minSamples i
 	var out []QualityStats
 	for rows.Next() {
 		var s QualityStats
-		if err := rows.Scan(&s.ListingID, &s.Requests, &s.Success, &s.Err429, &s.MeterDev, &s.MeterN, &s.UpstreamT, &s.PlatformT, &s.OverheadT); err != nil {
+		if err := rows.Scan(&s.ListingID, &s.ChangedAt, &s.RecoveredAt, &s.FreshRequests, &s.FreshSuccess, &s.Fresh429, &s.Requests, &s.Success, &s.Err429, &s.MeterDev, &s.MeterN, &s.UpstreamT, &s.PlatformT, &s.OverheadT); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -172,13 +186,19 @@ func RunQualityPause(ctx context.Context, d *app.Deps) error {
 	}
 	var lids []int64
 	verdicts := map[int64]QualityVerdict{}
+	checked := map[int64]time.Time{}
 	for _, s := range stats {
 		if v := JudgeQuality(s, p); v.Reason != "" {
 			lids = append(lids, s.ListingID)
 			verdicts[s.ListingID] = v
+			checked[s.ListingID] = s.ChangedAt
 		}
 	}
 	eachListing(ctx, d, lids, func(tx pgx.Tx, l *Listing) error {
+		// 统计与拿行锁之间如果发生了恢复，交给下一轮按新观察期判断。
+		if !l.StatusChangedAt.Equal(checked[l.ID]) {
+			return nil
+		}
 		v := verdicts[l.ID]
 		rule := RuleLowSuccess
 		if v.Reason == enum.PauseMetering {
@@ -187,7 +207,7 @@ func RunQualityPause(ctx context.Context, d *app.Deps) error {
 		_, err := autoPause(ctx, tx, l, v.Reason, v.Note, rule, v.Evidence, now)
 		return err
 	})
-	return nil
+	return warnInterruptedStreams(ctx, d, now, p)
 }
 
 // AutoPause 由系统按质量、计量或对账规则暂停一个在售挂牌（paused_by=系统），同一事务记风控事件（action=暂停 listing）
@@ -239,7 +259,7 @@ func pauseNotice(reason string, l *Listing) (string, string) {
 	name := l.ModelCode + "（" + l.ShortCode + "）"
 	switch reason {
 	case enum.PauseLowSuccess:
-		return "挂牌已自动暂停：成功率过低", "你的挂牌 " + name + " 近 24 小时调用成功率低于 80%，已被系统自动暂停。请检查上游接口后在「我的卖出」申请重新验真，验真通过后自动恢复上架。"
+		return "挂牌已自动暂停：成功率过低", "你的挂牌 " + name + " 在本次观察期内成功率低于平台阈值，已暂停接单。请在「我的挂牌」查看自动重测进度，修复后也可申请重新验真。"
 	case enum.PauseOverhead:
 		// 附加量变大的暂停由 verification 执行并发信（含前后数值）；这里的文案供其他调用方复用
 		return "挂牌已暂停：附加提示词明显变大", "平台复测发现你的挂牌 " + name + " 每次附加提示词明显变大，已暂停，等待运营复核。如属正常调整，请提交说明材料。"

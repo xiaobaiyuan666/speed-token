@@ -28,11 +28,12 @@ type fakeGateway struct {
 	mu      sync.Mutex
 	k       *testkit.Kit
 	listing string
+	priceID string
 	last    struct {
-		uid      int64
-		body     map[string]any
-		tag, ref string
-		ip       string
+		uid                int64
+		body               map[string]any
+		tag, ref, expected string
+		ip                 string
 	}
 }
 
@@ -48,6 +49,7 @@ func (f *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	f.last.uid = uid
+	f.last.expected = r.Header.Get("X-ST-Expected-Price")
 	f.last.body = nil
 	_ = json.Unmarshal(raw, &f.last.body)
 	f.last.tag, f.last.ref, f.last.ip = r.Header.Get("X-ST-Tag"), r.Header.Get("X-Request-Id"), httpx.MetaFrom(r.Context()).ClientIP
@@ -66,6 +68,7 @@ func (f *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("X-ST-Listing", f.listing)
+	w.Header().Set("X-ST-Price-Id", f.priceID)
 	w.Header().Set("X-ST-Source", "relay")
 	w.WriteHeader(200)
 	rc := http.NewResponseController(w)
@@ -132,6 +135,11 @@ func TestPlaygroundFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.listing = short
+	var pid int64
+	if err := k.D.DB.QueryRow(ctx, `SELECT current_price_id FROM listings WHERE id=$1`, fx.ListingID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	f.priceID = ids.Format(ids.ListingPrice, pid)
 	u := k.User()
 
 	// 未开通：发不了，状态里提示需要隐私披露确认
@@ -200,6 +208,31 @@ func TestPlaygroundFlow(t *testing.T) {
 	if msgs := f.last.body["messages"].([]any); len(msgs) != 2 || msgs[0].(map[string]any)["role"] != "system" {
 		t.Fatalf("messages %+v", f.last.body)
 	}
+
+	// 同一挂牌在流式返回前已调价，预估仍用网关命中的版本。
+	if _, err := k.D.DB.Exec(ctx, `UPDATE listing_prices SET effective_to=now()+interval '1 hour' WHERE id=$1`, pid); err != nil {
+		t.Fatal(err)
+	}
+	future := ids.New()
+	if _, err := k.D.DB.Exec(ctx, `INSERT INTO listing_prices(id,listing_id,price_in,price_out,price_cache_read,price_cache_write,effective_from)
+        SELECT $1,listing_id,5000000,5000000,5000000,5000000,effective_to FROM listing_prices WHERE id=$2`, future, pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.D.DB.Exec(ctx, `UPDATE listings SET current_price_id=$2 WHERE id=$1`, fx.ListingID, future); err != nil {
+		t.Fatal(err)
+	}
+	chat["expected_price_id"] = f.priceID
+	if r = u.Do("POST", "/api/console/playground/chat", chat); r.Status != 400 {
+		t.Fatalf("guard requires pin: %d", r.Status)
+	}
+	chat["model"] = "m1@" + short
+	r = u.Do("POST", "/api/console/playground/chat", chat)
+	evs = parseSSE(t, r.Body)
+	if f.last.expected != f.priceID || f.last.body["expected_price_id"] != nil || evs[len(evs)-1].Data["est_cost_micros"] != float64(6000) {
+		t.Fatal(f.last, evs)
+	}
+	chat["model"] = "m1"
+	delete(chat, "expected_price_id")
 
 	// 网关拒绝（余额不足）→ error 事件，带改法与去处理
 	poor := map[string]any{"model": "m-poor", "messages": []map[string]string{{"role": "user", "content": "hi"}}}

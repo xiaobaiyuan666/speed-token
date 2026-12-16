@@ -25,7 +25,7 @@ import {
 import type { AdminUploadedFile } from '@/api/admin/files'
 import { fourEyesText, toastErr } from '../admin2/helpers'
 import AdminUpload from '../admin2/AdminUpload.vue'
-import { breachText, DED_RULE_MANUAL, DED_RULE_HINT, pctToPpm, ppmPct, PO_DEDUCTION_SUPER_THRESHOLD, yuanFenToMicros } from './labels'
+import { breachText, DED_RULE_MANUAL, DED_RULE_HINT, pctToPpm, ppmPct, yuanFenToMicros } from './labels'
 
 const props = defineProps<{ visible: boolean; poId: string; poNo?: string; rules?: POQualityRules | null }>()
 const emit = defineEmits<{ 'update:visible': [boolean]; done: [PODeduction] }>()
@@ -218,7 +218,7 @@ async function onOk() {
   >
     <a-alert class="dc-gap">
       供应商可在 7 日内申辩；扣款依次从预付余额、应付款中抵扣，不足部分转为追偿。
-      <template v-if="!admin.singleAdmin">扣款由运营发起、财务复核，超过 ¥{{ (PO_DEDUCTION_SUPER_THRESHOLD / 1e6).toLocaleString() }} 须经超管审批；有申辩的由财务裁定。</template>
+      <template v-if="!admin.singleAdmin">扣款由运营发起、财务复核，超过审批线须经超管审批；有申辩的由财务裁定。</template>
     </a-alert>
     <a-form layout="vertical" :model="form">
       <a-form-item label="扣款规则" required>

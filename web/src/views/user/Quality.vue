@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * 质量报告：质量概况、验真与抽检、卖出明细。
- * 路由参数：tab=overview|verify|logs；listing_id、from、to（收入流水下钻用）。
+ * 成交明细沿用原质量报告的地址，单独归在「成交与结算」。
+ * 收入流水和失败分布分别带入日期范围、报告截止时刻，争议联查保留原单号。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { useSessionStore } from '@/stores/session'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import { getQuality, type QualityResp } from '@/api/console/sell-reports'
@@ -18,66 +19,63 @@ const route = useRoute()
 const router = useRouter()
 
 const q = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : undefined)
-const tab = ref<TabKey>((['overview', 'verify', 'logs'] as const).includes(q('tab') as TabKey) ? (q('tab') as TabKey) : 'overview')
-const listingId = ref<string | undefined>(q('listing_id'))
-const from = ref<string | undefined>(q('from'))
-const to = ref<string | undefined>(q('to'))
-
-watch(
-  () => route.query,
-  () => {
-    const t = q('tab') as TabKey | undefined
-    if (t && t !== tab.value && ['overview', 'verify', 'logs'].includes(t)) tab.value = t
-    listingId.value = q('listing_id')
-    from.value = q('from')
-    to.value = q('to')
+const tab = computed<TabKey>({
+  get() {
+    const t = q('tab')
+    return t === 'verify' || t === 'logs' ? t : 'overview'
   },
-)
-watch(tab, (t) => {
-  if (q('tab') !== t) void router.replace({ query: { ...route.query, tab: t } })
+  set(t) {
+    if (t !== tab.value) void router.replace({ query: { ...route.query, tab: t } })
+  },
 })
+const listingId = computed(() => q('listing_id'))
 
 const loading = ref(false)
 const error = ref('')
 const data = ref<QualityResp | null>(null)
 const listings = computed(() => data.value?.items ?? [])
 
+const session = useSessionStore()
+let request: AbortController | undefined
 async function load() {
+  request?.abort()
+  const run = request = new AbortController()
   loading.value = true
   error.value = ''
   try {
-    data.value = await getQuality({ silent: true })
+    const result = await getQuality({ silent: true, signal: run.signal })
+    if (!run.signal.aborted) data.value = result
   } catch (e) {
-    error.value = errMsg(e, '质量报告加载失败')
+    if (!run.signal.aborted) error.value = errMsg(e, '质量报告加载失败')
   } finally {
-    loading.value = false
+    if (!run.signal.aborted) loading.value = false
   }
 }
 
-function goto(t: 'verify' | 'logs', id: string) {
-  void router.replace({ query: { tab: t, listing_id: id } })
-}
-
-onMounted(load)
+watch(() => session.account?.id, () => {
+  data.value = null
+  void load()
+}, { immediate: true })
+onUnmounted(() => request?.abort())
 </script>
 
 <template>
   <div class="st-page">
-    <PageHeader title="质量报告" description="看各挂牌的成功率、延迟、计量偏差、验真与抽检记录，按挂牌查逐笔卖出明细（不含买家身份和正文）。">
+    <PageHeader v-if="tab === 'logs'" no-breadcrumb title="成交明细" description="按调用开始时间查询。打开逐笔对账，可查退款、应结变动与结算去向。" />
+    <PageHeader v-else title="质量报告">
       <template #extra>
         <span v-if="data" class="ql-time">数据更新于 {{ formatTime(data.computed_at, 'MM-DD HH:mm') }}</span>
       </template>
     </PageHeader>
     <div class="st-card">
-      <a-tabs v-model:active-key="tab" lazy-load>
+      <LogsTab v-if="tab === 'logs'" :key="session.account?.id" :listings="listings" :from="q('from')" :to="q('to')"
+        :listing-id="listingId" :failed-at="q('failed_at')" :hour-until="q('hour_until')" :analytics-days="q('analytics_days')" />
+      <a-tabs v-else :key="session.account?.id" v-model:active-key="tab" lazy-load>
         <a-tab-pane key="overview" title="质量概况">
-          <OverviewTab :data="data" :loading="loading" :error="error" @reload="load" @goto="goto" />
+          <OverviewTab :data="data" :listing-id="listingId" :loading="loading" :error="error" @reload="load" />
         </a-tab-pane>
         <a-tab-pane key="verify" title="验真与抽检">
-          <VerifyTab :listings="listings" :listing-id="tab === 'verify' ? listingId : undefined" />
-        </a-tab-pane>
-        <a-tab-pane key="logs" title="卖出明细">
-          <LogsTab :listings="listings" :from="from" :to="to" :listing-id="tab === 'logs' ? listingId : undefined" />
+          <VerifyTab v-if="tab === 'verify'" :listings="listings" :listing-id="listingId" />
         </a-tab-pane>
       </a-tabs>
     </div>

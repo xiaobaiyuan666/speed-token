@@ -46,6 +46,6 @@ test('登录/注册页手机宽度下顶栏导航不换行、横向滚动', () =
   assert.ok(m.length > 30, '有手机断点')
   assert.ok(/\.st-auth__nav\s*\{[^}]*overflow-x:\s*auto[^}]*white-space:\s*nowrap/.test(m))
   assert.ok(/\.st-auth__nav a\s*\{[^}]*flex:\s*none/.test(m), '导航项不被压缩')
-  // 导航入口一个不少（不删功能）
-  for (const w of ['模型', '实时价格', '市场', '文档', '计费细则']) assert.ok(s.includes(`>${w}</`), w)
+  // 模型与市场共用目录，进入后切换快速接入与比较报价
+  for (const w of ['模型市场', '实时价格', '文档', '计费细则']) assert.ok(s.includes(`>${w}</`), w)
 })

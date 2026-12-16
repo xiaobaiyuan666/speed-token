@@ -178,7 +178,9 @@ export interface ListingDTO {
   data_policy_effective_at: ISOTime | null
   data_policy_updated_at: ISOTime | null
   listed_at: ISOTime | null
-  auto_retest: { enabled: boolean; attempts: number; next_at: ISOTime | null; last_at: ISOTime | null; budget_stopped_today: boolean; repeated: boolean; delist_at: ISOTime | null; needs_new_key: boolean; review_needed: boolean; human_reason: string | null; note_at: ISOTime | null } | null
+  auto_retest: { enabled: boolean; attempts: number; last_result?: string; next_at: ISOTime | null; last_at: ISOTime | null; budget_stopped_today: boolean; repeated: boolean; delist_at: ISOTime | null; needs_new_key: boolean; review_needed: boolean; human_reason: string | null; note_at: ISOTime | null } | null
+  recovery_task?: { kind: string; status: string; id: string }
+  recovery_result?: { kind: string; id: string; result: string; finished_at: ISOTime }
   model_kind: ModelKind
   capabilities: { tools: string; vision: string; json_mode: string; declared: { tools: boolean; vision: boolean; json_mode: boolean; context_length: number | null; max_output: number | null; ttft_p50_ms: number | null }; verified_at: ISOTime | null }
   status_changed_at: ISOTime
@@ -253,6 +255,7 @@ export interface SellerBrief {
   real_name: string | null
   kyc_type: KYCType
   seller_since: ISOTime | null
+  self_operated: boolean | null
 }
 
 /** Go：asset.metricsDTO */

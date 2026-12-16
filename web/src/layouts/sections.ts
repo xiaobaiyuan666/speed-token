@@ -41,6 +41,7 @@ export const SELLER_SECTIONS: Section[] = [
     menu: '/sell/statements',
     tabs: [
       { path: '/sell/statements', title: '收入与结算', sellGated: true, match: ['/sell/statements', '/sell/income'] },
+      { path: '/sell/quality', title: '成交明细', sellGated: true, query: { tab: 'logs' } },
       // 平台采购（采购单、质量扣款、采购对账单）是收入的一种，从「卖家资料」移到这里，地址不变
       { path: '/sell/purchase-orders', title: '平台采购', sellGated: true, supplier: 'only', match: ['/sell/purchase-orders', '/sell/po-'] },
     ],

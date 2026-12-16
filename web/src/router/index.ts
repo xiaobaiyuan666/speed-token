@@ -23,7 +23,7 @@ import { useWorkbenchStore } from '@/stores/workbench'
 export const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to, from) => to.name === 'model-detail' && to.path === from.path ? false : { top: 0 },
 })
 
 const GUEST_ONLY = new Set(['login', 'register'])
@@ -79,6 +79,11 @@ router.beforeEach(async (to) => {
   // 实名审核中（含待补充）可以先进「上架资产」填草稿（只存本浏览器，开通后自动回填），其余卖家页照旧回开通引导
   const kycWaiting = ['pending', 'need_more'].includes(String(session.account?.kyc_status ?? '').toLowerCase())
   if (to.meta.sellGate && session.loggedIn && !session.sellAccess && !(to.meta.sellDraft && kycWaiting)) {
+    if (to.path === '/sell/new' || to.path === '/sell/platforms/import') {
+      const model = typeof to.query.model === 'string' ? to.query.model : undefined
+      const trial = typeof to.query.trial === 'string' ? to.query.trial : undefined
+      return { path: '/sell', query: { entry: to.path === '/sell/new' ? 'single' : 'platform', model, trial } }
+    }
     return { path: '/sell' }
   }
   return true
@@ -86,7 +91,7 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to, _from, failure) => {
   endNav(to.path, to.redirectedFrom?.path)
-  const title = to.meta.title
+  const title = to.name === 'sell-quality' && to.query.tab === 'logs' ? '成交明细' : to.meta.title
   document.title = title ? `${title} - SpeedToken` : 'SpeedToken'
   if (failure || !to.meta.workspace) return
   if (useSessionStore().loggedIn) useWorkbenchStore().enter(to.meta.workspace, to.fullPath)

@@ -107,7 +107,7 @@ function onCaseCreated(c: CaseDTO) {
             </a-tooltip>
           </span>
         </div>
-        <div v-if="r.auto_retest" class="pr-why">系统自动重测中：通过后自动恢复上架，无需人工处理</div>
+        <div v-if="r.auto_retest" class="pr-why">{{ r.pause_reason === 'fingerprint' ? '模型一致性需连续两次全量验真通过，且相隔至少 2 小时' : '系统将自动重测，通过后恢复上架' }}</div>
         <div v-else-if="r.human_reason" class="pr-why">转人工原因：{{ r.human_reason }}</div>
         <div v-else class="pr-why">系统建议：{{ r.suggest_reason }}</div>
         <a-descriptions :column="2" size="small" bordered>

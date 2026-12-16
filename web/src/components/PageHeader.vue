@@ -15,7 +15,7 @@ import { IconQuestionCircle } from '@arco-design/web-vue/es/icon'
 const props = defineProps<{
   title?: string
   description?: string
-  /** 面包屑；不传取 route.meta.breadcrumb，再不行用标题 */
+  /** 面包屑默认取路由元数据，单独重复标题时省略 */
   breadcrumb?: string[]
   /** 不显示面包屑 */
   noBreadcrumb?: boolean
@@ -25,7 +25,11 @@ const props = defineProps<{
 
 const route = useRoute()
 const title = computed(() => props.title ?? (route.meta.title as string | undefined) ?? '')
-const crumbs = computed(() => props.breadcrumb ?? route.meta.breadcrumb ?? (title.value ? [title.value] : []))
+const crumbs = computed(() => {
+  const items = props.breadcrumb ?? route.meta.breadcrumb ?? []
+  const parentIsWorkspace = items.length === 2 && items[0] === '卖家中心'
+  return (items.length === 1 || parentIsWorkspace) && items.at(-1) === title.value ? [] : items
+})
 </script>
 
 <template>
@@ -51,6 +55,8 @@ const crumbs = computed(() => props.breadcrumb ?? route.meta.breadcrumb ?? (titl
 </template>
 
 <style scoped>
+.st-page-header { padding-top: 12px; }
+.st-page-header:has(.st-page-header__crumb) { padding-top: 0; }
 .st-page-header__crumb { height: 40px; display: flex; align-items: center; }
 .st-page-header__crumb :deep(.arco-breadcrumb-item) { font-size: 12px; color: var(--st-text-3); }
 .st-page-header__row { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -62,10 +68,11 @@ const crumbs = computed(() => props.breadcrumb ?? route.meta.breadcrumb ?? (titl
 .st-page-header__help-text { font-size: 13px; line-height: 1.7; color: var(--st-text-2); white-space: pre-line; }
 /* 手机宽度：标题不折行，右侧按钮换到下一行、可换行 */
 @media (max-width: 767px) {
+  .st-page-header { padding-top: 0; }
   .st-page-header__crumb { display: none; }
   .st-page-header__row { flex-wrap: wrap; gap: 8px; padding-top: 12px; }
   .st-page-header__main { flex-wrap: wrap; min-width: 0; }
   .st-page-header__main .st-page-title { white-space: nowrap; }
-  .st-page-header__extra { flex-wrap: wrap; width: 100%; }
+  .st-page-header__extra { flex-wrap: wrap; max-width: 100%; }
 }
 </style>

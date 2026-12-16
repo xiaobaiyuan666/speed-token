@@ -47,7 +47,7 @@ test('登录 / 注册页左栏不写多卖家比价、境内外主流模型', ()
   assert.ok(!s.includes('多卖家实时比价') && !s.includes('境内外主流模型'))
   // 定位是交易平台，不写「平台自营」；改写当前能兑现的平台机制
   assert.ok(!s.includes('平台自营，上游'))
-  assert.match(s, /挂牌通过平台验真后才上架/)
+  assert.match(s, /服务商自主报价，平台验真/)
 })
 
 test('index.html 有 description、og 标签、favicon；public 下有 favicon.svg 与 robots.txt', () => {

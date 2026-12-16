@@ -15,6 +15,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import UnitPrice from '@/components/UnitPrice.vue'
+import ListingEstimate from '../SellEntry/ListingEstimate.vue'
 import {
   getImportPreview,
   putModelMap,
@@ -250,6 +251,25 @@ const checkedCount = computed(() => {
   if (!p) return 0
   return p.groups.reduce((n, g) => n + g.rows.filter((r) => cells[cellKey(g, r)]?.checked).length, 0)
 })
+const estimatedOffers = computed(() => (preview.value?.groups ?? []).flatMap((g) =>
+  g.rows.flatMap((r) => {
+    const key = cellKey(g, r)
+    const cell = cells[key]
+    if (!cell?.checked || !selectable(r) || r.warnings.includes('image_or_per_call')) return []
+    return [{
+      key,
+      name: g.group_name + ' · ' + r.model_code,
+      model: r.model_code,
+      input: yuanToMpm(cell.in),
+      output: yuanToMpm(cell.out),
+      cacheRead: cell.cache ? yuanToMpm(cell.cr) : null,
+      cacheWrite: cell.cache ? yuanToMpm(cell.cw) : null,
+      invalidPrice: !!cellErr(r, cell),
+      cost: r.cost,
+      fee: fee.value,
+    }]
+  }),
+))
 const quota = computed(() =>
   listingQuota(
     quotaBase.value?.limit,
@@ -296,7 +316,7 @@ function confirmSubmit() {
   const groups = (preview.value?.groups ?? []).map((g) => ({ asset_id: g.asset_id, listings: buildRows(g) })).filter((g) => g.listings.length)
   Modal.confirm({
     title: `提交验真：${groups.length} 个分组，共 ${checkedCount.value} 个挂牌`,
-    content: `${lossCount.value ? `其中 ${lossCount.value} 个挂牌按当前售价会亏损（净利润率为负），确认仍要提交？\n\n` : ''}提交后每个挂牌进入自动验真，进度在上游平台详情查看。\n\n提交即表示你按《卖家服务协议》保证：${WARRANTY_TEXT}`,
+    content: `${lossCount.value ? `其中 ${lossCount.value} 个挂牌按当前售价会亏损（净利润率为负），确认仍要提交？\n\n` : ''}提交后可在上游平台详情查看验真进度。验真与抽检的上游费用由你承担。\n\n提交即表示你按《卖家服务协议》保证：${WARRANTY_TEXT}`,
     okText: '提交验真',
     onBeforeOk: async () => {
       saving.value = true
@@ -480,6 +500,7 @@ defineExpose({ confirmSubmit, saving, checkedCount, pending, quotaOver })
         </a-table>
       </div>
       </template>
+      <ListingEstimate :offers="estimatedOffers" />
       <div v-if="!preview.groups.length" class="spv__muted spv__pad">还没有待提交的分组，请返回上一步添加分组。</div>
     </template>
   </div>

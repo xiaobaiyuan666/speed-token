@@ -66,11 +66,14 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	r.Console("GET /api/console/sell/statements/{id}", h(s.handleSellerStatement))
 	r.Console("GET /api/console/sell/statements/{id}/entries.csv", h(s.handleSellerStatementCSV)) // 对账单明细导出：逐笔明细 CSV（UTF-8 BOM）
 	r.Console("GET /api/console/sell/income/daily", h(s.handleIncomeDaily))                       // 日 × 挂牌汇总带状态与对账单
+	r.Console("GET /api/console/sell/income/entries", h(s.handleIncomeEntries))                   // 按归属日和挂牌，或按对账单查分录
+	r.Console("GET /api/console/sell/income/trace/{id}", h(s.handleIncomeTrace))
 	r.Seller("POST /api/console/sell/statements/{id}/confirm", h(s.handleConfirm))
 	r.Seller("POST /api/console/sell/statements/{id}/dispute", h(s.handleSellerDispute))
 	r.Seller("POST /api/console/sell/statements/{id}/late-dispute", h(s.handleSellerLateDispute)) // 视为确认后 5 个工作日内提异议
 
 	r.Console("GET /api/console/sell/payout-accounts", h(s.handleListPayout))
+	r.Console("GET /api/console/sell/payout-accounts/{id}/history", h(s.handleSellerPayoutHistory))
 	r.Console("GET /api/console/sell/payout-accounts/expected-holder", h(s.handleExpectedHolder)) // 户名预检
 	r.Seller("POST /api/console/sell/payout-accounts", h(s.handleCreatePayout))
 	r.Seller("POST /api/console/sell/payout-accounts/{id}/verify", h(s.handleVerifyPayout))
@@ -94,6 +97,7 @@ func Register(mux *http.ServeMux, d *app.Deps) {
 	}
 	r.Admin("POST /api/admin/settlement-requests/{id}/reverify", app.Finance, h(s.handleAdminReverify)) // 重新查验发票
 	r.Admin("GET /api/admin/payout-accounts", app.Finance, h(s.handleAdminPayouts))
+	r.Admin("GET /api/admin/payout-accounts/{id}/history", app.Finance, h(s.handleAdminPayoutHistory))
 	r.Admin("POST /api/admin/payout-accounts/{id}/verify", app.Finance, h(s.handleAdminVerifyPayout))
 
 	r.Admin("GET /api/admin/settlement-entries", app.Finance, h(s.handleAdminEntries))

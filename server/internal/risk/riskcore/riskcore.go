@@ -31,6 +31,7 @@ const (
 	RuleSelfPurchase     = "self_purchase"
 	RuleConcentration    = "buyer_concentration"
 	RuleKeySpike         = "key_usage_spike"
+	RuleKeyIPs           = "key_ip_spread"
 	RuleWashTrade        = "wash_trade"
 	RuleSuspectRelated   = "suspect_related"
 	RuleEgressDenied     = "egress_denied"
@@ -244,5 +245,5 @@ func OpsNeedsHumanSQL() string {
 // 由员工通知推一次，条件恢复或满 7 天后系统自动关闭）；关联交易与集中度（BusinessQueueRules，在业务队列里处理）。
 // 已标「反复出现」的仍算（7 天内同一对象自动关闭满 3 次，第 4 次起转人工）。
 func NeedsHumanSQL() string {
-	return `status = 1 AND rule_code NOT IN ('related_party', 'buyer_concentration') AND (auto_repeat_at IS NOT NULL OR action NOT IN (1, 2) OR rule_code = 'wash_trade')`
+	return `status = 1 AND rule_code NOT IN ('related_party', 'buyer_concentration') AND (auto_repeat_at IS NOT NULL OR action NOT IN (1, 2) OR rule_code = 'wash_trade' OR ` + StreamReviewSQL + `)`
 }

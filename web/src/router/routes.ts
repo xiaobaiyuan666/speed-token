@@ -69,13 +69,13 @@ const buyerRoutes: RouteRecordRaw[] = [
     name: 'hall',
     component: () => import('@/views/public/Hall.vue'),
     // 路径仍是 /hall，标题、面包屑改叫「模型」
-    meta: { pageId: 'P02', title: '模型', access: 'guest', workspace: 'buyer' },
+    meta: { pageId: 'P02', title: '模型市场', access: 'guest', workspace: 'buyer' },
   },
   {
     path: '/hall/:modelCode',
     name: 'model-detail',
     component: () => import('@/views/public/ModelDetail.vue'),
-    meta: { pageId: 'P03', title: '模型详情', access: 'guest', workspace: 'buyer', menu: '/hall', breadcrumb: ['模型', '模型详情'] },
+    meta: { pageId: 'P03', title: '模型详情', access: 'guest', workspace: 'buyer', menu: '/hall', breadcrumb: ['模型市场', '模型详情'] },
   },
   {
     path: '/me',
@@ -94,7 +94,7 @@ const buyerRoutes: RouteRecordRaw[] = [
     path: '/playground',
     name: 'playground',
     component: () => import('@/views/user/Playground.vue'),
-    meta: { pageId: 'PG01', title: '在线体验', access: 'user', workspace: 'buyer', breadcrumb: ['工具', '在线体验'], desktopHint: '建议在电脑端操作' },
+    meta: { pageId: 'PG01', title: '在线体验', access: 'user', workspace: 'buyer', breadcrumb: ['常用', '在线体验'], desktopHint: '建议在电脑端操作' },
   },
   {
     path: '/buy/keys',
@@ -273,7 +273,7 @@ const sellerRoutes: RouteRecordRaw[] = [
       workspace: 'seller',
       sellGate: true,
       breadcrumb: ['卖家中心', '质量报告'],
-      tabs: ['质量概况', '验真与抽检', '卖出明细'],
+      tabs: ['质量概况', '验真与抽检'],
     },
   },
   // 原「卖出收入」并入「收入与结算」；旧地址重定向（?tab=transfers 转入记录，?tab=ledger 收入流水按科目，?action=transfer 照常打开转入弹窗）
@@ -487,6 +487,12 @@ const trustRoutes: RouteRecordRaw[] = [
     component: () => import('@/views/public/Sellers.vue'),
     meta: { pageId: 'P30', title: '卖家列表', access: 'guest', workspace: 'buyer', menu: '/hall', breadcrumb: ['模型', '卖家列表'] },
   },
+  {
+    path: '/sellers/:sellerRef',
+    name: 'seller-storefront',
+    component: () => import('@/views/public/Storefront.vue'),
+    meta: { pageId: 'P30A', title: '卖家店铺', access: 'guest', workspace: 'buyer', menu: '/hall', breadcrumb: ['模型', '卖家列表', '卖家店铺'] },
+  },
   // 全站状态页、模型对比（游客可看）
   {
     path: '/status',
@@ -530,7 +536,7 @@ const trustRoutes: RouteRecordRaw[] = [
   },
 ]
 
-/** 管理端（侧栏 7 组 + 折叠的「更多」，见 layouts/admin-menu.ts；角色白名单按权限矩阵，超管恒可见） */
+/** 管理端（侧栏 9 组 + 折叠的「更多」，见 layouts/admin-menu.ts；角色白名单按权限矩阵，超管恒可见） */
 const adminRoutes: RouteRecordRaw[] = [
   {
     path: '/admin/workbench',

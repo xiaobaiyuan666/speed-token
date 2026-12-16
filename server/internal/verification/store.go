@@ -26,6 +26,7 @@ type listingCtx struct {
 	Protocol              int16
 	SourceTag             int16
 	Status                int16
+	StatusChangedAt       time.Time
 	PauseReason           string
 	PausedBy              int16
 	VerifyStatus          int16
@@ -80,7 +81,7 @@ func loadListingFor(ctx context.Context, q db.Querier, listingID int64, versionI
 	var pxPort, ppxPort *int
 	var pxUser, ppxUser, ppxClear bool
 	err := q.QueryRow(ctx, `
-		SELECT l.id, l.asset_id, l.seller_id, l.model_code, l.upstream_model, l.protocol, l.source_tag, l.status,
+		SELECT l.id, l.asset_id, l.seller_id, l.model_code, l.upstream_model, l.protocol, l.source_tag, l.status,l.status_changed_at,
 		       COALESCE(l.pause_reason, ''), COALESCE(l.paused_by, 0), l.verify_status, l.rpm_limit, l.current_price_id,
 		       p.price_in, p.price_out, p.price_cache_read, p.price_cache_write,
 		       a.base_url, a.current_version_id, a.name,
@@ -95,7 +96,7 @@ func loadListingFor(ctx context.Context, q db.Querier, listingID int64, versionI
 		  JOIN models_catalog m ON m.model_code = l.model_code
 		  LEFT JOIN listing_prices p ON p.id = l.current_price_id
 		 WHERE l.id = $1`, listingID).Scan(
-		&l.ID, &l.AssetID, &l.SellerID, &l.ModelCode, &l.UpstreamModel, &l.Protocol, &l.SourceTag, &l.Status,
+		&l.ID, &l.AssetID, &l.SellerID, &l.ModelCode, &l.UpstreamModel, &l.Protocol, &l.SourceTag, &l.Status, &l.StatusChangedAt,
 		&l.PauseReason, &l.PausedBy, &l.VerifyStatus, &l.RPM, &l.PriceID,
 		&pin, &pout, &pcr, &pcw,
 		&l.BaseURL, &l.AssetVersionID, &l.AssetName,
@@ -275,8 +276,8 @@ func Start(ctx context.Context, q db.Querier, in StartInput) (int64, error) {
 	// PostgreSQL 里事务中任何一条语句报错整笔事务就作废了，调用方拿到 ErrActive 后还要在同一事务里继续写（顺延、审计等）。
 	tag, err := q.Exec(ctx, `
 		INSERT INTO verification_reports (id, listing_id, asset_version_id, trigger, items, state, scope, requested_by_type, requested_by,
-		                                  retest_of, not_before, note, started_at)
-		SELECT $1, l.id, COALESCE($3, a.current_version_id), $4, $5, $6, $7, $8, $9, $10, $11, $12, $11
+		                                  retest_of, not_before, note, started_at,recovery_reason)
+		SELECT $1, l.id, COALESCE($3, a.current_version_id), $4, $5, $6, $7, $8, $9, $10, $11, $12, $11,l.pause_reason
 		  FROM listings l JOIN assets a ON a.id = l.asset_id WHERE l.id = $2
 		ON CONFLICT (listing_id) WHERE state IN (1, 2) DO NOTHING`,
 		id, in.ListingID, asv, in.Trigger, items, StateQueued, in.Scope, in.RequestedByType, by, retest, nb, note)
@@ -363,6 +364,7 @@ func (OutboxChannel) Release(ctx context.Context, q db.Querier, listingID, repor
 // ---- 探针调用明细 ----
 
 type probeCall struct {
+	LivenessEpoch       *time.Time
 	ListingID, SellerID int64
 	ReportID            int64
 	SelfTestID          int64
@@ -415,14 +417,14 @@ func insertProbeCall(ctx context.Context, q db.Querier, c probeCall) error {
 	_, err := q.Exec(ctx, `
 		INSERT INTO verification_probe_calls (id, call_id, listing_id, seller_id, report_id, self_test_id, purpose, check_code, via_engine, stream,
 			status_code, success, error_code, response_id, in_tokens, out_tokens, cache_read_tokens, cache_write_tokens, price_id, cost_micros,
-			engine_cost_micros, settle, ttft_ms, duration_ms, overhead_tokens, overhead_observed)
+			engine_cost_micros, settle, ttft_ms, duration_ms, overhead_tokens, overhead_observed,liveness_epoch)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 			$22 AND NOT EXISTS (SELECT 1 FROM agreements WHERE kind = $27 AND version = $28 AND effective_from <= now()),
-			$23, $24, $25, $26)
+			$23, $24, $25, $26,$29)
 		ON CONFLICT (call_id) DO NOTHING`,
 		ids.New(), c.Res.CallID, c.ListingID, c.SellerID, rep, st, c.Purpose, c.Check, c.ViaEngine, c.Stream,
 		status, c.Res.OK, reason, respID, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, c.PriceID, int64(c.Cost),
-		ecost, c.Settle, ttft, c.Res.Duration.Milliseconds(), max(c.OverheadTokens, 0), c.OverheadObserved, enum.AgreementSeller, SellerBorneAgreementVersion)
+		ecost, c.Settle, ttft, c.Res.Duration.Milliseconds(), max(c.OverheadTokens, 0), c.OverheadObserved, enum.AgreementSeller, SellerBorneAgreementVersion, c.LivenessEpoch)
 	return err
 }
 

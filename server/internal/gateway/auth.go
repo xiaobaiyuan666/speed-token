@@ -40,6 +40,7 @@ type caller struct {
 	QuotaPeriod int16
 	PeriodLimit *int64
 	RPMLimit    *int32
+	SpikeRPM    int64 // 临时上限独立于用户设置，0 表示没有生效中的限制
 	TPMLimit    *int32
 	// Key 所属项目的策略（nil = 未分组，project.go）；acctSelfOnly 是账号级原值（SelfOnly 已并入项目的「只用自营」）
 	Project      *projectPolicy
@@ -121,6 +122,18 @@ func (g *Gateway) lookupKey(ctx context.Context, secret string) (*caller, *apiEr
 		}
 		hash = apikey.Hash(secret)
 	}
+	return g.readCaller(ctx, hash, 0, 0)
+}
+
+// 网关只按哈希查找。控制台预检只按当前买家和 Key ID 联合查找，既不读取也不传递凭证。
+func (g *Gateway) readCaller(ctx context.Context, hash []byte, uid, keyID int64) (*caller, *apiErr) {
+	where := "k.key_hash = $1"
+	args := []any{hash, enum.RouteAny, enum.BlockKey, enum.BlockUser, enum.RefundSettling, g.now()}
+	if uid != 0 || keyID != 0 {
+		where = "k.id = $1 AND k.user_id = $7"
+		args[0] = keyID
+		args = append(args, uid)
+	}
 	var c caller
 	var keyStatus, userStatus int16
 	var expires *time.Time
@@ -137,20 +150,22 @@ func (g *Gateway) lookupKey(ctx context.Context, secret string) (*caller, *apiEr
 		       EXISTS (SELECT 1 FROM gateway_blocklist b WHERE b.scope = $4 AND b.scope_id = k.user_id AND b.lifted_at IS NULL),
 		       EXISTS (SELECT 1 FROM recharge_refunds f WHERE f.user_id = k.user_id AND f.status = $5 AND f.keys_paused),
 		       k.ip_allowlist, k.max_concurrency, k.custom_routes, rp.route_prefs, k.route_prefs,
-		       k.quota_period, k.period_limit_micros, k.rpm_limit, k.tpm_limit,
+		       k.quota_period, k.period_limit_micros, k.rpm_limit, k.tpm_limit, COALESCE(sl.rpm, 0),
 		       p.id, p.name, p.archived_at IS NOT NULL, COALESCE(p.official_only, false), COALESCE(p.self_only, false), p.model_scope,
-		       COALESCE(p.budget_period, 0), p.budget_limit_micros
+		       COALESCE(p.budget_period, 0), p.budget_limit_micros, COALESCE(pb.billed_seq, 0)
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
+		LEFT JOIN api_key_spike_limits sl ON sl.api_key_id = k.id AND sl.expires_at > $6
 		LEFT JOIN projects p ON p.id = k.project_id
+		LEFT JOIN project_billed_seq pb ON pb.project_id = p.id AND p.budget_limit_micros IS NOT NULL
 		LEFT JOIN routing_prefs rp ON rp.user_id = k.user_id
 		LEFT JOIN wallets w ON w.user_id = k.user_id
-		WHERE k.key_hash = $1`, hash, enum.RouteAny, enum.BlockKey, enum.BlockUser, enum.RefundSettling).
+		WHERE `+where, args...).
 		Scan(&c.KeyID, &c.UserID, &keyStatus, &expires, &c.QuotaLimit, &c.QuotaUsed, &c.ModelScope, &c.KeyRouteSource,
 			&userStatus, &c.AcctRouteSource, &c.AllowOverhead, &c.SelfOnly, &c.Cash, &c.Gift, &keyBlocked, &userBlocked, &refundSettling,
 			&c.IPAllowlist, &c.MaxConcurrency, &routesRaw, &acctPrefsRaw, &keyPrefsRaw,
-			&c.QuotaPeriod, &c.PeriodLimit, &c.RPMLimit, &c.TPMLimit,
-			&projID, &projName, &proj.Archived, &proj.OfficialOnly, &proj.SelfOnly, &proj.ModelScope, &proj.Period, &proj.Limit)
+			&c.QuotaPeriod, &c.PeriodLimit, &c.RPMLimit, &c.TPMLimit, &c.SpikeRPM,
+			&projID, &projName, &proj.Archived, &proj.OfficialOnly, &proj.SelfOnly, &proj.ModelScope, &proj.Period, &proj.Limit, &proj.BilledSeq)
 	if db.IsNoRows(err) {
 		return nil, errKeyInvalid
 	}

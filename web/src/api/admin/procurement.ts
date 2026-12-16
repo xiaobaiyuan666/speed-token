@@ -5,7 +5,7 @@
  * 角色（后端 app.Operator 等；超管恒放行）：
  * - 采购工作台、新建 / 修改 / 删除草稿、提交、取消、追加预付、发起售价调整：运营
  * - 复核采购单、复核售价、登记付款 / 复核登记 / 登记失败、审批追加预付、超额开关、应付结清批次：财务
- * - 超阈值审批（预付总额 > 5 万元或有售价下限豁免）、终止：超管
+ * - 升级审批（超过预付审批线、豁免售价下限或命中关联）、终止：超管
  * - 列表、详情、台账、售价调整列表、待办计数：运营、财务
  *
  * 卖家中心「平台采购单」的接口（/api/console/sell/purchase-orders）不在这里，见 api/console 下的对应文件。
@@ -135,7 +135,13 @@ export interface POSummary {
   updated_at: ISOTime
 }
 
+export interface ApprovalDecision {
+  approve: boolean
+  note: string
+}
+
 export interface POListQuery extends PageQuery {
+  for_me?: 1
   status?: POStatus
   supplier_id?: ID
   /** 采购单号模糊匹配 */
@@ -190,8 +196,11 @@ export interface POPayment {
   fail_reason?: string | null
   /** 追加预付 */
   top_up: boolean
-  /** 追加预付待财务审批 */
+  /** 追加预付待审批 */
   top_up_pending: boolean
+  top_up_super?: boolean
+  top_up_related?: boolean
+  prepay_total_micros?: Micro
   requested_by?: ID | null
   requested_by_name?: string | null
   approved_by_name?: string | null
@@ -384,6 +393,12 @@ export function deletePurchaseOrder(id: ID, opts?: RequestOptions) {
 export function submitPurchaseOrder(id: ID, opts?: RequestOptions) {
   return http.post<PODetail>(p`/admin/purchase-orders/${id}/submit`, {}, opts)
 }
+export function reviewPurchaseOrder(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<PODetail2>(p`/admin/purchase-orders/${id}/review`, body, opts)
+}
+export function approvePurchaseOrder(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<PODetail2>(p`/admin/purchase-orders/${id}/approve`, body, opts)
+}
 export function cancelPurchaseOrder(id: ID, body: { reason: string }, opts?: RequestOptions) {
   return http.post<PODetail>(p`/admin/purchase-orders/${id}/cancel`, body, opts)
 }
@@ -416,6 +431,34 @@ export interface POLedgerRow {
 
 export function listPurchaseOrderLedger(id: ID, q: PageQuery = {}, opts?: RequestOptions) {
   return http.get<Page<POLedgerRow>>(p`/admin/purchase-orders/${id}/ledger`, { ...opts, query: { ...q } })
+}
+
+/** 财务与超管按采购单核对用量成本、台账和订单余额。 */
+export interface PurchaseCosts {
+  records: number
+  usage_cost_micros: Micro
+  missing_cost_records: number
+  service_fee_records: number
+  prepaid_micros: Micro
+  payable_micros: Micro
+  overshoot_micros: Micro
+  ledger_cost_micros: Micro
+  ledger_prepay_balance_micros: Micro
+  ledger_payable_balance_micros: Micro
+  order_prepay_balance_micros: Micro
+  order_payable_balance_micros: Micro
+  focus?: {
+    request_id: string
+    request_time: ISOTime
+    model_code: string
+    gross_micros: Micro
+    cost_micros: Micro | null
+  }
+}
+export type PurchaseFocus = { usage_id: ID; request_time: ISOTime }
+
+export function getPurchaseCosts(id: ID, focus?: PurchaseFocus, opts?: RequestOptions) {
+  return http.get<PurchaseCosts>('/admin/overview/purchase-costs', { ...opts, query: { order_id: id, ...focus } })
 }
 
 /* ---------------- 自营售价 ---------------- */
@@ -457,13 +500,17 @@ export interface SalePriceInput {
 export function requestSalePrice(poId: ID, itemId: ID, body: SalePriceInput, opts?: RequestOptions) {
   return http.post<SalePriceRequest>(p`/admin/purchase-orders/${poId}/items/${itemId}/sale-price`, body, opts)
 }
-export function listSalePriceRequests(q: PageQuery & { status?: ApprovalStatus; po_id?: ID } = {}, opts?: RequestOptions) {
+export function listSalePriceRequests(q: PageQuery & { status?: ApprovalStatus; po_id?: ID; for_me?: 1 } = {}, opts?: RequestOptions) {
   return http.get<Page<SalePriceRequest>>('/admin/procurement/sale-prices', { ...opts, query: { ...q } })
 }
 
+export function reviewSalePrice(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<SalePriceRequest>(p`/admin/procurement/sale-prices/${id}/review`, body, opts)
+}
 /* ---------------- 付款台账 ---------------- */
 
 export interface POPaymentQuery extends PageQuery {
+  todo?: 'payment' | 'topup'
   status?: POPaymentStatus
   kind?: POPaymentKind
   po_id?: ID
@@ -475,6 +522,12 @@ export function listPOPayments(q: POPaymentQuery = {}, opts?: RequestOptions) {
 /** 登记付款 / 到账：bank_ref、paid_on 必填；单管理员模式下登记即生效 */
 export function registerPOPayment(id: ID, body: { bank_ref: string; voucher_key: string; paid_on: string; note: string }, opts?: RequestOptions) {
   return http.post<POPayment>(p`/admin/po-payments/${id}/register`, body, opts)
+}
+export function reviewPOPayment(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<POPayment>(p`/admin/po-payments/${id}/review`, body, opts)
+}
+export function approvePOTopUp(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<POPayment>(p`/admin/po-payments/${id}/approve-top-up`, body, opts)
 }
 /** 登记失败（付错账户、退票），之后可重新登记 */
 export function failPOPayment(id: ID, body: { reason: string }, opts?: RequestOptions) {
@@ -489,7 +542,7 @@ export function failPOPayment(id: ID, body: { reason: string }, opts?: RequestOp
  * 角色：
  * - 发起扣款 / 试算 / 撤回、等级复核：运营
  * - 扣款复核、申辩裁定、暂挂 / 保证金抵扣、追偿收款登记；对账单异议处理、登记发票、生成付款：财务（第二次起的对账单异议处理须超管）
- * - 扣款超 5 万元的审批：超管
+ * - 超过审批线的扣款审批：超管
  * ================================================================ */
 
 export type SupplierGradeCode = 'preferred' | 'normal' | 'watch' | 'suspended'
@@ -605,7 +658,7 @@ export interface ProcurementCandidate2 extends ProcurementCandidate {
 }
 
 export interface ProcurementTodo2 extends ProcurementTodo {
-  /** 待确认的扣款单（只剩系统转人工的例外） */
+  /** 待复核的扣款单（多人模式人工发起，或系统转人工） */
   deductions_review: number
   deductions_appealed: number
   recovery_open: number
@@ -792,6 +845,7 @@ export interface PODeduction {
 }
 
 export interface DeductionQuery extends PageQuery {
+  for_me?: 1
   status?: PODeductionStatus
   po_id?: ID
   supplier_id?: ID
@@ -894,9 +948,12 @@ export function listDeductions(q: DeductionQuery = {}, opts?: RequestOptions) {
 export function getDeduction(id: ID, opts?: RequestOptions) {
   return http.get<PODeduction>(p`/admin/po-deductions/${id}`, opts)
 }
-/** 财务确认（驳回 note 必填）：通过即通知供应商进申辩期（单管理员模式下金额超门槛也不再另经超管） */
+/** 财务复核（驳回 note 必填）：多人模式下超审批线须再经超管审批，其余通过即通知供应商 */
 export function reviewDeduction(id: ID, body: { approve: boolean; note: string }, opts?: RequestOptions) {
   return http.post<PODeduction>(p`/admin/po-deductions/${id}/review`, body, opts)
+}
+export function approveDeduction(id: ID, body: ApprovalDecision, opts?: RequestOptions) {
+  return http.post<PODeduction>(p`/admin/po-deductions/${id}/approve`, body, opts)
 }
 /** 申辩裁定（裁定人 ≠ 发起人）：uphold 维持 / amend 改金额（小于原金额） / withdraw 撤销；uphold、amend 即生效 */
 export function decideDeduction(id: ID, body: { decision: 'uphold' | 'amend' | 'withdraw'; amount_micros?: Micro; note: string }, opts?: RequestOptions) {

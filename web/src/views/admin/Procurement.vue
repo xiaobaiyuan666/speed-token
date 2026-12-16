@@ -2,8 +2,7 @@
 /**
  * 平台采购（管理端、11 角色与审批；运营、财务、超管）。
  * 页签：采购工作台（运营、超管）/ 采购单 / 付款台账 / 自营售价 / 扣款与追偿 / 对账单与发票。
- * - 「审批中心」并入统一待办工作台的「我的审批」（/admin/workbench?tab=approvals）：页签栏不再显示；待办直达的旧地址 ?tab=approvals&sub=… 仍能打开
- * 原来的审批子队列（只在从地址栏进来时显示这个页签），处理逻辑不变。
+ * - 审批中心和工作台共用当前员工的待办数，单管理员模式保留扣款与对账单例外。
  * - 「供应商发票」并入「对账单与发票」：对账单列表的「发票」列多一行供应商发票状态；下方子页签「供应商发票」是原来的核对列表；
  * 旧地址 ?tab=supplier-invoices 落到 ?tab=statements&sub=invoices。
  * - 原来最多 3 条提示条合并为一条可展开的提示，每条直跳筛选好的列表；数量读统一待办（GET /api/admin/todos）与采购计数。
@@ -20,6 +19,7 @@ import { getProcurementTodo2, type ProcurementTodo2 } from '@/api/admin/procurem
 import WorkbenchTab from './Procurement/WorkbenchTab.vue'
 import OrdersTab from './Procurement/OrdersTab.vue'
 import ApprovalTab from './Procurement/ApprovalTab.vue'
+import { procurementQueues } from './Procurement/approvals'
 import PaymentsTab from './Procurement/PaymentsTab.vue'
 import SalePricesTab from './Procurement/SalePricesTab.vue'
 import DeductionsPanel from './Procurement/DeductionsPanel.vue'
@@ -40,11 +40,11 @@ function fromQuery(): Tab {
   const t = raw as Tab
   if (!TABS.includes(t)) return defaultTab()
   if (t === 'workbench' && !canWorkbench.value) return defaultTab()
+  if (t === 'approvals' && !showApprovals.value) return 'orders'
   return t
 }
+const showApprovals = computed(() => admin.singleAdmin || admin.hasRole(['finance']))
 const tab = ref<Tab>(fromQuery())
-/** 审批中心常驻显示（单管理员模式下合并为「待审批」队列） */
-const showApprovals = ref(true)
 /** 对账单与发票的子页签：对账单 / 供应商发票 */
 const stmtSub = ref<'statements' | 'invoices'>(route.query.tab === 'supplier-invoices' || route.query.sub === 'invoices' ? 'invoices' : 'statements')
 if (route.query.tab === 'supplier-invoices') router.replace({ query: { ...route.query, tab: 'statements', sub: 'invoices' } })
@@ -58,8 +58,7 @@ watch(stmtSub, (v) => {
   if (tab.value === 'statements') router.replace({ query: { ...route.query, sub: v === 'invoices' ? 'invoices' : undefined } })
 })
 watch(tab, (t) => {
-  if (t === 'approvals') showApprovals.value = true
-  if (route.query.tab !== t) router.replace({ query: { ...route.query, tab: t, sub: undefined } })
+  if (route.query.tab !== t) router.replace({ query: { tab: t } })
 })
 watch(
   () => route.query.tab,
@@ -75,13 +74,14 @@ async function loadTodo() {
   }
 }
 const todos = useAdminTodosStore()
-/** 审批中心的数量：读统一待办里的采购例外（采购单、付款登记、追加预付、售价、扣款超管审批发起即生效，不再计数） */
-const PO_APPROVAL_TYPES = new Set(['po_deductions_review', 'po_deductions_appealed', 'po_statements_disputed', 'po_statements_to_invoice', 'po_statements_to_pay'])
-const approvalCount = computed(() => todos.items.filter((t) => PO_APPROVAL_TYPES.has(t.type)).reduce((n, t) => n + t.count, 0))
-onMounted(() => {
+// 处理后同时更新工作台和本页数字。已打开的台账切回来时重新拉取，避免显示旧状态。
+function refresh() {
   void loadTodo()
   void todos.load()
-})
+}
+const PO_APPROVAL_TYPES = new Set([...procurementQueues.map(q => q.type), 'po_deductions_review', 'po_deductions_appealed', 'po_statements_disputed', 'po_statements_to_invoice', 'po_statements_to_pay'])
+const approvalCount = computed(() => todos.items.filter((t) => PO_APPROVAL_TYPES.has(t.type)).reduce((n, t) => n + t.count, 0))
+onMounted(refresh)
 
 /** 合并后的提示条：每条一句话 + 直跳筛选好的列表 */
 interface Hint {
@@ -101,7 +101,7 @@ const hints = computed<Hint[]>(() => {
   if (t.terminate_suggested) out.push({ key: 'term', warn: true, tip: '原因：认定掉包、90 天内两次故障超时或供应商等级暂停', text: `${t.terminate_suggested} 张采购单建议终止`, go: goTab('orders') })
   const apps = t.supplier_apps_initial ?? 0
   if (apps) out.push({ key: 'apps', text: `${apps} 张新供应商入驻申请待审核`, go: () => router.push('/admin/suppliers?tab=initial') })
-  if (approvalCount.value) out.push({ key: 'appr', text: `${approvalCount.value} 件采购审批待处理`, go: goTab('approvals') })
+  if (showApprovals.value && approvalCount.value) out.push({ key: 'appr', text: `${approvalCount.value} 件采购审批待处理`, go: goTab('approvals') })
   if (t.supplier_invoices) out.push({ key: 'sinv', text: `${t.supplier_invoices} 张供应商上传的发票待核对`, go: () => router.replace({ query: { tab: 'statements', sub: 'invoices' } }) })
   return out
 })
@@ -111,7 +111,7 @@ const hintWarn = computed(() => hints.value.some((h) => h.warn))
 
 <template>
   <div class="st-page">
-    <PageHeader description="从现有卖家里挑资产发起采购单，提交后由供应商签署，付款后生成自营挂牌。" help="提交即发给供应商签署（提交时按规则核对），付款登记后自动生成自营挂牌。">
+    <PageHeader description="管理采购单、供应商签约、付款和自营挂牌。" :help="admin.singleAdmin ? '提交即发给供应商签署，付款登记后自动生成自营挂牌。' : '运营发起采购，财务复核，需超管审批的单据通过后再通知供应商签署。'">
       <template #extra>
         <a-button v-if="canWorkbench" type="primary" @click="tab = 'workbench'"><template #icon><icon-plus /></template>发起采购</a-button>
       </template>
@@ -128,25 +128,25 @@ const hintWarn = computed(() => hints.value.some((h) => h.warn))
     <div class="st-card">
       <a-tabs v-model:active-key="tab" lazy-load>
         <a-tab-pane v-if="canWorkbench" key="workbench" title="采购工作台"><WorkbenchTab /></a-tab-pane>
-        <a-tab-pane key="orders" title="采购单"><OrdersTab @changed="loadTodo" /></a-tab-pane>
+        <a-tab-pane key="orders" title="采购单"><OrdersTab v-if="tab === 'orders'" :key="String(route.query.status ?? '')" /></a-tab-pane>
         <a-tab-pane v-if="showApprovals" key="approvals">
           <template #title>审批中心 <TabCount :count="approvalCount" /></template>
-          <ApprovalTab :todo="todo" @changed="loadTodo" />
+          <ApprovalTab v-if="tab === 'approvals'" :todo="todo" @changed="refresh" />
         </a-tab-pane>
         <a-tab-pane key="payments">
           <template #title>付款台账 <TabCount :count="todo?.payments_due" /></template>
-          <PaymentsTab @changed="loadTodo" />
+          <PaymentsTab v-if="tab === 'payments'" @changed="refresh" />
         </a-tab-pane>
         <a-tab-pane key="sale-prices">
           <template #title>自营售价</template>
-          <SalePricesTab @changed="loadTodo" />
+          <SalePricesTab v-if="tab === 'sale-prices'" @changed="refresh" />
         </a-tab-pane>
         <a-tab-pane key="deductions">
           <template #title>
             扣款与追偿 <TabCount :count="todo?.recovery_open" />
             <a-tag v-if="todo?.overdue_recovery" size="small" class="st-tag st-tag--red pc-badge">逾期 {{ todo.overdue_recovery }}</a-tag>
           </template>
-          <DeductionsPanel @changed="loadTodo" />
+          <DeductionsPanel v-if="tab === 'deductions'" @changed="refresh" />
         </a-tab-pane>
         <a-tab-pane key="statements">
           <template #title>对账单与发票 <TabCount :count="todo?.supplier_invoices" /></template>
@@ -154,8 +154,8 @@ const hintWarn = computed(() => hints.value.some((h) => h.warn))
             <a-radio value="statements">采购对账单</a-radio>
             <a-radio value="invoices">供应商发票<TabCount :count="todo?.supplier_invoices" /></a-radio>
           </a-radio-group>
-          <StatementsPanel v-if="stmtSub === 'statements'" @changed="loadTodo" />
-          <SupplierInvoicesPanel v-else @changed="loadTodo" />
+          <StatementsPanel v-if="stmtSub === 'statements'" @changed="refresh" />
+          <SupplierInvoicesPanel v-else @changed="refresh" />
         </a-tab-pane>
       </a-tabs>
     </div>

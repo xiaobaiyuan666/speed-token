@@ -156,20 +156,6 @@ func MaskEmail(s string) string {
 	return string(r[0]) + "***" + s[at:]
 }
 
-// enqueueEmail 在 Send 的同一事务里按用户开关入队邮件任务。
-func enqueueEmail(ctx context.Context, q db.Querier, msgID, userID int64, k Kind) error {
-	if !emailKinds[k] {
-		return nil
-	}
-	on, err := EmailEnabled(ctx, q, userID, k)
-	if err != nil || !on {
-		return err
-	}
-	payload, _ := json.Marshal(map[string]int64{"message_id": msgID})
-	_, err = outbox.Enqueue(ctx, q, outbox.Task{Kind: TaskEmail, ObjectID: ids.Format(ids.Message, msgID), ObjectVersion: 1, Payload: payload})
-	return err
-}
-
 // emailWorker 是 notify.email 的处理函数。
 type emailWorker struct {
 	q      db.Querier

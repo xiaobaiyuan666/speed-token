@@ -71,11 +71,16 @@ const filter = reactive({
   q: String(route.query.q ?? ''),
   model: String(route.query.model ?? ''),
   source: '' as '' | 'official' | 'relay',
+  ownership: '' as '' | 'self' | 'third',
   risk_tag: '',
   pause_reason: '',
   closed: 'rejected' as 'rejected' | 'delisted',
   time: [] as string[],
 })
+function ownershipLabel(seller?: AdminListing['seller']) {
+  if (seller?.self_operated == null) return '归属未知'
+  return seller.self_operated ? '平台自营' : '第三方'
+}
 const page = reactive({ current: 1, pageSize: 20, total: 0 })
 const loading = ref(false)
 const reviews = ref<ReviewItem[]>([])
@@ -149,7 +154,9 @@ async function loadModels() {
   }
 }
 
+let latestLoad = 0
 async function load() {
+  const id = ++latestLoad
   if (tab.value === 'audits' || tab.value === 'paused-review') return // 各自组件加载
   loading.value = true
   loadError.value = ''
@@ -161,6 +168,7 @@ async function load() {
           q: filter.q.trim() || undefined,
           model: filter.model || undefined,
           source: filter.source || undefined,
+          ownership: filter.ownership || undefined,
           risk_tag: filter.risk_tag || undefined,
           submitted_from: filter.time[0] ? new Date(filter.time[0] + 'T00:00:00+08:00').toISOString() : undefined,
           submitted_to: filter.time[1] ? new Date(new Date(filter.time[1] + 'T00:00:00+08:00').getTime() + 86_400_000).toISOString() : undefined,
@@ -169,6 +177,7 @@ async function load() {
         },
         { silent: true },
       )
+      if (id !== latestLoad) return
       reviews.value = r.items ?? []
       selected.value = selected.value.filter((id) => reviews.value.some((x) => x.id === id))
       page.total = r.total
@@ -181,33 +190,36 @@ async function load() {
           q: filter.q.trim() || undefined,
           model: filter.model || undefined,
           source: filter.source || undefined,
+          ownership: filter.ownership || undefined,
           pause_reason: tab.value === 'paused' ? filter.pause_reason || undefined : undefined,
           page: page.current,
           page_size: page.pageSize,
         },
         { silent: true },
       )
+      if (id !== latestLoad) return
       listings.value = r.items ?? []
       page.total = r.total
     }
   } catch (e) {
+    if (id !== latestLoad) return
     loadError.value = (e as { display?: string }).display ?? '加载失败'
     reviews.value = []
     listings.value = []
   } finally {
-    loading.value = false
+    if (id === latestLoad) loading.value = false
   }
 }
 
 function filtersEmpty() {
-  return !filter.q && !filter.model && !filter.source && !filter.risk_tag && !filter.time.length
+  return !filter.q && !filter.model && !filter.source && !filter.ownership && !filter.risk_tag && !filter.time.length
 }
 function onSearch() {
   page.current = 1
   load()
 }
 function onReset() {
-  Object.assign(filter, { q: '', model: '', source: '', risk_tag: '', pause_reason: '', time: [] })
+  Object.assign(filter, { q: '', model: '', source: '', ownership: '', risk_tag: '', pause_reason: '', time: [] })
   onSearch()
   filterQuery.sync()
 }
@@ -316,7 +328,7 @@ const emptyText = computed(() => {
 const listingRowClick = useRowClick((r: AdminListing) => openListing(r))
 const rowClick = useRowClick((r: ReviewItem) => openReview(r), { rowClass: (r: ReviewItem) => (isSystemConfirming(r.auto_route?.reasons) ? 'rv-row--confirming' : '') })
 /** 下拉、日期、勾选改动即查；文本框回车或停止输入 400ms 后查 */
-const filterQuery = useAutoQuery({ instant: () => [filter.model, filter.source, filter.risk_tag, filter.time, filter.pause_reason, filter.closed], text: () => [filter.q], run: onSearch })
+const filterQuery = useAutoQuery({ instant: () => [filter.model, filter.source, filter.ownership, filter.risk_tag, filter.time, filter.pause_reason, filter.closed], text: () => [filter.q], run: onSearch })
 </script>
 
 <template>
@@ -351,7 +363,11 @@ const filterQuery = useAutoQuery({ instant: () => [filter.model, filter.source, 
       <div class="rv-filter">
         <a-input v-model="filter.q" allow-clear :placeholder="tab === 'pending' ? '卖家 / 资产名 / 域名 / 手机号' : '资产名 / 域名'" style="width: 220px" @press-enter="filterQuery.flush()" />
         <a-select v-model="filter.model" allow-clear allow-search placeholder="模型" :options="modelOptions" style="width: 170px" />
-        <a-select v-model="filter.source" allow-clear placeholder="来源" style="width: 110px">
+        <a-select v-model="filter.ownership" allow-clear placeholder="经营归属" style="width: 120px">
+          <a-option value="third">第三方</a-option>
+          <a-option value="self">平台自营</a-option>
+        </a-select>
+        <a-select v-model="filter.source" allow-clear placeholder="接入来源" style="width: 110px">
           <a-option value="official">官方直连</a-option>
           <a-option value="relay">中转</a-option>
         </a-select>
@@ -397,6 +413,7 @@ const filterQuery = useAutoQuery({ instant: () => [filter.model, filter.source, 
           <a-table-column title="卖家" :width="170">
             <template #cell="{ record }">
               <div class="rv-ellipsis">{{ record.seller.real_name ?? record.seller.phone_masked }}（{{ kycTypeLabel(record.seller.kyc_type) }}）</div>
+              <span class="rv-sub">{{ ownershipLabel(record.seller) }} </span>
               <a-tag v-if="record.risk_tags.includes('first_listing')" size="small" class="st-tag st-tag--blue">首次上架</a-tag>
             </template>
           </a-table-column>
@@ -467,7 +484,7 @@ const filterQuery = useAutoQuery({ instant: () => [filter.model, filter.source, 
             </template>
           </a-table-column>
           <a-table-column title="卖家" :width="150">
-            <template #cell="{ record }"><div class="rv-ellipsis">{{ record.seller?.real_name ?? record.seller?.phone_masked }}</div><div class="rv-sub">{{ kycTypeLabel(record.seller?.kyc_type) }}</div></template>
+            <template #cell="{ record }"><div class="rv-ellipsis">{{ record.seller?.real_name ?? record.seller?.phone_masked }}</div><div class="rv-sub">{{ ownershipLabel(record.seller) }} · {{ kycTypeLabel(record.seller?.kyc_type) }}</div></template>
           </a-table-column>
           <a-table-column title="来源" :width="100">
             <template #cell="{ record }">

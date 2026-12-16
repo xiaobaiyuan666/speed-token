@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import { getStatement, type ProgressStep, type StatementDetail } from '@/api/console/sell-statements'
 import { getQuality, type QualityItem } from '@/api/console/sell-reports'
 import { formatTime } from '@/utils/format'
+import IncomeEntriesDrawer from './IncomeEntriesDrawer.vue'
 import { errMsg, PAID_VIA_LABEL, upper } from './helpers'
 
 const props = defineProps<{ visible: boolean; statementId: string | null; individual: boolean; version: number }>()
@@ -23,7 +24,9 @@ const emit = defineEmits<{
   (e: 'download', s: StatementDetail): void
 }>()
 
+const entriesVisible = ref(false)
 const loading = ref(false)
+let seq = 0
 const error = ref('')
 const detail = ref<StatementDetail | null>(null)
 const listingMap = ref<Record<string, QualityItem>>({})
@@ -31,14 +34,18 @@ let listingLoaded = false
 
 async function load() {
   if (!props.statementId) return
+  const run = ++seq
+  detail.value = null
   loading.value = true
   error.value = ''
   try {
-    detail.value = await getStatement(props.statementId, false, { silent: true })
+    const result = await getStatement(props.statementId, false, { silent: true })
+    if (run !== seq) return
+    detail.value = result
   } catch (e) {
-    error.value = errMsg(e, '对账单加载失败')
+    if (run === seq) error.value = errMsg(e, '对账单加载失败')
   } finally {
-    loading.value = false
+    if (run === seq) loading.value = false
   }
   // 后端子表已带短码与资产名；只有缺的时候（旧版本接口）才读质量报告补名称
   const missing = (detail.value?.listings ?? []).some((l) => l.listing_id && !l.short_code)
@@ -57,7 +64,9 @@ async function load() {
 watch(
   () => [props.visible, props.statementId, props.version] as const,
   ([v]) => {
+    entriesVisible.value = false
     if (v) void load()
+    else ++seq
   },
   { immediate: true },
 )
@@ -112,7 +121,7 @@ const { operator } = useOperator()
 </script>
 
 <template>
-  <a-drawer :visible="visible" :width="720" unmount-on-close @cancel="emit('update:visible', false)">
+  <a-drawer :visible="visible" width="min(720px, 100vw)" unmount-on-close @cancel="emit('update:visible', false)">
     <template #title>
       <span>对账单 {{ detail?.statement_no ?? '' }}</span>
     </template>
@@ -124,8 +133,10 @@ const { operator } = useOperator()
         <div class="sd-issuer">出单方：{{ operator.name }}<template v-if="operator.uscc">（统一社会信用代码 {{ operator.uscc }}）</template></div>
         <div class="sd-meta">
           <StatusTag kind="statement" :value="upper(detail.status)" />
-          <span>成交期间 {{ detail.period_start }} ~ {{ detail.period_end }}</span>
-          <span>共 {{ detail.entry_count }} 条明细</span>
+          <span>对账周期 {{ detail.period_start }} ~ {{ detail.period_end }}</span>
+          <a-link v-if="detail.entry_count" @click="entriesVisible = true">查看 {{ detail.entry_count }} 笔分录</a-link>
+          <span v-else>无结算分录</span>
+          <IncomeEntriesDrawer v-if="entriesVisible" :statement="detail" @close="entriesVisible = false" />
           <span v-if="detail.paid_via">结清方式：{{ PAID_VIA_LABEL[detail.paid_via] }}</span>
         </div>
         <div v-if="detail.progress?.length" class="sd-progress">

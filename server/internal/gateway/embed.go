@@ -46,7 +46,7 @@ func embedPath(ct int16) string {
 }
 
 // checkKind 在解析出模型后校验「接口 ↔ 模型类型」与流式标记。
-func (x *exchange) checkKind() *apiErr {
+func (x *exchange) checkModelKind() *apiErr {
 	kind := x.model.Kind
 	if kind == 0 {
 		kind = enum.ModelChat
@@ -61,6 +61,13 @@ func (x *exchange) checkKind() *apiErr {
 		default:
 			return errKindChatOnly
 		}
+	}
+	return nil
+}
+
+func (x *exchange) checkKind() *apiErr {
+	if e := x.checkModelKind(); e != nil {
+		return e
 	}
 	if !enum.IsEmbedLike(x.ct) {
 		return nil

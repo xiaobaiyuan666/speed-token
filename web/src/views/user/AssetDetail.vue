@@ -39,7 +39,6 @@ import {
   patchAsset,
   patchListing,
   pauseListing,
-  requestReverify,
   resumeListing,
   rotateAssetKey,
   withdrawListingReview,
@@ -86,7 +85,10 @@ import { formatTokenCount, type CapsView } from '@/utils/caps'
 import StatementModal from './AssetDetail/StatementModal.vue'
 import ReportGroups from './AssetDetail/ReportGroups.vue'
 import { runResume } from './AssetDetail/resume-flow'
-import { UPSTREAM_COST_PAUSE_GUIDE } from '@/utils/todo-view'
+import { recoverySummary } from './MyListings/recovery-result'
+import { recoveryGuide } from '@/utils/todo-view'
+import { requestRecheck } from './AssetDetail/recheck'
+import PauseNoteModal from './AssetDetail/PauseNoteModal.vue'
 import { confirmAssetBulk } from './AssetDetail/bulk-flow'
 import type { AssetBulkKind } from './AssetDetail/asset-bulk'
 import { parseTabQuery, resolveTab, tabQuery, type ConfigTab, type LogKind, type TabState, type TabTarget } from './AssetDetail/tabs'
@@ -118,8 +120,16 @@ const loading = ref(true)
 const notFound = ref(false)
 const loadError = ref('')
 const elig = ref<SellEligibility | null>(null)
-const frozen = computed(() => !!elig.value?.frozen)
+const frozen = computed(() => session.sellFrozen || !!elig.value?.frozen)
+const noteTarget = ref<SellerListing | null>(null)
+function guideOf(l: SellerListing) { return recoveryGuide(l, frozen.value) }
 const listings = computed(() => asset.value?.listings ?? [])
+const focusId = computed(() => typeof route.query.listing_id === 'string' ? route.query.listing_id : '')
+const focused = computed(() => focusId.value ? listings.value.find((l) => l.id === focusId.value) : undefined)
+const focusQuality = computed(() => !!focusId.value && route.query.action === 'quality')
+function clearFocus() {
+  void router.replace({ query: { ...route.query, listing_id: undefined, action: undefined } })
+}
 
 /** 上游平台的分组资产：资产 DTO 追加的平台字段 */
 const platformInfo = computed(() => (asset.value as (AssetDetail & AssetPlatformFields) | null) ?? null)
@@ -178,7 +188,15 @@ async function load() {
     // 直接带 ?tab=records 打开时，资产读到后再拉当前列表（每个资产只拉一次，之后由页签切换触发）
     if (logLoadedFor !== id.value) {
       logLoadedFor = id.value
-      openLog(activeLog.value)
+      if (activeLog.value === 'reports' && focused.value) reportListing.value = focused.value.id
+      else openLog(activeLog.value)
+      // 仅在本人的目标挂牌仍符合条件时打开操作，不自动提交。
+      const target = focused.value
+      if (target && route.query.action === 'replace_key' && !asset.value.pending_change && !frozen.value) {
+        const action = guideOf(target).action
+        if (action === 'replace_key' || (action === 'resume' && recoverySummary(target)?.replaceKey)) rotate.visible = true
+      }
+      if (target && route.query.action === 'reprice' && guideOf(target).action === 'reprice') repriceBySuggest(target)
     }
   } catch (e) {
     if (isApiError(e) && e.status === 404) notFound.value = true
@@ -227,6 +245,7 @@ const poReservations = computed(() => asset.value?.po_reservations ?? [])
 
 const banners = computed(() =>
   listings.value
+    .filter(l => !focusId.value || l.id === focusId.value)
     .filter((l) => l.status === 'rejected' || isSystemPaused(l) || l.sub_status === 'need_more')
     .map((l) => {
       const rep = latestReport.value[l.id]
@@ -241,17 +260,14 @@ const banners = computed(() =>
         text = `${l.model_code} 被要求补充：${l.latest_review?.opinion || '请按运营意见修改后重新提交'}`
       } else {
         kind = ['operator', 'fingerprint', 'metering', 'overhead', 'po_exclusive', 'upstream_cost'].includes(l.pause_reason ?? '') ? 'warning' : 'error'
-        text = `${l.model_code} 已被${l.pause_reason === 'operator' ? '运营' : '系统'}暂停：${l.pause_note || pauseText(l.pause_reason)}（${formatTime(l.paused_at, 'MM-DD HH:mm')}）`
-        if (l.pause_reason === 'fingerprint') text += '。复核期间该挂牌暂停接单，其他挂牌及结算不受影响，复核结论前不冲正、不扣款。'
-        else if (l.pause_reason === 'overhead')
-          text +=
-            `。每次附加提示词${l.overhead_baseline_tokens !== null ? `由约 ${formatTokens(l.overhead_baseline_tokens)}` : ''}增至约 ${formatTokens(l.overhead_last_tokens)} token。` +
-            '请提交说明材料，复核通过后恢复，恢复后按新的实测值计费。'
-        else if (l.pause_reason === 'upstream_cost')
-          // 状态文案本身带「系统暂停：」，这里改写成「已被系统暂停（售价低于上游成本）」避免两个冒号；运营 / 系统写了说明的照常显示
-          text = `${l.model_code} 已被系统暂停（售价低于上游成本）：${UPSTREAM_COST_PAUSE_GUIDE}${l.pause_note ? `。说明：${l.pause_note}` : ''}（${formatTime(l.paused_at, 'MM-DD HH:mm')}）`
-        else if (l.pause_reason === 'seller_frozen' || l.pause_reason === 'account_disabled')
-          text += frozen.value ? '。解冻后由这次冻结暂停的挂牌会自动恢复，其余暂停的挂牌需要你在下方挂牌表点「恢复」。' : '。卖出能力已恢复，由这次冻结暂停的挂牌已自动恢复，其余暂停的挂牌可在下方挂牌表点「恢复」。'
+        const guide = guideOf(l)
+        const reason = pauseText(l.pause_reason)
+        text = `${l.model_code} · ${reason}（${formatTime(l.paused_at, 'MM-DD HH:mm')}）`
+        if (l.pause_note) text += ` · ${l.pause_note}`
+        if (l.pause_reason === 'overhead') {
+          text += `。每次附加提示词${l.overhead_baseline_tokens !== null ? `由约 ${formatTokens(l.overhead_baseline_tokens)}` : ''}增至约 ${formatTokens(l.overhead_last_tokens)} token`
+        }
+        text += `。${guide.text}${guide.next ? ' · ' + formatTime(guide.next, 'MM-DD HH:mm') : ''}`
       }
       return { l, text, kind, rep }
     }),
@@ -426,34 +442,19 @@ const statement = reactive({ visible: false, target: null as SellerListing | nul
 
 // 申请重新验真
 async function confirmReverify(l: SellerListing) {
-  let quota: VerificationList['quota'] | null = null
+  const owner = session.account?.id
+  const assetId = id.value
+  if (busy.value[l.id]) return
+  busy.value[l.id] = true
   try {
-    quota = (await listListingVerifications(l.id, { page: 1, page_size: 1 }, { silent: true })).quota
-  } catch {
-    quota = null
+    await requestRecheck(l, () => {
+      viewReport(l)
+      void load()
+      void loadReports()
+    }, () => resumeAlive && id.value === assetId && owner === session.account?.id && !frozen.value)
+  } finally {
+    busy.value[l.id] = false
   }
-  if (quota && quota.used >= quota.daily_max) {
-    Message.warning(`每 24 小时最多申请 ${quota.daily_max} 次重新验真，下次可申请：${formatTime(quota.next_available_at, 'MM-DD HH:mm')}`)
-    return
-  }
-  const autoResume = ['unavailable', 'upstream_auth', 'low_success', 'address', 'idle'].includes(l.pause_reason ?? '')
-  Modal.confirm({
-    title: `申请重新验真 · ${l.model_code}`,
-    content: `将生成一条完整验真任务${quota ? `（24 小时内已用 ${quota.used} / ${quota.daily_max} 次）` : ''}。${
-      l.status === 'paused' ? (autoResume ? '通过后挂牌自动恢复。' : '通过后仍需运营解除暂停。') : ''
-    }验真请求经你的上游发出，上游费用由你承担，不向买家收费。`,
-    okText: '申请验真',
-    onOk: () =>
-      act(
-        l,
-        async () => {
-          await requestReverify(l.id, {}, { silent: true })
-          goTab('reports')
-          reportListing.value = l.id
-        },
-        '已提交验真申请',
-      ),
-  })
 }
 
 function goResubmit() {
@@ -935,9 +936,11 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
           <a-space>
             <a-button size="mini" @click="viewReport(b.l)">查看验真报告</a-button>
             <a-button v-if="b.l.status === 'rejected' || b.l.sub_status === 'need_more'" size="mini" type="primary" :disabled="frozen" @click="goResubmit">修改并重新提交</a-button>
-            <a-button v-else-if="b.l.pause_reason === 'upstream_cost'" size="mini" type="primary" :disabled="frozen" @click="repriceBySuggest(b.l)">按建议价改价</a-button>
-            <a-button v-else-if="canReverify(b.l)" size="mini" type="primary" :disabled="frozen" @click="confirmReverify(b.l)">申请重新验真</a-button>
-            <a-button v-if="['fingerprint', 'metering', 'overhead'].includes(b.l.pause_reason ?? '') || b.l.sub_status === 'need_more'" size="mini" @click="Object.assign(statement, { visible: true, target: b.l })">提交说明材料</a-button>
+            <a-button v-else-if="guideOf(b.l).action === 'replace_key'" size="mini" @click="rotate.visible = true">更换 Key</a-button>
+            <a-button v-else-if="guideOf(b.l).action === 'reprice'" size="mini" type="primary" :disabled="frozen" @click="repriceBySuggest(b.l)">按建议价改价</a-button>
+            <a-button v-else-if="!focusQuality && canReverify(b.l)" size="mini" type="primary" :disabled="frozen" @click="confirmReverify(b.l)">申请重新验真</a-button>
+            <a-button v-if="guideOf(b.l).action === 'explain'" size="mini" @click="noteTarget = b.l">{{ guideOf(b.l).label }}</a-button>
+            <a-button v-if="b.l.sub_status === 'need_more'" size="mini" @click="Object.assign(statement, { visible: true, target: b.l })">提交说明材料</a-button>
           </a-space>
         </template>
       </a-alert>
@@ -966,10 +969,27 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
         <a-tabs v-model:active-key="view.tab">
           <!-- 挂牌与价格（原「挂牌」页签，内容不变） -->
           <a-tab-pane key="listings" :title="`挂牌与价格 ${listings.length}`">
+            <div v-if="focusId" class="ad__focus">
+              <template v-if="focused">
+                <strong>{{ focused.model_code }}</strong>
+                <span class="ad__muted">{{ focused.upstream_model }}</span>
+                <template v-if="route.query.action === 'price' && focused.status === 'listed'">
+                  <a-button type="primary" size="small" :disabled="frozen" @click="openPrice(focused)">改价</a-button>
+                  <a-button size="small" :disabled="frozen" @click="Object.assign(ruleModal, { visible: true, target: focused })">定价方式</a-button>
+                </template>
+                <template v-else-if="focusQuality">
+                  <span class="ad__muted">@{{ focused.short_code }}</span>
+                  <a-button v-if="focused.status === 'listed'" size="small" type="primary" :disabled="frozen || focused.engine_state !== 'active'" @click="Object.assign(selfTest, { visible: true, target: focused })">自测</a-button>
+                  <a-button v-else-if="canReverify(focused)" size="small" type="primary" :disabled="frozen" :loading="busy[focused.id]" @click="confirmReverify(focused)">申请重新验真</a-button>
+                </template>
+              </template>
+              <span v-else>该挂牌已不在此资产中</span>
+              <a-link @click="clearFocus">查看全部挂牌</a-link>
+            </div>
             <EmptyState v-if="!listings.length" compact title="还没有挂牌" description="选择要卖的模型并定价后提交验真。">
               <a-button type="primary" :disabled="frozen" @click="goAddModel">添加模型</a-button>
             </EmptyState>
-            <a-table v-else row-key="id" :data="listings" :pagination="false" :scroll="{ x: 1820 }">
+            <a-table v-else-if="!focusId || focused" row-key="id" :data="focused ? [focused] : listings" :pagination="false" :scroll="{ x: 1820 }">
               <template #columns>
                 <a-table-column title="模型 / 上游模型名" :width="190" fixed="left">
                   <template #cell="{ record: l }">
@@ -989,6 +1009,7 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
                 <a-table-column title="状态" :width="210">
                   <template #cell="{ record: l }">
                     <StatusTag kind="listing" :value="up(l.status)" :pause-reason="l.pause_reason" :need-more="l.sub_status === 'need_more'" />
+                    <div v-if="l.recovery_result" class="ad__muted">{{ recoverySummary(l)?.text }}</div>
                     <a-tag v-if="l.sub_status === 'activating'" size="small" class="st-tag st-tag--blue">上架生效中</a-tag>
                     <a-tag v-if="l.active_review && l.active_review.type !== 'new'" size="small" class="st-tag st-tag--orange">{{ REVIEW_TYPE_TEXT[l.active_review.type] }}验真中</a-tag>
                     <div v-if="l.below_floor" class="ad__warn">低于限价下限，低价观察期内抽检更密</div>
@@ -1060,19 +1081,21 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
                     <a-space :size="2" wrap>
                       <template v-if="l.status === 'listed'">
                         <a-button type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="confirmPause(l)">暂停</a-button>
-                        <a-button type="text" size="mini" :disabled="frozen" @click="openPrice(l)">改价</a-button>
-                        <a-button type="text" size="mini" :disabled="frozen" @click="Object.assign(ruleModal, { visible: true, target: l })">定价方式</a-button>
-                        <a-button type="text" size="mini" :disabled="frozen || l.engine_state !== 'active'" @click="Object.assign(selfTest, { visible: true, target: l })">自测</a-button>
+                        <template v-if="!focused || route.query.action !== 'price'">
+                          <a-button type="text" size="mini" :disabled="frozen" @click="openPrice(l)">改价</a-button>
+                          <a-button type="text" size="mini" :disabled="frozen" @click="Object.assign(ruleModal, { visible: true, target: l })">定价方式</a-button>
+                        </template>
+                        <a-button v-if="!focusQuality" type="text" size="mini" :disabled="frozen || l.engine_state !== 'active'" @click="Object.assign(selfTest, { visible: true, target: l })">自测</a-button>
                         <a-button type="text" size="mini" status="danger" :disabled="frozen" @click="openDelist(l)">下架</a-button>
                       </template>
                       <template v-else-if="l.status === 'paused'">
                         <a-button v-if="canSellerResume(l)" type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="resume(l)">恢复</a-button>
-                        <a-button v-else-if="l.pause_reason === 'price_cap'" type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="toCap(l)">降到上限</a-button>
-                        <template v-else-if="l.pause_reason === 'upstream_cost'">
+                        <a-button v-else-if="guideOf(l).action === 'lower_price'" type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="toCap(l)">降到上限</a-button>
+                        <template v-else-if="guideOf(l).action === 'reprice'">
                           <a-button type="text" size="mini" :disabled="frozen" @click="repriceBySuggest(l)">按建议价改价</a-button>
                           <a-button type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="resume(l)">恢复</a-button>
                         </template>
-                        <a-button v-else-if="canReverify(l)" type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="confirmReverify(l)">申请重新验真</a-button>
+                        <a-button v-else-if="!focusQuality && canReverify(l)" type="text" size="mini" :disabled="frozen" :loading="busy[l.id]" @click="confirmReverify(l)">申请重新验真</a-button>
                         <a-button type="text" size="mini" status="danger" :disabled="frozen" @click="openDelist(l)">下架</a-button>
                       </template>
                       <template v-else-if="l.status === 'rejected' || (l.status === 'draft' && l.sub_status === 'need_more')">
@@ -1225,7 +1248,7 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
           </a-tab-pane>
 
           <a-tab-pane key="settings">
-            <template #title>接入配置<a-badge v-if="settingsAlert" dot class="ad__tab-dot" /></template>
+            <template #title>接入配置<span v-if="settingsAlert" class="ad__tab-dot" role="img" aria-label="配置异常" /></template>
             <a-descriptions :column="{ xs: 1, md: 2 }" size="medium" :label-style="{ width: '110px', color: 'var(--st-text-3)' }">
               <a-descriptions-item label="接口地址">
                 <span class="st-num">{{ asset.endpoint_vendor ? `${asset.endpoint_vendor}（${asset.base_host}）` : asset.base_host }}</span>
@@ -1312,7 +1335,7 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
         <a-tab-pane key="proxy" title="出站代理">
           <p class="ad__fixed">当前：<span :class="{ 'st-num': !!asset?.proxy }">{{ proxyText(asset?.proxy) }}</span></p>
           <a-form :model="proxyForm" layout="vertical">
-            <ProxyFields v-model="proxyForm" :none-label="asset?.proxy ? '不使用（去掉代理）' : '不使用'">
+            <ProxyFields :model-value="proxyForm" @update:model-value="Object.assign(proxyForm, $event)" :none-label="asset?.proxy ? '不使用（去掉代理）' : '不使用'">
               <template #extra>直挂官方 Key、或上游只允许境外 / 指定 IP 访问时使用。平台仍先经自己的出站代理把关，再经你的代理访问上游。</template>
             </ProxyFields>
           </a-form>
@@ -1398,11 +1421,13 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
 
     <SelfTestModal v-model:visible="selfTest.visible" :listing="selfTest.target" />
     <CapsModal v-model:visible="capsEdit.visible" :listing="capsEdit.target" @saved="onCapsSaved" />
+    <PauseNoteModal v-model="noteTarget" @done="load" />
     <StatementModal v-model:visible="statement.visible" :listing="statement.target" @done="load" />
   </div>
 </template>
 
 <style scoped>
+.ad__focus { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .ad__mini-link { font-size: 12px; padding: 0 2px; }
 .ad__muted { color: var(--st-text-3); font-size: 12px; margin-left: 4px; }
 .ad__warn { color: var(--st-warning); font-size: 11px; }
@@ -1423,7 +1448,7 @@ const verdictText = (r: { verdict?: string | null; conclusion?: string | null })
 .ad__more-cfg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--st-table-line); font-size: 13px; }
 .ad__more-label { color: var(--st-text-3); }
 .ad__more-sep { width: 1px; height: 12px; background: var(--st-table-line); margin: 0 4px; }
-.ad__tab-dot { margin-left: 6px; vertical-align: top; }
+.ad__tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--st-danger); margin-left: 5px; vertical-align: super; }
 .ad__cost-head { margin-bottom: 12px; }
 .ad__caps { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
 </style>

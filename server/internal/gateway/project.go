@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"speedtoken/server/internal/keyquota"
@@ -23,7 +24,7 @@ import (
 //     跨模型回退链的备用模型同样要在项目范围内（caller.allows）。
 //   - 周期预算：与 Key 周期额度同一套周期与口径（keyquota.PeriodBounds / ProjectUsedBetween，已用按 usage_records.project_id 求和），
 //     判断 = 本周期已入账 + 项目在途预留（projres，与 Key 的在途预留同额、同时预留与释放）≥ 预算 → 403 key_quota_exceeded，
-//     文案点名项目并写明重置时间。已用按项目 + 周期起点在 Redis 缓存 periodUsedTTL 秒（同 Key 周期额度的取舍）。
+//     文案点名项目并写明重置时间。已用按项目和周期缓存，入账序号变化后立即重算。
 //   - 已归档的项目：归档前要求项目里没有启用中的 Key（project 模块 409）；之后若有人把停用的 Key 重新启用，网关按 Key 停用处理（401）。
 // 计量：Meter.ProjectID = 请求时 Key 所属项目，写 request_meters.project_id，入账抄到 usage_records.project_id。
 
@@ -37,6 +38,7 @@ type projectPolicy struct {
 	ModelScope   []string // nil = 不限
 	Period       int16
 	Limit        *int64
+	BilledSeq    int64
 }
 
 const errModelNotAllowedFmt = "该模型不在项目「%s」允许的模型范围内：请在「项目」页调整允许的模型，或换一把 Key"
@@ -179,16 +181,23 @@ func projectBudgetErr(name string, p int16, reset time.Time) *apiErr {
 func projResKey(projectID int64) string { return "projres:" + ids.Encode(projectID) }
 
 func projectUsedKey(projectID int64, period int16, start time.Time) string {
-	return redisx.Key("gw", "pjused", ids.Encode(projectID), strconv.Itoa(int(period)), strconv.FormatInt(start.Unix(), 10))
+	return redisx.Key("gw", "pjused", "v2", ids.Encode(projectID), strconv.Itoa(int(period)), strconv.FormatInt(start.Unix(), 10))
 }
 
 // projectUsed 返回项目当前周期的已入账费用（keyquota 口径）与周期终点。先读 Redis 缓存，未命中从 usage_records 重算。
-func (g *Gateway) projectUsed(ctx context.Context, projectID int64, period int16) (used int64, end time.Time, err error) {
+func (g *Gateway) projectUsed(ctx context.Context, projectID int64, period int16, seq int64) (used int64, end time.Time, err error) {
 	now := g.now()
 	start, end := keyquota.PeriodBounds(period, now)
+	// 入账序号与用量在同一事务提交。缓存值带版本，旧请求晚写入也不会被新版本误用。
+	key := projectUsedKey(projectID, period, start)
+	version := strconv.FormatInt(seq, 10) + ":"
 	if g.rdb != nil {
-		if v, e := g.rdb.Get(ctx, projectUsedKey(projectID, period, start)).Int64(); e == nil {
-			return v, end, nil
+		if v, e := g.rdb.Get(ctx, key).Result(); e == nil {
+			if amount, ok := strings.CutPrefix(v, version); ok {
+				if n, err := strconv.ParseInt(amount, 10, 64); err == nil && n >= 0 {
+					return n, end, nil
+				}
+			}
 		}
 	}
 	used, err = keyquota.ProjectUsedBetween(ctx, g.db, projectID, start, now)
@@ -196,37 +205,39 @@ func (g *Gateway) projectUsed(ctx context.Context, projectID int64, period int16
 		return 0, end, err
 	}
 	if g.rdb != nil {
-		if e := g.rdb.Set(ctx, projectUsedKey(projectID, period, start), used, periodUsedTTL).Err(); e != nil {
+		if e := g.rdb.Set(ctx, key, version+strconv.FormatInt(used, 10), periodUsedTTL).Err(); e != nil {
 			g.log.Warn("gateway: project usage cache unavailable", "err", e)
 		}
 	}
 	return used, end, nil
 }
 
-// checkProjectBudget 是链路第 6c 步：项目周期预算（紧挨着 Key 周期额度）。
-func (x *exchange) checkProjectBudget() *apiErr {
+// checkProjectBudget 返回扣除本周期已入账金额后的余量，以及下次重置时间。
+// 在途金额随并发变化，预检只做快速拦截，预留时再按同一余量做原子判断。
+func (x *exchange) checkProjectBudget() (int64, time.Time, *apiErr) {
 	c := x.c
 	if !c.projectBudgetActive() {
-		return nil
+		return 0, time.Time{}, nil
 	}
-	used, end, err := x.g.projectUsed(x.ctx, c.Project.ID, c.Project.Period)
+	used, end, err := x.g.projectUsed(x.ctx, c.Project.ID, c.Project.Period, c.Project.BilledSeq)
 	if err != nil {
 		x.g.log.Error("gateway: project usage failed", "project_id", ids.Encode(c.Project.ID), "err", err)
-		return errUnavailable
+		return 0, end, errUnavailable
 	}
-	if used+x.g.peek(x.ctx, projResKey(c.Project.ID)) >= *c.Project.Limit {
-		return projectBudgetErr(c.Project.Name, c.Project.Period, end)
+	remaining := *c.Project.Limit - used
+	if remaining <= 0 || x.g.peek(x.ctx, projResKey(c.Project.ID)) >= remaining {
+		return 0, end, projectBudgetErr(c.Project.Name, c.Project.Period, end)
 	}
-	return nil
+	return remaining, end, nil
 }
 
-// reserveProject 为项目在途预留 delta 微元（只对设了预算的项目），返回释放函数。
-func (x *exchange) reserveProject(delta int64) func() {
+// reserveProject 首次预留按 remaining 判断已有在途。换方案时只追加差额，
+// 传入 0 跳过准入判断，避免本次请求被自己之前的预留挡住。
+func (x *exchange) reserveProject(delta, remaining int64) (bool, func()) {
 	if !x.c.projectBudgetActive() || delta <= 0 {
-		return func() {}
+		return true, func() {}
 	}
-	_, rel := x.g.acquire(x.ctx, projResKey(x.c.Project.ID), delta, 0)
-	return rel
+	return x.g.acquireCounter(x.ctx, projResKey(x.c.Project.ID), delta, 0, remaining)
 }
 
 // projectMeterID 是计量用的项目 ID（未分组为 0）。

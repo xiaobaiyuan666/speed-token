@@ -162,7 +162,7 @@ func (s *Service) evidenceCard(ctx context.Context, q db.Querier, d *row) (*Evid
 		c.SuggestBasis = "买家已提供材料，建议复测后裁决"
 	}
 	if o := parseOffer(d.SellerOffer); o != nil && o.BuyerResponse != nil && *o.BuyerResponse == "contest" {
-		c.SuggestBasis += "；卖家曾同意部分退款 ¥" + yuan(o.AmountMicros) + "（已退回），买家不接受"
+		c.SuggestBasis += "；卖家曾同意部分退款 ¥" + disputeYuan(o.AmountMicros) + "（已退回），买家不接受"
 	}
 	// 这笔争议里已经退过的（卖家同意部分退款等）要从建议金额里扣掉：裁决是在已退金额之上再退
 	if c.Suggest == "full_refund" || c.Suggest == "partial_refund" {
@@ -173,14 +173,21 @@ func (s *Service) evidenceCard(ctx context.Context, q db.Querier, d *row) (*Evid
 		if refunded > 0 {
 			if left := c.SuggestMicros - refunded; left > 0 {
 				c.SuggestMicros = left
-				c.SuggestBasis += "；已退 ¥" + yuan(refunded) + "，建议再退 ¥" + yuan(left)
+				c.SuggestBasis += "；已退 ¥" + disputeYuan(refunded) + "，建议再退 ¥" + disputeYuan(left)
 			} else {
 				c.Suggest, c.SuggestMicros = "reject", 0
-				c.SuggestBasis += "；已退 ¥" + yuan(refunded) + "，已覆盖能证明的金额，建议驳回剩余部分"
+				c.SuggestBasis += "；已退 ¥" + disputeYuan(refunded) + "，已覆盖能证明的金额，建议驳回剩余部分"
 			}
 		}
 	}
 	return c, nil
 }
 
-func yuan(m int64) string { return money.FormatYuan(money.Micros(m), 2) }
+// 退款按微元记账。时间线、通知和裁决建议保留有效小数，最少显示到分。
+func disputeYuan(m int64) string {
+	digits := 6
+	for v := m; digits > 2 && v%10 == 0; v /= 10 {
+		digits--
+	}
+	return money.FormatYuan(money.Micros(m), digits)
+}

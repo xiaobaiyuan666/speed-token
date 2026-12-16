@@ -18,7 +18,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import CopyText from '@/components/CopyText.vue'
-import { getQuotes, getTicker, type QuoteRow, type TickerRow } from '@/api/market'
+import { offerChange, reviewedOffer } from '../public/ModelDetail/record'
+import { getPublicListing, getQuotes, getTicker, type QuoteRow, type TickerRow } from '@/api/market'
 import {
   enablePlayground,
   getPlaygroundCharges,
@@ -29,6 +30,7 @@ import {
 import { errorText, isApiError } from '@/api/errors'
 import { microToUnitPrice } from '@/utils/format'
 import { sellerGroupLabel } from '@/utils/seller-group'
+import { SORT_SUFFIXES, parseSupplyModel, platform, quoteIssue, supplyChoice, supplyModelName, trialAccess, type SupplyChoice } from '../public/ModelDetail/supply'
 import {
   MAX_COLUMNS,
   MAX_TOKENS_LIMIT,
@@ -37,12 +39,10 @@ import {
   bestColumns,
   blockedText,
   costText,
-  modelParam,
   msText,
   newRef,
   paramsBody,
   paramsError,
-  parseModelParam,
   pendingChargeIds,
   playgroundAllowed,
   roundStats,
@@ -115,42 +115,75 @@ async function loadModels() {
 
 interface Column {
   model: string
-  listing: string // '' = 智能路由
+  choice: SupplyChoice
+  revision?: { previous: unknown; id?: string; retry?: { text: string; turn: number } }
+  loadSeq?: number
+  quotesFailed: boolean
   quotes: QuoteRow[]
   quotesLoading: boolean
   items: TurnItem[]
   ctrl: AbortController | null
 }
 
-const newColumn = (model = '', listing = ''): Column => ({ model, listing, quotes: [], quotesLoading: false, items: [], ctrl: null })
+const newColumn = (): Column => ({ model: '', choice: platform(), quotes: [], quotesLoading: false, quotesFailed: false, items: [], ctrl: null })
 const columns = reactive<Column[]>([newColumn()])
 const compare = ref(false)
 
-const quoteCache = new Map<string, QuoteRow[]>()
+function choiceValue(choice: SupplyChoice) {
+  if (choice.kind === 'pick') return undefined
+  return choice.kind === 'pin' ? choice.listing : choice.priority
+}
+function chooseTarget(col: Column, value: unknown) {
+  if (typeof value !== 'string') return
+  col.revision = undefined
+  col.choice = value && !value.startsWith(':') ? supplyChoice({ listing: value }) : platform(value)
+}
+function selectedQuote(col: Column) {
+  const choice = col.choice
+  return choice.kind === 'pin' ? col.quotes.find(q => q.short_code === choice.listing) : undefined
+}
+function reviewIssue(col: Column) {
+  const q = selectedQuote(col)
+  const rev = col.revision
+  if (!q || !rev) return ''
+  if (rev.id && rev.id === q.price_id) return '原报价已失效，暂未获取到新价。请稍后刷新。'
+  return offerChange(rev.previous, reviewedOffer(q), n => '¥' + microToUnitPrice(n)) || '价格版本已更新，请核对现价。'
+}
+function canReview(col: Column) {
+  const q = selectedQuote(col)
+  return !!(col.revision && q?.price_id && q.price_id !== col.revision.id && !quoteIssue(col.choice, col.quotes))
+}
+function issueOf(col: Column) {
+  if (col.choice.kind === 'platform') return ''
+  if (col.choice.kind === 'pick') return '请重新选择一条报价，或改由平台选择。'
+  if (col.quotesLoading) return '正在核对所选报价…'
+  if (col.quotesFailed) return '暂时无法核对所选报价，请重试或重新选择。'
+  return quoteIssue(col.choice, col.quotes) || (!selectedQuote(col)?.price_id ? '暂时无法确认价格版本，请刷新报价。' : reviewIssue(col))
+}
 async function onModelChange(col: Column) {
-  // 手动输入「模型名@短码」时拆成模型 + 指定挂牌
-  const { model, short } = parseModelParam(col.model || '')
+  const { model, choice } = parseSupplyModel(col.model || '')
+  col.revision = undefined
   col.model = model
-  col.listing = short
+  col.choice = choice
   await loadQuotes(col)
 }
 async function loadQuotes(col: Column) {
   const code = col.model
+  const seq = col.loadSeq = (col.loadSeq ?? 0) + 1
   col.quotes = []
+  col.quotesFailed = false
+  col.quotesLoading = false
   if (!code || embedCodes.value.has(code)) return
-  if (quoteCache.has(code)) {
-    col.quotes = quoteCache.get(code)!
-    return
-  }
   col.quotesLoading = true
   try {
+    // 变价后先查挂牌详情，使陈旧的报价表缓存失效，再取新版本供买家确认。
+    if (col.revision && col.choice.kind === 'pin') await getPublicListing(col.choice.listing, { silent: true })
     const q = await getQuotes(code, undefined, { silent: true })
-    quoteCache.set(code, q.items)
-    if (col.model === code) col.quotes = q.items
+    if (col.loadSeq === seq && col.model === code && q.model_code === code) col.quotes = q.items
   } catch {
-    /* 选挂牌是可选项，读不到就只给智能路由 */
+    if (col.loadSeq === seq && col.model === code) col.quotesFailed = true
   } finally {
-    col.quotesLoading = false
+    if (col.loadSeq === seq && col.model === code) col.quotesLoading = false
   }
 }
 function listingLabel(q: QuoteRow): string {
@@ -184,9 +217,9 @@ const turnNo = ref(0)
 const busy = computed(() => columns.some((c) => c.ctrl))
 const embedPicked = computed(() => columns.some((c) => embedCodes.value.has(c.model)))
 const canSend = computed(
-  () => !!keyState.value?.ready && !busy.value && !!input.value.trim() && columns.every((c) => !!c.model) && !embedPicked.value,
+  () => !!keyState.value?.ready && !busy.value && !!input.value.trim() && columns.every((c) => !!c.model && !issueOf(c)) && !embedPicked.value,
 )
-const hasHistory = computed(() => columns.some((c) => c.items.length))
+const hasHistory = computed(() => columns.some((c) => c.items.length || c.revision?.retry))
 
 /* ---------------- 发送 ---------------- */
 const listRefs: (HTMLElement | null)[] = []
@@ -199,14 +232,17 @@ function scrollDown(i: number) {
 
 async function runColumn(col: Column, i: number, traceRef: string, turn: number) {
   const messages = toRequestMessages(col.items)
-  col.items.push({ role: 'assistant', content: '', pending: true, stats: {}, turn })
+  const expected = selectedQuote(col)
+  let rejected = false
+  const model = supplyModelName(col.model, col.choice)
+  col.items.push({ role: 'assistant', content: '', pending: true, stats: { model }, turn })
   const item = col.items[col.items.length - 1]
   const ctrl = new AbortController()
   col.ctrl = ctrl
   scrollDown(i)
   try {
     await streamChat(
-      { model: modelParam(col.model, col.listing), system: system.value || undefined, messages, ...paramsBody(paramValues()), ref: traceRef },
+      { model, expected_price_id: expected?.price_id, system: system.value || undefined, messages, ...paramsBody(paramValues()), ref: traceRef },
       {
         onStart: (e) => {
           item.stats = {
@@ -215,7 +251,7 @@ async function runColumn(col: Column, i: number, traceRef: string, turn: number)
             listing: e.listing,
             source: e.source,
             maxTokensCapped: e.max_tokens_capped,
-            model: e.model,
+            model: e.model || model,
             fallbackFrom: e.fallback_from || undefined,
           }
         },
@@ -225,11 +261,14 @@ async function runColumn(col: Column, i: number, traceRef: string, turn: number)
           scrollDown(i)
         },
         onDone: (e) => {
+          const quote = col.quotes.find((q) => q.short_code === e.listing)
           item.stats = {
             ...item.stats,
             requestId: e.request_id,
             listing: e.listing,
             source: e.source,
+            completed: true,
+            seller: quote ? sellerGroupLabel(quote) : undefined,
             ttftMs: e.ttft_ms,
             totalMs: e.total_ms,
             usage: e.usage,
@@ -240,6 +279,10 @@ async function runColumn(col: Column, i: number, traceRef: string, turn: number)
           }
         },
         onError: (e) => {
+          if (expected && e.status === 409 && e.code === 'quote_changed' && !e.partial) {
+            rejected = true
+            return
+          }
           const text = e.message && /[一-龥]/.test(e.message) ? e.message : errorText(e.code, e.status, e.message)
           item.error = [text, e.fix ? `处理建议：${e.fix}` : ''].filter(Boolean).join(' ')
           // 生成内容未通过内容安全检查——气泡换成拦截提示，已生成的部分不再显示
@@ -267,9 +310,32 @@ async function runColumn(col: Column, i: number, traceRef: string, turn: number)
     } else item.error = '发送失败，请重试'
   } finally {
     item.pending = false
+    if (rejected && expected) {
+      // 这一轮没有转发。撤回消息对，避免下次重复计入上下文或重发已成功的其他栏。
+      const text = col.items.splice(-2)[0].content
+      const retry = compare.value || input.value ? { text, turn } : undefined
+      if (!retry) input.value = text
+      col.revision = { previous: reviewedOffer(expected), id: expected.price_id, retry }
+      await loadQuotes(col)
+    }
     col.ctrl = null
     scrollDown(i)
   }
+}
+
+async function acceptPrice(col: Column, i: number) {
+  if (busy.value || !canReview(col)) return
+  const retry = col.revision?.retry
+  if (retry) {
+    const err = paramsError(paramValues())
+    if (err) return Message.warning(err)
+    if (!keyState.value?.ready) return
+  }
+  col.revision = undefined
+  if (!retry) return
+  col.items.push({ role: 'user', content: retry.text })
+  await runColumn(col, i, newRef(retry.turn, i), retry.turn)
+  scheduleCharges()
 }
 
 async function send() {
@@ -295,7 +361,10 @@ function stop() {
 
 function clearAll() {
   if (busy.value) return
-  columns.forEach((c) => (c.items = []))
+  columns.forEach((c) => {
+    c.items = []
+    if (c.revision) c.revision.retry = undefined
+  })
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -354,10 +423,13 @@ onMounted(async () => {
   if (keyState.value && !keyState.value.key && !keyState.value.needs_disclosure) await enable(true)
   const q = route.query
   if (typeof q.model === 'string' && q.model) {
-    const { model, short } = parseModelParam(q.model)
+    const { model, choice } = parseSupplyModel(q.model)
     columns[0].model = model
-    columns[0].listing = typeof q.listing === 'string' && /^[a-z0-9]{6}$/.test(q.listing) ? q.listing : short
+    columns[0].choice = q.listing !== undefined || q.pick || q.priority ? supplyChoice(q) : choice
+    const previous = window.history.state?.reviewedOffer
     await loadQuotes(columns[0])
+    const row = selectedQuote(columns[0])
+    if (row && previous && offerChange(previous, reviewedOffer(row), microToUnitPrice)) columns[0].revision = { previous }
   }
 })
 onBeforeUnmount(() => {
@@ -368,7 +440,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="st-page pg">
-    <PageHeader description="在线对话与多模型对比，按正常价格计费，计入用量明细。">
+    <PageHeader description="使用体验专用 Key 对比模型或报价。每栏单独计费，指定报价失败时不改选其他卖家。">
       <template #extra>
         <a-button type="text" @click="router.push({ path: '/buy/usage', query: { tag: PLAYGROUND_TAG } })">查看用量</a-button>
       </template>
@@ -451,14 +523,26 @@ onBeforeUnmount(() => {
                     class="pg__sel"
                     @change="onModelChange(col)"
                   />
-                  <a-select v-model="col.listing" size="small" :disabled="busy || !col.model" :loading="col.quotesLoading" class="pg__sel" placeholder="智能路由">
-                    <a-option value="">智能路由（平台选挂牌）</a-option>
-                    <a-option v-if="col.listing && !col.quotes.some((q) => q.short_code === col.listing)" :value="col.listing">{{ col.listing }}</a-option>
-                    <a-option v-for="q in col.quotes" :key="q.short_code" :value="q.short_code">{{ listingLabel(q) }}</a-option>
+                  <a-select
+                    :model-value="choiceValue(col.choice)" size="small" :disabled="busy || !col.model"
+                    :loading="col.quotesLoading" class="pg__sel" placeholder="请选择报价" @change="(v) => chooseTarget(col, v)"
+                  >
+                    <a-option value="">平台选择 · 沿用默认</a-option>
+                    <a-option v-for="s in SORT_SUFFIXES" :key="s.suffix" :value="s.suffix">平台选择 · {{ s.label }}</a-option>
+                    <a-option v-for="q in col.quotes" :key="q.short_code" :value="q.short_code" :disabled="q.mine || !q.can_buy">{{ listingLabel(q) }}</a-option>
                   </a-select>
                   <a-button v-if="compare && columns.length > 1" type="text" size="mini" :disabled="busy" @click="removeColumn(i)">移除</a-button>
                 </div>
                 <div v-if="embedCodes.has(col.model)" class="pg__warn">这是向量 / 重排模型，不支持 Playground，请换一个对话模型。</div>
+                <div v-else-if="issueOf(col) || col.quotesFailed" class="pg__warn">
+                  <div v-if="col.revision?.id">本栏未转发，未扣费。</div>
+                  <div v-if="col.revision?.retry" class="pg__retry">{{ col.revision.retry.text }}</div>
+                  {{ issueOf(col) || '报价列表加载失败，仍可由平台选择。' }}
+                  <a-button v-if="canReview(col)" type="primary" size="mini" :disabled="busy" @click="acceptPrice(col, i)">
+                    {{ col.revision?.retry ? '确认新价并重试本栏' : '确认新价' }}
+                  </a-button>
+                  <a-link v-if="!col.quotesLoading" size="mini" :disabled="busy" @click="loadQuotes(col)">刷新报价</a-link>
+                </div>
                 <div class="pg__badges">
                   <a-tag v-if="best.fastest === i" size="small" color="green">首 Token 最快</a-tag>
                   <a-tag v-if="best.cheapest === i" size="small" color="arcoblue">本轮最便宜</a-tag>
@@ -492,6 +576,7 @@ onBeforeUnmount(() => {
                         <span class="pg__muted">{{ it.stats.fallbackFrom }} 暂不可用，已按备用模型调用并计费</span>
                       </div>
                       <div v-if="it.stats && !it.pending" class="pg__meta">
+                        <span v-if="it.stats.seller" class="pg__seller">{{ it.stats.seller }}</span>
                         <a-tag v-if="it.stats.listing" size="small" class="st-tag st-tag--gray">{{ it.stats.listing }}<template v-if="sourceText(it.stats.source)"> · {{ sourceText(it.stats.source) }}</template></a-tag>
                         <span v-if="it.stats.ttftMs != null">首 Token {{ msText(it.stats.ttftMs) }}</span>
                         <span v-if="it.stats.totalMs != null">总耗时 {{ msText(it.stats.totalMs) }}</span>
@@ -510,6 +595,13 @@ onBeforeUnmount(() => {
                         <span v-if="it.stats.finishReason === 'length'" class="pg__muted">已到 max_tokens 上限</span>
                         <span v-if="it.stats.maxTokensCapped" class="pg__muted">输出上限被压到 {{ it.stats.maxTokensCapped }}（余额较低）</span>
                         <CopyText v-if="it.stats.requestId" :text="it.stats.requestId" success-text="请求 ID 已复制" />
+                        <router-link v-if="it.stats.requestId" :to="{ path: '/buy/usage', query: { request_id: it.stats.requestId, detail: it.error || it.stats.unbilled ? undefined : 'recent' } }">
+                          {{ it.error || it.stats.unbilled ? '查看调用记录' : '查看这笔账' }}
+                        </router-link>
+                        <template v-if="it.stats.completed && !it.error && !it.blocked && it.stats.model && it.stats.requestId">
+                          <router-link v-if="it.stats.listing" :to="trialAccess(it.stats.model, it.stats.listing)">按此报价接入</router-link>
+                          <router-link v-if="parseSupplyModel(it.stats.model).choice.kind === 'platform'" :to="trialAccess(it.stats.model)">按此策略接入</router-link>
+                        </template>
                       </div>
                     </template>
                   </div>
@@ -570,7 +662,8 @@ onBeforeUnmount(() => {
 .pg__col { display: flex; flex-direction: column; min-width: 0; padding: 12px; }
 .pg__colhead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pg__sel { flex: 1 1 160px; min-width: 0; }
-.pg__warn { margin-top: 6px; font-size: 12px; color: rgb(var(--warning-6)); }
+.pg__retry { max-height: 4em; overflow: auto; color: var(--color-text-2); white-space: pre-wrap; }
+.pg__warn { overflow-wrap: anywhere; margin-top: 6px; font-size: 12px; color: rgb(var(--warning-6)); }
 .pg__badges { display: flex; gap: 6px; min-height: 4px; margin-top: 6px; }
 .pg__msgs { height: 52vh; min-height: 280px; overflow-y: auto; margin-top: 6px; padding-right: 4px; }
 .pg__empty { color: var(--st-text-3, var(--color-text-3)); font-size: 13px; text-align: center; margin-top: 40px; }
@@ -586,6 +679,8 @@ onBeforeUnmount(() => {
 .pg__err { margin-top: 4px; font-size: 13px; color: rgb(var(--danger-6)); }
 .pg__blocked { color: rgb(var(--warning-6)); border: 1px dashed rgb(var(--warning-4)); }
 .pg__meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; font-size: 12px; color: var(--st-text-3, var(--color-text-3)); }
+.pg__seller { overflow-wrap: anywhere; color: var(--st-text-2); }
+.pg__meta a { color: var(--st-primary-active); text-decoration: none; }
 .pg__muted { color: var(--st-text-3, var(--color-text-3)); font-size: 12px; }
 .pg__sum { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--color-border-2); font-size: 12px; color: var(--st-text-2, var(--color-text-2)); }
 .pg__add { margin-top: 8px; }

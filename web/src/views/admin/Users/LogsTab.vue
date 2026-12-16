@@ -14,6 +14,8 @@ import Money from '@/components/Money.vue'
 import SourceTag from '@/components/SourceTag.vue'
 import CopyText from '@/components/CopyText.vue'
 import { listAdminLogs, type AdminCallLog } from '@/api/admin/users'
+import type { LogAttempt } from '@/api/console/usage'
+import { routeEvidence } from '@/components/tryEvidence'
 import { formatNumber, formatTime } from '@/utils/format'
 import { logOverheadText } from '@/utils/overhead'
 import { callTypeLabel, meterStateLabel, ppmPercent, prettyJson, RECORD_SOURCE, USAGE_SOURCE, type LabelMap } from '../admin2/helpers'
@@ -87,9 +89,21 @@ function reset() {
 
 const detail = ref<AdminCallLog | null>(null)
 const detailVisible = ref(false)
-/** 重试记录（智能路由多次尝试）：序号、挂牌短码、状态码、错误码 */
-type AttemptRow = { attempt: number; listing_short_code?: string | null; status_code?: number | null; error_code?: string | null }
-const attemptRows = computed<AttemptRow[]>(() => (Array.isArray(detail.value?.attempts) ? (detail.value!.attempts as AttemptRow[]).filter((a) => a && typeof a === 'object') : []))
+const attemptRows = computed(() => {
+  const items = detail.value?.attempts
+  return Array.isArray(items) ? items.filter((a): a is LogAttempt => !!a && typeof a === 'object') : []
+})
+const selection = computed(() => {
+  const d = detail.value
+  const last = attemptRows.value.at(-1)
+  if (!d || !last?.route_receipt || last.model_code !== d.model_code) return []
+  return routeEvidence({
+    ...last.route_receipt,
+    model_code: d.model_code,
+    route_mode: d.route_mode === 'pinned' ? 'pinned' : 'smart',
+    listing_short_code: d.listing_short_code,
+  })
+})
 function open(r: AdminCallLog) {
   detail.value = r
   detailVisible.value = true
@@ -255,12 +269,13 @@ const filterQuery = useAutoQuery({ instant: () => [filters.user_id, filters.sell
         <a-descriptions-item v-if="detail.failure_attribution" label="失败归因" :span="2">
           计入 {{ detail.failure_attribution.listings.join('、') || '—' }} 的成功率统计（{{ detail.failure_attribution.source === 'engine_callback' ? '上游返回失败' : '系统判定' }}）
         </a-descriptions-item>
-        <a-descriptions-item label="重试记录" :span="2">
+        <a-descriptions-item v-for="row in selection" :key="row.label" :label="row.label" :span="2">{{ row.text }}</a-descriptions-item>
+        <a-descriptions-item label="调用尝试" :span="2">
           <template v-if="attemptRows.length">
             <a-table size="mini" :data="attemptRows" :pagination="false" row-key="attempt" :bordered="false">
               <template #columns>
                 <a-table-column title="序号" data-index="attempt" :width="60" />
-                <a-table-column title="挂牌"><template #cell="{ record }">{{ record.listing_short_code || '—' }}</template></a-table-column>
+                <a-table-column title="模型 / 报价"><template #cell="{ record }">{{ record.model_code || '' }}{{ record.listing_short_code ? '@' + record.listing_short_code : record.model_code ? '' : '—' }}</template></a-table-column>
                 <a-table-column title="状态码" :width="80"><template #cell="{ record }">{{ record.status_code ?? '—' }}</template></a-table-column>
                 <a-table-column title="错误码"><template #cell="{ record }">{{ record.error_code || '—' }}</template></a-table-column>
               </template>

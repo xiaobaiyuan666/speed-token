@@ -47,7 +47,7 @@ test('首次充值到账后提示绑定邮箱，每个账号只弹一次；钱�
   assert.ok(src('../src/views/user/Wallet.vue').includes('lacksEmail(session.account)'))
 })
 
-test('统一叫法与单独路由计数；路由配置入口放到「工具」组末尾（不隐藏）', async () => {
+test('统一叫法与单独路由计数；路由配置入口在接入设置里，交易售后常驻', async () => {
   const { hasOwnRoute } = await import('../src/utils/routePrefs.ts')
   assert.equal(hasOwnRoute({ route_summary: { source_from: 'none', custom_models: 0 } }), false)
   assert.equal(hasOwnRoute({ route_summary: { source_from: 'account', custom_models: 0 } }), false)
@@ -59,8 +59,9 @@ test('统一叫法与单独路由计数；路由配置入口放到「工具」�
   assert.ok(src('../src/views/user/ApiKeys/KeyRoutesDrawer.vue').includes('`此 Key 的路由 · '))
   assert.ok(src('../src/views/user/Routing.vue').includes('个 Key 设了单独路由'))
   const menu = src('../src/layouts/menus.ts')
-  const tools = menu.slice(menu.indexOf("group: '工具'"), menu.indexOf("group: '账户'"))
-  assert.ok(tools.includes("'/buy/routing', title: '路由配置'") && tools.indexOf('/buy/routing') > tools.indexOf('/buy/disputes'))
+  const tools = menu.slice(menu.indexOf("group: '接入设置'"), menu.indexOf("export const SELLER_MENU"))
+  assert.ok(menu.indexOf('/buy/disputes') > menu.indexOf('/buy/usage') && menu.indexOf('/buy/disputes') < menu.indexOf("group: '接入设置'"))
+  assert.ok(tools.includes("'/buy/routing', title: '路由配置'") && tools.indexOf('/buy/routing') > tools.indexOf('/buy/projects'))
   for (const f of ['errors.go', 'prefs.go']) assert.ok(!/"[^"\n]*路由偏好[^"\n]*"/.test(src('../../server/internal/gateway/' + f)), f)
 })
 

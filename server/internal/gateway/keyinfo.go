@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"speedtoken/server/internal/billing"
 	"speedtoken/server/internal/keyquota"
 	"speedtoken/server/internal/platform/clock"
 	"speedtoken/server/internal/platform/db"
@@ -196,14 +198,18 @@ func usageRange(q map[string][]string, now time.Time) (from, to time.Time, start
 
 // UsageLine 是一行用量合计（requests 按买家可见的请求 ID 计，网关重试的多次尝试算一次）。
 type UsageLine struct {
-	Model      string `json:"model,omitempty"`
-	Requests   int64  `json:"requests"`
-	Succeeded  int64  `json:"succeeded"`
-	InTokens   int64  `json:"input_tokens"`
-	OutTokens  int64  `json:"output_tokens"`
-	CacheRead  int64  `json:"cache_read_tokens"`
-	CacheWrite int64  `json:"cache_write_tokens"`
-	CostMicros int64  `json:"cost_micros"`
+	Model             string `json:"model,omitempty"`
+	Requests          int64  `json:"requests"`
+	Succeeded         int64  `json:"succeeded"` // 保持原有入账口径，已计费中断也在其中
+	Delivered         int64  `json:"delivered"`
+	ChargedIncomplete int64  `json:"charged_incomplete"`
+	Retried           int64  `json:"retried"`
+	Recovered         int64  `json:"recovered"`
+	InTokens          int64  `json:"input_tokens"`
+	OutTokens         int64  `json:"output_tokens"`
+	CacheRead         int64  `json:"cache_read_tokens"`
+	CacheWrite        int64  `json:"cache_write_tokens"`
+	CostMicros        int64  `json:"cost_micros"`
 }
 
 // GET /v1/usage
@@ -232,14 +238,25 @@ func (g *Gateway) getUsage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, styleOpenAI, newErr(httpx.CodeInvalidRequest, "scope 取 key 或 project"), reqID)
 		return
 	}
-	rows, err := g.db.Query(ctx, `SELECT model_code,
-			count(DISTINCT COALESCE(base_request_id, litellm_call_id)),
-			count(DISTINCT COALESCE(base_request_id, litellm_call_id)) FILTER (WHERE billing_state IN ($4, $5)),
-			COALESCE(sum(in_tokens), 0)::bigint, COALESCE(sum(out_tokens), 0)::bigint,
-			COALESCE(sum(cache_read_tokens), 0)::bigint, COALESCE(sum(cache_write_tokens), 0)::bigint,
-			COALESCE(sum(buyer_cost) FILTER (WHERE billing_state = $4), 0)::bigint
-		FROM usage_records WHERE `+scopeCol+` = $1 AND request_time >= $2 AND request_time < $3
-		GROUP BY model_code ORDER BY 8 DESC, 1`, scopeID, from, to, enum.BillingCharged, enum.BillingPlatformPaid)
+	// 跨模型重试按最终模型归组，保留原有 token 和费用合计。请求号只在当前账号和查询范围内归并。
+	rows, err := g.db.Query(ctx, `WITH calls AS (
+    SELECT first_value(u.model_code) OVER chain AS model, row_number() OVER chain AS seq,
+      u.billing_state, u.in_tokens, u.out_tokens, u.cache_read_tokens, u.cache_write_tokens, u.buyer_cost,
+      `+billing.DeliveryOutcomeSQL+` AS outcome, `+billing.RetriedSQL+` AS retried
+    FROM usage_records u WHERE `+scopeCol+`=$1 AND request_time >= $2 AND request_time < $3 AND user_id=$6
+    WINDOW chain AS (PARTITION BY u.user_id, COALESCE(NULLIF(u.base_request_id,''),u.litellm_call_id)
+       ORDER BY (u.billing_state=$4) DESC, (u.billing_state=$5) DESC, COALESCE(u.ended_at,u.request_time) DESC, u.id DESC)
+  )
+  SELECT model, count(*) FILTER (WHERE seq=1),
+     count(*) FILTER (WHERE seq=1 AND billing_state IN ($4,$5)),
+     COALESCE(sum(in_tokens),0)::bigint,COALESCE(sum(out_tokens),0)::bigint,
+     COALESCE(sum(cache_read_tokens),0)::bigint,COALESCE(sum(cache_write_tokens),0)::bigint,
+     COALESCE(sum(buyer_cost) FILTER (WHERE billing_state=$4),0)::bigint AS cost,
+     count(*) FILTER (WHERE seq=1 AND outcome='delivered'),
+     count(*) FILTER (WHERE seq=1 AND billing_state=$4 AND buyer_cost>0 AND outcome<>'delivered'),
+     count(*) FILTER (WHERE seq=1 AND retried AND outcome<>'blocked'),
+     count(*) FILTER (WHERE seq=1 AND retried AND outcome='delivered')
+  FROM calls GROUP BY model ORDER BY cost DESC,model`, scopeID, from, to, enum.BillingCharged, enum.BillingPlatformPaid, c.UserID)
 	if err != nil {
 		g.log.Error("gateway: usage query failed", "err", err)
 		writeErr(w, styleOpenAI, errUnavailable, reqID)
@@ -250,7 +267,8 @@ func (g *Gateway) getUsage(w http.ResponseWriter, r *http.Request) {
 	var tot UsageLine
 	for rows.Next() {
 		var l UsageLine
-		if err := rows.Scan(&l.Model, &l.Requests, &l.Succeeded, &l.InTokens, &l.OutTokens, &l.CacheRead, &l.CacheWrite, &l.CostMicros); err != nil {
+		if err := rows.Scan(&l.Model, &l.Requests, &l.Succeeded, &l.InTokens, &l.OutTokens, &l.CacheRead, &l.CacheWrite, &l.CostMicros,
+			&l.Delivered, &l.ChargedIncomplete, &l.Retried, &l.Recovered); err != nil {
 			g.log.Error("gateway: usage scan failed", "err", err)
 			writeErr(w, styleOpenAI, errUnavailable, reqID)
 			return
@@ -258,6 +276,10 @@ func (g *Gateway) getUsage(w http.ResponseWriter, r *http.Request) {
 		models = append(models, l)
 		tot.Requests += l.Requests
 		tot.Succeeded += l.Succeeded
+		tot.Delivered += l.Delivered
+		tot.ChargedIncomplete += l.ChargedIncomplete
+		tot.Retried += l.Retried
+		tot.Recovered += l.Recovered
 		tot.InTokens += l.InTokens
 		tot.OutTokens += l.OutTokens
 		tot.CacheRead += l.CacheRead
@@ -285,7 +307,8 @@ type Generation struct {
 	Listing         *string   `json:"listing"` // 实际服务的挂牌短码；没打到挂牌为 null
 	CallType        string    `json:"call_type"`
 	Stream          bool      `json:"stream"`
-	Status          string    `json:"status"` // success / failed / blocked / pending（还没入账）
+	Status          string    `json:"status"`           // success / failed / blocked / pending（还没入账）
+	DeliveryOutcome *string   `json:"delivery_outcome"` // pending 时为 null
 	StatusCode      *int16    `json:"status_code"`
 	ErrorCode       *string   `json:"error_code"`
 	InTokens        int64     `json:"input_tokens"`
@@ -358,81 +381,120 @@ var errNoGeneration = errors.New("generation not found")
 // 按 X-Request-Id（client_request_id，无索引）查不到时不会扫遍该买家全部计量分区。
 const pendingLookback = 24 * time.Hour
 
-// findGeneration 先在已入账的 usage_records 里找（按买家可见的请求 ID 归并网关重试的多次尝试），找不到再看网关计量记录（还没入账）。
-// 都按 api_key_id 过滤：只能查本 Key 的请求。
+// 尝试号由网关按 base.N 生成。这里只拆分候选，必须有本 Key 的计量行或快照佐证。
+func generationAttempt(id string) (string, int) {
+	i := strings.LastIndexByte(id, '.')
+	if i > 0 {
+		if n, err := strconv.ParseInt(id[i+1:], 10, 16); err == nil && n > 0 && strconv.FormatInt(n, 10) == id[i+1:] {
+			return id[:i], int(n)
+		}
+	}
+	return "", 0
+}
+
+// 先解析请求号，再按整条重试链查账。平台请求号优先于买家自带的同名追踪号。
 func (g *Gateway) findGeneration(ctx context.Context, c *caller, id string) (*Generation, error) {
-	var base string
-	err := g.db.QueryRow(ctx, `SELECT COALESCE(base_request_id, litellm_call_id) FROM usage_records
-		WHERE api_key_id = $1 AND (base_request_id = $2 OR litellm_call_id = $2 OR (user_id = $3 AND client_request_id = $2))
-		ORDER BY request_time DESC LIMIT 1`, c.KeyID, id, c.UserID).Scan(&base)
-	if err == nil {
-		gen := &Generation{Object: "generation", ID: base}
-		var state, ct int16
-		var dur, ttft *int32
-		err = g.db.QueryRow(ctx, `SELECT u.client_request_id, u.model_code, l.short_code, u.call_type, u.is_stream, u.billing_state,
+	candidate, attempt := generationAttempt(id)
+	since := g.now().Add(-pendingLookback)
+	// 用 COALESCE 短路，平台请求号命中时不扫描客户端追踪号。
+	var base, call string
+	err := g.db.QueryRow(ctx, `SELECT COALESCE(
+		(SELECT COALESCE(NULLIF(base_request_id,''),litellm_call_id) FROM usage_records
+		 WHERE api_key_id=$1 AND user_id=$3 AND (base_request_id=$2 OR litellm_call_id=$2)
+		 ORDER BY request_time DESC,id DESC LIMIT 1),
+		(SELECT COALESCE(NULLIF(base_request_id,''),request_id) FROM request_meters
+		 WHERE api_key_id=$1 AND user_id=$3 AND created_at >= $4 AND (base_request_id=$2 OR request_id=$2)
+		 ORDER BY created_at DESC,attempt DESC LIMIT 1),
+		(SELECT base_request_id FROM usage_records
+		 WHERE api_key_id=$1 AND user_id=$3 AND base_request_id=$5 AND $6::int>0
+		   AND attempts @> jsonb_build_array(jsonb_build_object('attempt',$6::int)) LIMIT 1),
+		(SELECT COALESCE(NULLIF(base_request_id,''),litellm_call_id) FROM usage_records
+		 WHERE api_key_id=$1 AND user_id=$3 AND client_request_id=$2
+		 ORDER BY request_time DESC,id DESC LIMIT 1),
+		(SELECT COALESCE(NULLIF(base_request_id,''),request_id) FROM request_meters
+		 WHERE api_key_id=$1 AND user_id=$3 AND created_at >= $4 AND client_request_id=$2
+		 ORDER BY created_at DESC,attempt DESC LIMIT 1), '')`, c.KeyID, id, c.UserID, since, candidate, attempt).Scan(&base)
+	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		return nil, errNoGeneration
+	}
+	gen := &Generation{Object: "generation", ID: base}
+	var state, ct int16
+	var dur, ttft *int32
+	err = g.db.QueryRow(ctx, `SELECT u.litellm_call_id, u.client_request_id, u.model_code, l.short_code, u.call_type, u.is_stream, u.billing_state,
 				u.status_code, u.error_code, u.duration_ms, u.ttft_ms, u.usage_tag, u.request_time,
-				t.in_tokens, t.out_tokens, t.cache_read, t.cache_write, t.cost, t.n
+				t.in_tokens, t.out_tokens, t.cache_read, t.cache_write, t.cost,
+				GREATEST(t.n,CASE WHEN jsonb_typeof(u.attempts)='array' THEN jsonb_array_length(u.attempts) ELSE 0 END),
+				`+billing.DeliveryOutcomeSQL+`
 			FROM usage_records u
 			LEFT JOIN listings l ON l.id = u.listing_id
 			CROSS JOIN (SELECT COALESCE(sum(in_tokens), 0)::bigint AS in_tokens, COALESCE(sum(out_tokens), 0)::bigint AS out_tokens,
 					COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read, COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write,
 					COALESCE(sum(buyer_cost) FILTER (WHERE billing_state = $3), 0)::bigint AS cost, count(*)::int AS n
-				FROM usage_records WHERE api_key_id = $1 AND COALESCE(base_request_id, litellm_call_id) = $2) t
-			WHERE u.api_key_id = $1 AND COALESCE(u.base_request_id, u.litellm_call_id) = $2
-			ORDER BY (u.billing_state IN ($3, $4)) DESC, u.request_time DESC, u.litellm_call_id DESC LIMIT 1`,
-			c.KeyID, base, enum.BillingCharged, enum.BillingPlatformPaid).
-			Scan(&gen.ClientRequestID, &gen.Model, &gen.Listing, &ct, &gen.Stream, &state, &gen.StatusCode, &gen.ErrorCode, &dur, &ttft,
-				&gen.Tag, &gen.CreatedAt, &gen.InTokens, &gen.OutTokens, &gen.CacheRead, &gen.CacheWrite, &gen.CostMicros, &gen.Attempts)
-		if err != nil {
-			return nil, err
-		}
-		// 网关层重试里失败、未计费的中间尝试入账时不写 usage_records（只计质量统计），
-		// 尝试次数以网关计量记录（request_meters，同一买家可见请求 ID 的每次尝试一行）为准，取两者更大值；
-		// 按请求时间前后限定分区（计量记录保留期外查不到时退回 usage_records 的条数）。
-		var meters int
-		if err := g.db.QueryRow(ctx, `SELECT count(*)::int FROM request_meters
-			WHERE api_key_id = $1 AND (base_request_id = $2 OR request_id = $2) AND created_at >= $3 AND created_at < $4`,
-			c.KeyID, base, gen.CreatedAt.Add(-time.Hour), gen.CreatedAt.Add(24*time.Hour)).Scan(&meters); err != nil {
-			return nil, err
-		}
-		gen.Attempts = max(gen.Attempts, meters)
+				FROM usage_records WHERE api_key_id = $1 AND user_id=$5 AND (base_request_id=$2 OR (NULLIF(base_request_id,'') IS NULL AND litellm_call_id=$2))) t
+			WHERE u.api_key_id = $1 AND u.user_id=$5 AND (u.base_request_id=$2 OR (NULLIF(u.base_request_id,'') IS NULL AND u.litellm_call_id=$2))
+			ORDER BY (u.billing_state=$3) DESC, (u.billing_state=$4) DESC, COALESCE(u.ended_at,u.request_time) DESC,u.id DESC LIMIT 1`,
+		c.KeyID, base, enum.BillingCharged, enum.BillingPlatformPaid, c.UserID).
+		Scan(&call, &gen.ClientRequestID, &gen.Model, &gen.Listing, &ct, &gen.Stream, &state, &gen.StatusCode, &gen.ErrorCode, &dur, &ttft,
+			&gen.Tag, &gen.CreatedAt, &gen.InTokens, &gen.OutTokens, &gen.CacheRead, &gen.CacheWrite, &gen.CostMicros, &gen.Attempts, &gen.DeliveryOutcome)
+
+	if err == nil {
 		gen.CallType, gen.Status = callTypeName(ct), billingStatus(state)
 		gen.LatencyMs, gen.TTFTMs = i64p(dur), i64p(ttft)
 		gen.CreatedAt = gen.CreatedAt.In(clock.Shanghai)
-		return gen, nil
-	}
-	if !db.IsNoRows(err) {
+	} else if db.IsNoRows(err) {
+		gen = nil
+	} else {
 		return nil, err
 	}
-	// 还没入账：网关计量记录（request_meters）
+	return g.generationMeter(ctx, c, base, call, since, gen)
+}
+
+// 中间失败常不写用量行，计量记录补足次数。若先前失败已入账，但后续重试仍在
+// 等待入账，展示末次计量并保持费用未知。已扣费的结果始终优先。
+func (g *Gateway) generationMeter(ctx context.Context, c *caller, base, call string, since time.Time, settled *Generation) (*Generation, error) {
+	until := g.now().Add(24 * time.Hour)
+	if settled != nil {
+		since, until = settled.CreatedAt.Add(-time.Hour), settled.CreatedAt.Add(24*time.Hour)
+	}
 	gen := &Generation{Object: "generation", Status: "pending"}
 	var ct int16
+	var unbilled bool
+	var attempt int
 	var started, ended *time.Time
 	var ttft *int32
 	var inTok, outTok *int64
-	err = g.db.QueryRow(ctx, `SELECT COALESCE(m.base_request_id, m.request_id), m.client_request_id, m.model_code, l.short_code,
+	err := g.db.QueryRow(ctx, `SELECT COALESCE(NULLIF(m.base_request_id,''), m.request_id), m.client_request_id, m.model_code, l.short_code,
 			COALESCE(m.call_type, 1), m.is_stream, m.status_code, m.error_code, m.started_at, m.ended_at, m.ttft_ms, m.usage_tag, m.created_at,
 			COALESCE(m.upstream_in, m.in_count), COALESCE(m.upstream_out, m.out_count),
-			(SELECT count(*)::int FROM request_meters x WHERE x.api_key_id = $1 AND x.created_at >= $4
-				AND COALESCE(x.base_request_id, x.request_id) = COALESCE(m.base_request_id, m.request_id))
+			count(*) OVER (), m.attempt, m.billed_at IS NULL
 		FROM request_meters m LEFT JOIN listings l ON l.id = m.listing_id
-		WHERE m.api_key_id = $1 AND m.created_at >= $4
-		  AND (m.base_request_id = $2 OR m.request_id = $2 OR (m.user_id = $3 AND m.client_request_id = $2))
-		ORDER BY m.created_at DESC, m.attempt DESC LIMIT 1`, c.KeyID, id, c.UserID, g.now().Add(-pendingLookback)).
+		WHERE m.api_key_id=$1 AND m.user_id=$3 AND m.created_at >= $4 AND m.created_at < $5
+		  AND (m.base_request_id=$2 OR (NULLIF(m.base_request_id,'') IS NULL AND m.request_id=$2))
+		ORDER BY m.attempt DESC, m.created_at DESC LIMIT 1`, c.KeyID, base, c.UserID, since, until).
 		Scan(&gen.ID, &gen.ClientRequestID, &gen.Model, &gen.Listing, &ct, &gen.Stream, &gen.StatusCode, &gen.ErrorCode, &started, &ended, &ttft,
-			&gen.Tag, &gen.CreatedAt, &inTok, &outTok, &gen.Attempts)
+			&gen.Tag, &gen.CreatedAt, &inTok, &outTok, &gen.Attempts, &attempt, &unbilled)
 	if db.IsNoRows(err) {
+		if settled != nil {
+			return settled, nil
+		}
 		return nil, errNoGeneration
 	}
 	if err != nil {
 		return nil, err
 	}
-	gen.CallType = callTypeName(ct)
-	if gen.ErrorCode != nil && *gen.ErrorCode != "" {
-		gen.Status = "failed" // 网关已拒绝或失败：不会产生费用
-		zero := int64(0)
-		gen.CostMicros = &zero
+	if settled != nil {
+		settled.Attempts = max(settled.Attempts, gen.Attempts)
+		_, prior := generationAttempt(call)
+		if settled.Status == "success" || !unbilled || attempt <= prior {
+			return settled, nil
+		}
+		gen.Attempts = settled.Attempts
 	}
+	// 已转发过内容的断流和输出拦截也可能扣费。入账前不凭 error_code 推断零元。
+	gen.CallType = callTypeName(ct)
 	if inTok != nil {
 		gen.InTokens = *inTok
 	}
